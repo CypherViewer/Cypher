@@ -285,6 +285,7 @@ struct FrameU {
     /// `in_poser_part`).
     part_joints: [[u32; 4]; 2],
     part_classes: [[u32; 4]; 8],
+    matrix_arrival: [f32; 4],
     rez_gradient: [[f32; 4]; 3],
     cascade_vp: [[[f32; 4]; 4]; CASCADES],
     lights: [LightU; MAX_LIGHTS],
@@ -9956,8 +9957,8 @@ impl Backend {
                 ..base(label, vs, "fs_opaque")
             })
         };
-        let pre_opaque = pre("prepass", "vs_depth", None, Some(wgpu::Face::Back));
-        let pre_opaque_2s = pre("prepass 2s", "vs_depth", None, None);
+        let pre_opaque = pre("prepass", "vs_depth", Some("fs_depth_matrix"), Some(wgpu::Face::Back));
+        let pre_opaque_2s = pre("prepass 2s", "vs_depth", Some("fs_depth_matrix"), None);
         let pre_portal = pre("prepass portal", "vs_depth", Some("fs_depth_portal"), Some(wgpu::Face::Back));
         let pre_portal_2s = pre("prepass portal 2s", "vs_depth", Some("fs_depth_portal"), None);
         let pre_mask = pre("prepass mask", "vs_main", Some("fs_depth_mask"), Some(wgpu::Face::Back));
@@ -10143,7 +10144,7 @@ impl Backend {
         let pre_msaa = (samples > 1).then(|| {
             let msaa = |label: &'static str, cull: Option<wgpu::Face>, clipped: bool| {
                 pipe(PipeDesc {
-                    fs: clipped.then_some("fs_depth_portal"),
+                    fs: Some(if clipped { "fs_depth_portal" } else { "fs_depth_matrix" }),
                     cull,
                     format: None,
                     depth_compare: wgpu::CompareFunction::Greater,
@@ -14286,6 +14287,7 @@ impl Backend {
             [f.part_joints[4], f.part_joints[5], f.part_joints[6], f.part_joints[7]],
         ];
         u.part_classes = std::array::from_fn(|i| std::array::from_fn(|j| f.part_classes[i * 4 + j]));
+        u.matrix_arrival = f.matrix_arrival;
         u.rez_gradient = f.rez_gradient;
         u.view_proj = vp.to_cols_array_2d();
         u.inv_view_proj = vp.inverse().to_cols_array_2d();
@@ -17477,6 +17479,7 @@ impl Backend {
         let mut probe_shadow_now: Option<Mat4> = None;
         if let Some(c) = &capture {
             let mut cf = f.clone();
+            cf.matrix_arrival = [0.0; 4]; // keep transient code out of the probe cache
             cf.shadows = false;
             // RenderReflectionProbeDrawDistance only culls: setup3DRender keeps
             // the far clip at MAX_FAR_CLIP * 2, so the terrain goes on past it.
@@ -17538,6 +17541,7 @@ impl Backend {
         let imp_caps: Vec<&ImpostorCapture> = lists.impostor_captures.iter().take(IMPOSTOR_CAPTURES).collect();
         for (i, c) in imp_caps.iter().enumerate() {
             let mut cf = f.clone();
+            cf.matrix_arrival = [0.0; 4]; // the card receives the live effect when displayed
             cf.shadows = false;
             cf.proj = ortho_reverse_z(c.half.max(0.1), 0.05, c.depth.max(0.5));
             let mut u = self.frame_uniforms(&cf, c.view, None, &cascades, &splits);

@@ -120,6 +120,7 @@ const PORTAL_HALF_WIDTH:f32={PORTAL_HALF_WIDTH:.1};
 const PORTAL_HALF_HEIGHT:f32={PORTAL_HALF_HEIGHT:.1};
 const PORTAL_SURFACE_SCALE:f32=1.16;
 struct DrawRecord {{portal_clip:vec4<f32>,flags:vec4<u32>,tex:vec4<u32>,base_color:vec4<f32>,params:vec4<f32>}};
+fn matrix_rez_clip(r:DrawRecord,p:vec3<f32>) {{}}
 struct VsOut {{world_pos:vec3<f32>,record:u32,uv:vec2<f32>,normal:vec3<f32>}};
 struct DepthMaskOut {{world_pos:vec3<f32>,record:u32,uv:vec2<f32>,normal:vec3<f32>,motion_cur:vec4<f32>,motion_prev:vec4<f32>,clip:vec4<f32>}};
 // (the portal effect lies on nothing: object.wgsl `texel_lies` leaves it out)

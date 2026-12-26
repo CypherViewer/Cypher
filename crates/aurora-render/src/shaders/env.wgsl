@@ -1116,12 +1116,13 @@ fn terrain_pbr_shaded(in: TerrainPbrOut) -> Shaded {
 
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
+    let fw = fwidth(in.world_pos);
     // The shading only on the branch that keeps the fragment, the discard
     // on the other: with the discard after it, Apple's shader compiler on
     // M3 and later (AGX G15/G16) aborts while emitting this pipeline.
     var out = vec4<f32>(0.0);
     if (!reflection_clip(in.world_pos)) {
-        out = vec4<f32>(terrain_color(in), 1.0);
+        out = vec4<f32>(matrix_arrival_color(in.world_pos, normalize(in.normal), fw, terrain_color(in)), 1.0);
     } else {
         discard;
     }
@@ -1131,7 +1132,8 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_terrain_g(in: TerrainOut) -> GOut {
     var o: GOut;
-    o.color = vec4<f32>(terrain_color(in), 1.0);
+    let fw = fwidth(in.world_pos);
+    o.color = vec4<f32>(matrix_arrival_color(in.world_pos, normalize(in.normal), fw, terrain_color(in)), 1.0);
     o.gbuf = vec4<f32>(oct_encode(normalize(in.normal)), 1.0, 0.0);
     o.albedo = vec4<f32>(g_albedo, 1.0);
     return o;
@@ -1139,18 +1141,20 @@ fn fs_terrain_g(in: TerrainOut) -> GOut {
 
 @fragment
 fn fs_terrain_pbr(in: TerrainPbrOut) -> @location(0) vec4<f32> {
+    let fw = fwidth(in.world_pos);
     let shaded = terrain_pbr_shaded(in);
     if (reflection_clip(in.world_pos)) {
         discard;
     }
-    return shaded.color;
+    return vec4<f32>(matrix_arrival_color(in.world_pos, normalize(in.normal), fw, shaded.color.rgb), shaded.color.a);
 }
 
 @fragment
 fn fs_terrain_pbr_g(in: TerrainPbrOut) -> GOut {
     var o: GOut;
     let shaded = terrain_pbr_shaded(in);
-    o.color = shaded.color;
+    let fw = fwidth(in.world_pos);
+    o.color = vec4<f32>(matrix_arrival_color(in.world_pos, normalize(in.normal), fw, shaded.color.rgb), shaded.color.a);
     o.gbuf = gbuffer(shaded);
     o.albedo = vec4<f32>(g_albedo, 1.0);
     return o;
@@ -2607,7 +2611,9 @@ fn fs_water_seen(in:WaterOut) {
 
 @fragment
 fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
-    return water_pixel(in);
+    let fw = fwidth(in.world_pos);
+    let c = water_pixel(in);
+    return vec4<f32>(matrix_arrival_color(in.world_pos, vec3<f32>(0.0, 0.0, 1.0), fw, c.rgb), c.a);
 }
 
 struct WaterDepthOut {
@@ -2628,7 +2634,10 @@ fn water_physical_depth(world:vec3<f32>,inv_w:f32)->f32 {
 
 @fragment
 fn fs_water_unclipped(in:WaterOut)->WaterDepthOut {
-    return WaterDepthOut(water_pixel(in),water_physical_depth(in.world_pos,in.clip.w));
+    let fw = fwidth(in.world_pos);
+    let c = water_pixel(in);
+    let color = vec4<f32>(matrix_arrival_color(in.world_pos, vec3<f32>(0.0, 0.0, 1.0), fw, c.rgb), c.a);
+    return WaterDepthOut(color,water_physical_depth(in.world_pos,in.clip.w));
 }
 
 fn water_interface_depth(inv_w:f32)->f32 {

@@ -6727,6 +6727,7 @@ both open states and the selection count. Capture at frame 620.
 | `AURORA_ALPHA_FACE_SORT=0\|1` | World/HUD nonrigged alpha face-depth sorting, on by default; 0 retains object-centre sorting for A/B |
 | `AURORA_DEMO_STREAM=<n>[,<wave>][,leave][,j2k=<folder>][,net=<ms>][,size=<m>]` | Streaming stutter test; with `net=`, textures downloaded from a local server |
 | `AURORA_DEMO_REZ_EFFECT=1\|loop\|styles\|cold` | The rez effect: objects and an avatar appearing, dressing and leaving in front of the camera; `styles`: its three looks side by side; `cold`: a cold arrival with slow textures |
+| `AURORA_DEMO_MATRIX_ARRIVAL=1` | Replay the region-wide Matrix reveal in the offline demo at frame 720 |
 | `AURORA_REZ_EFFECT=0\|1` | The rez effect off or on, whatever the setting (Preferences › Aurora) |
 | `AURORA_REZ_STYLE=1\|2\|3` | The rez effect's look: Matrix rain (1, default), scanlines, wireframe |
 | `AURORA_DEMO_ARRIVAL=<folder>[,net=<ms>][,bw=<Mb/s>][,n=<objects>][,turn=<s>][,avatars=<n>][,worn=<m>][,pbr=1][,meshfail=<s>][,run=<number>]` | Arrival test: objects, meshes and animated avatars all around, every asset downloaded from a local server |
@@ -8021,25 +8022,30 @@ both open states and the selection count. Capture at frame 620.
   it. This is the worst case of overdraw, to measure
   what a prepass saves (`AURORA_MSAA_PREPASS`); a real region has
   less.
+- **`AURORA_DEMO_MATRIX_ARRIVAL=1`**: replay the arrival animation at frame 720.
+  All world surfaces display Matrix rain until terrain and most visible materials
+  are ready. Then a sphere expands from the avatar, revealing the normal materials
+  with green sparks along its edge. With `AURORA_FPS_LIMIT=60`, capture frames
+  730, 775, 800, 825 and 900 to see the hold and wave.
 - **`AURORA_DEMO_REZ_EFFECT=1|loop|styles|cold`**: the rez effect (`scene/rez.rs`, Preferences ›
   Aurora › Rez effect), with `AURORA_DEMO_POS=129,134`,
   `AURORA_DEMO_CLOUD=1` (the avatars' loading state, which the grid
   replaces) and `AURORA_FPS_LIMIT=60` for frame-numbered captures
-  (`demo_rez.rs`). Our avatar loads in the grid, then the line rises from
-  its feet (frames 60–150). Four prims arrive at 300 whose textures come 150
+  (`demo_rez.rs`). Our avatar loads in Matrix rain, then the line descends from
+  its head (frames 60–150). Four prims arrive at 300 whose textures come 150
   frames later: a glint passes over them at once (the line hiding nothing),
   each face is the grid until its own texture comes, then fades into it
   (455–480). Someone rezzes a four-prim table at 840, its
   texture a second later: the grid, then one line for the linkset. We rez a
   cube at 960 (FLAGS_CREATE_SELECTED) and copy it at 1020, both ready at
-  once: a quick line, no grid. An avatar comes into view at 1080: the grid
+  once: a downward Matrix sweep followed by a downward material reveal. An avatar comes into view at 1080: the grid
   instead of the cloud while it loads, 5 s longer as its list of worn
   objects is empty, the line around 1440. Thirty boxes
   rezzed at once at 1380: six lines, the others show at once. A building at
   1560, its textures 1.5 s later: the grid, then a slower line. The avatar
   puts on a hat at 1640 (it rezzes on its head) and takes it off at 1760
   (its derez); the table is deleted at 1700 (the derez: the line comes down,
-  then the grid fades out from the top, 1700–1742). The avatar changes
+  then the Matrix rain fades out from the top, 1700–1766). The avatar changes
   outfit at 1820 (three items at once and new bakes, all 50 frames later):
   it keeps its old bakes meanwhile (only the new items are the grid), never
   the grid over it, then a glint around 1870 (capture 1830, 1868, 1892). It

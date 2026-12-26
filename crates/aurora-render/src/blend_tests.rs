@@ -56,6 +56,7 @@ fn texel_lies(r:DrawRecord,uv:vec2<f32>,clip:vec4<f32>,p:vec3<f32>,n:vec3<f32>)-
 fn portal_surface(r:DrawRecord,uv:vec2<f32>,aa:f32)->Surface {{return Surface(1.0,vec3<f32>(1.0));}}
 fn apply_fog(c:vec3<f32>,p:vec3<f32>)->vec3<f32> {{return c;}}
 fn portal_clip(r:DrawRecord,p:vec3<f32>) {{}}
+fn matrix_rez_clip(r:DrawRecord,p:vec3<f32>) {{}}
 fn sample_tex(t:u32,uv:vec2<f32>)->vec4<f32> {{return vec4<f32>(1.0);}}
 fn eval_material(v:VsOut,front:bool)->Material {{return Material(records[v.record].base_color);}}
 fn legacy_may_glare(r:DrawRecord,m:Material,p:vec3<f32>,f:vec2<f32>)->bool {{return false;}}
@@ -262,6 +263,7 @@ struct DrawRecord {{flags:vec4<u32>,tex:vec4<u32>,base_color:vec4<f32>,params:ve
 struct PickOut {{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>,
     @location(1) st:vec2<f32>,@location(2) @interpolate(flat) record:u32,@location(3) world_pos:vec3<f32>}};
 fn portal_clip(r:DrawRecord,p:vec3<f32>) {{}}
+fn matrix_rez_clip(r:DrawRecord,p:vec3<f32>) {{}}
 fn sample_tex(t:u32,uv:vec2<f32>)->vec4<f32> {{return vec4<f32>(1.0,1.0,1.0,f32(t)/255.0);}}
 {fragments}
 @vertex fn vs(@builtin(vertex_index) v:u32,@builtin(instance_index) r:u32)->PickOut {{

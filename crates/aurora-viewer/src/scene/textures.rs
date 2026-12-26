@@ -1852,6 +1852,7 @@ pub struct TextureStreamer {
     foreground: Foreground,
     /// Visible scenery still waiting for its first pixels at the last pass.
     pending_scenery: usize,
+    visible_material_readiness: f32,
     reserve: u64,
     scene_priority: bool,
     /// Textures in view still loading, from the last pass.
@@ -2370,6 +2371,7 @@ impl TextureStreamer {
             adaptive: Default::default(),
             foreground: Foreground::default(),
             pending_scenery: 0,
+            visible_material_readiness: 0.0,
             reserve: 0,
             scene_priority: false,
             pending_in_view: 0,
@@ -3933,6 +3935,8 @@ impl TextureStreamer {
         let mut bytes_below = 0;
         let mut pending = 0;
         let mut pending_scenery = 0;
+        let mut visible_materials = 0;
+        let mut visible_ready = 0;
         let stage = self.foreground.stage;
         for (id, e) in entries.iter_mut() {
             if decay {
@@ -3972,6 +3976,13 @@ impl TextureStreamer {
             // what is held of it has more to give)
             let reachable =
                 can_fetch || e.fetching || e.decoding || !e.data.is_empty() || e.cache_state < 2 || legacy_bump_entries.contains_key(id);
+            if e.need_px > 0.0 && e.refs > 0 && matches!(e.source, TexSource::Asset | TexSource::Bake { .. }) && !e.gone && e.failures <= 3
+            {
+                visible_materials += 1;
+                if e.decoded.is_some() {
+                    visible_ready += 1;
+                }
+            }
             // (the avatars' bakes too: dropped with the rest in gaming mode
             // or paused behind, a photo taken then waits for them, #4155)
             if in_view
@@ -4104,6 +4115,10 @@ impl TextureStreamer {
         self.bytes_below = bytes_below;
         self.pending_in_view = pending;
         self.pending_scenery = pending_scenery;
+        self.visible_material_readiness = visible_ready as f32 / visible_materials.max(1) as f32;
+        if visible_materials == 0 {
+            self.visible_material_readiness = 1.0;
+        }
         self.wants_passes += 1;
         self.passes_at_step = self.passes_at_step.saturating_add(1);
     }
@@ -4122,6 +4137,11 @@ impl TextureStreamer {
 
     pub fn max_resolution(&self) -> u32 {
         self.max_resolution
+    }
+
+    /// Share of visible asset and bake textures with their first decoded pixels.
+    pub fn visible_material_readiness(&self) -> f32 {
+        self.visible_material_readiness
     }
 
     /// Textures in view still loading towards the level they want (the

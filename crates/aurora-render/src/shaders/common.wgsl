@@ -179,6 +179,7 @@ struct Frame {
     part_joints: array<vec4<u32>, 2>,
     // Eight four-bit part classes per word, summed before interpolation.
     part_classes: array<vec4<u32>, 8>,
+    matrix_arrival: vec4<f32>, // arrival origin and reveal radius
     rez_gradient: array<vec4<f32>, 3>, // rez effect: the brand gradient (linear rgb), edge to trail; [0].w its look
     cascade_vp: array<mat4x4<f32>, 3>,
     lights: array<Light, 64>,
@@ -5322,4 +5323,76 @@ fn water_foam_lace_cover(amount:f32,lace:vec3<f32>)->f32 {
     // the crests read as a grey fog)
     let near=body*mix(0.55,1.0,lace.x)*smoothstep(0.04,0.15,amount);
     return max(mix(clamp(amount,0.0,1.0)*0.45,near,lace.z),veil);
+}
+
+fn matrix_hash(p: vec3<f32>) -> f32 {
+    return fract(sin(dot(p, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+// A four-by-six bitmap alphabet, sampled in world-space character cells.
+// The long vertical streams share the frame clock, so linkset faces line up.
+const REZ_GLYPHS: array<u32, 16> = array<u32, 16>(
+    0x699996u, 0xe44464u, 0xf24896u, 0x698687u,
+    0x888f99u, 0x69871fu, 0x69971eu, 0x22248fu,
+    0x699696u, 0x78e996u, 0x99f996u, 0x799797u,
+    0xe1111eu, 0x799997u, 0xf1171fu, 0x11171fu
+);
+
+fn matrix_rain(p: vec3<f32>, n: vec3<f32>, footprint_world: vec3<f32>) -> f32 {
+    // Use the most front-facing projection: walls scroll down in world Z,
+    // horizontal surfaces scroll along world Y.
+    var uv = p.yz;
+    var fw = footprint_world.yz;
+    let normal = abs(n);
+    if (normal.z >= max(normal.x, normal.y)) {
+        uv = p.xy;
+        fw = footprint_world.xy;
+    } else if (normal.y >= normal.x) {
+        uv = p.xz;
+        fw = footprint_world.xz;
+    }
+    let detail = exp2(clamp(floor(log2(max(1.0, max(fw.x, fw.y) / 0.025))), 0.0, 6.0));
+    let scale = vec2<f32>(0.19, 0.29) * detail;
+    var grid = uv / scale;
+    let column = floor(grid.x);
+    let seed = matrix_hash(vec3<f32>(column, 4.0, 19.0));
+    let time = f32(frame.anim_clock.x % 600000u) * 0.001;
+    grid.y += time * (1.9 + seed * 2.8) + seed * 23.0;
+    let row = floor(grid.y);
+    let glyph = u32(matrix_hash(vec3<f32>(column, row, floor(time * 2.0))) * 16.0) % 16u;
+    let cell = fract(grid);
+    let pixel = (vec2<f32>(cell.x, 1.0 - cell.y) - vec2<f32>(0.12, 0.10)) * vec2<f32>(5.0, 7.5);
+    let bounded = clamp(pixel, vec2<f32>(0.0), vec2<f32>(3.999, 5.999));
+    let bit = u32(floor(bounded.y)) * 4u + u32(floor(bounded.x));
+    let mask = f32((REZ_GLYPHS[glyph] >> bit) & 1u);
+    let inside = step(0.0, pixel.x) * step(pixel.x, 4.0) * step(0.0, pixel.y) * step(pixel.y, 6.0);
+    let phase = fract((row + seed * 37.0) / (9.0 + floor(seed * 13.0)));
+    let tail = pow(phase, 2.5);
+    let head = smoothstep(0.84, 1.0, phase);
+    // Fade the fine glyphs at distance instead of introducing temporal aliasing.
+    let footprint = max(fw.x / scale.x, fw.y / scale.y);
+    let lod = 1.0 - smoothstep(0.12, 0.42, footprint);
+    return mask * inside * (0.18 + tail + head * 0.8) * lod;
+}
+
+
+// Negative radius holds every surface in code; zero disables the effect.
+// A positive radius reveals the world inside a sphere centered on the avatar.
+fn matrix_arrival_color(p: vec3<f32>, n: vec3<f32>, fw: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
+    let radius = frame.matrix_arrival.w;
+    if (radius == 0.0) { return color; }
+    let distance = length(p - frame.matrix_arrival.xyz);
+    let shell = distance - radius;
+    if (radius > 0.0 && shell < -1.4) { return color; }
+    let bright = frame.rez_gradient[0].rgb;
+    let dark = frame.rez_gradient[2].rgb;
+    let rain = matrix_rain(p, n, fw);
+    let rim = pow(1.0 - abs(dot(normalize(n), normalize(frame.camera_pos.xyz - p))), 3.0);
+    let code = dark * (0.10 + rim * 0.18) + bright * rain * 2.2;
+    if (radius < 0.0) { return code; }
+    let veil = smoothstep(-0.35, 0.65, shell);
+    let edge = exp(-pow(shell / 0.38, 2.0));
+    let seed = matrix_hash(floor(p * 5.0));
+    let sparks = smoothstep(0.88, 0.99, seed) * edge * 4.0;
+    return mix(color, code, veil) + bright * (edge * 0.65 + sparks);
 }

@@ -955,7 +955,13 @@ fn vs_depth(in: VsIn) -> DepthOut {
 }
 
 @fragment
+fn fs_depth_matrix(in: DepthOut) {
+    matrix_rez_clip(records[in.record], in.world_pos);
+}
+
+@fragment
 fn fs_depth_portal(in: DepthOut) {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
 }
 
@@ -981,6 +987,7 @@ fn prepass_mask_alpha(rec: DrawRecord, uv: vec2<f32>) -> f32 {
 @fragment
 fn fs_depth_mask(in: VsOut) {
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     lod_fade_clip(rec, in.clip.xy);
     let a = prepass_mask_alpha(rec, in.uv);
@@ -1000,6 +1007,8 @@ struct DepthNormalOut {
     @location(1) motion_cur: vec4<f32>,
     @location(2) motion_prev: vec4<f32>,
     @location(3) @interpolate(flat) composition: f32,
+    @location(4) world_pos: vec3<f32>,
+    @location(5) @interpolate(flat) record: u32,
 };
 
 // What a face adds to the encoded normal's x (`NORMAL_COMPOSITION` or 0,
@@ -1024,6 +1033,8 @@ fn vs_depth_normal(in: VsIn) -> DepthNormalOut {
     out.motion_cur = motion[0];
     out.motion_prev = motion[1];
     out.composition = normal_composition(rec);
+    out.world_pos = ep.xyz + frame.eye.xyz;
+    out.record = in.instance;
     return out;
 }
 
@@ -1073,6 +1084,7 @@ fn depth_normal(n: vec3<f32>, front: bool, motion_cur: vec4<f32>, motion_prev: v
 
 @fragment
 fn fs_depth_normal(in: DepthNormalOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     return depth_normal(in.normal, front, in.motion_cur, in.motion_prev, in.composition);
 }
 
@@ -1081,6 +1093,7 @@ fn fs_depth_normal(in: DepthNormalOut, @builtin(front_facing) front: bool) -> @l
 @fragment
 fn fs_depth_portal_normal(in: DepthMaskOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     return depth_normal(in.normal, front, in.motion_cur, in.motion_prev, normal_composition(rec));
 }
@@ -1089,6 +1102,7 @@ fn fs_depth_portal_normal(in: DepthMaskOut, @builtin(front_facing) front: bool) 
 @fragment
 fn fs_depth_mask_normal(in: DepthMaskOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     lod_fade_clip(rec, in.clip.xy);
     let a = prepass_mask_alpha(rec, in.uv);
@@ -1442,6 +1456,7 @@ fn depth_contact(record: u32, uv: vec2<f32>, world_pos: vec3<f32>) -> f32 {
         if (length((uv * 2.0 - vec2<f32>(1.0)) * PORTAL_SURFACE_SCALE) > 1.0) { discard; }
         return 1.0;
     }
+    matrix_rez_clip(rec, world_pos);
     portal_clip(rec, world_pos);
     water_clip(world_pos);
     var alpha = sample_tex(rec.tex.x, uv).a * rec.base_color.a;
@@ -1485,6 +1500,7 @@ fn fs_sky_layer(in: DepthMaskOut, @builtin(front_facing) front: bool) -> @locati
     let rec = records[in.record];
     if ((!front && (rec.flags.x & FLAG_DOUBLE_SIDED) == 0u) ||
             (rec.flags.x & (FLAG_FULLBRIGHT | FLAG_PORTAL_EFFECT)) != 0u) { discard; }
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     let face = cross(dpdy(in.world_pos), dpdx(in.world_pos));
     let raw = sample_tex(rec.tex.x, in.uv).a * rec.base_color.a;
@@ -1614,6 +1630,7 @@ fn fs_depth_occlusion(in: VsOut, @builtin(front_facing) front: bool) -> @builtin
 fn fs_depth_opaque(in: VsOut, @builtin(front_facing) front: bool) {
     let rec = records[in.record];
     if (!front && (rec.flags.x & FLAG_DOUBLE_SIDED) == 0u) { discard; }
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     water_clip(in.world_pos);
     if (sample_tex(rec.tex.x, in.uv).a * rec.base_color.a < 0.95) {
@@ -2580,6 +2597,7 @@ fn eval_material(in: VsOut, front: bool) -> Material {
 
 fn eval_material_base(in: VsOut, front: bool) -> Material {
     set_shadow_surface(in.clip, in.world_pos, in.normal);
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     rez_fw = fwidth(in.world_pos);
     let rec = records[in.record];
@@ -2999,7 +3017,7 @@ const REZ_FADE: u32 = 4u;
 const REZ_GLINT: u32 = 5u;
 // the grid's lines trace in over this long (s); a derez's line comes down
 // in this part of its time, its grid fades out in the rest
-const REZ_INTRO: f32 = 0.2;
+const REZ_INTRO: f32 = 0.45;
 const REZ_DEREZ_LINE: f32 = 0.5;
 // grid and scanlines; scanlines only; a fine wireframe
 const REZ_STYLE_GRID: u32 = 1u;
@@ -3044,51 +3062,6 @@ fn rez_scan(z: f32, step: f32) -> f32 {
     return (1.0 - smoothstep(fw * 0.5, fw * 1.5, q)) * (1.0 - smoothstep(0.12, 0.35, fw));
 }
 
-// A four-by-six bitmap alphabet, sampled in world-space character cells.
-// The long vertical streams share the frame clock, so linkset faces line up.
-const REZ_GLYPHS: array<u32, 16> = array<u32, 16>(
-    0x699996u, 0xe44464u, 0xf24896u, 0x698687u,
-    0x888f99u, 0x69871fu, 0x69971eu, 0x22248fu,
-    0x699696u, 0x78e996u, 0x99f996u, 0x799797u,
-    0xe1111eu, 0x799997u, 0xf1171fu, 0x11171fu
-);
-
-fn rez_matrix_rain(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    // Use the most front-facing projection: walls scroll down in world Z,
-    // horizontal surfaces scroll along world Y.
-    var uv = p.yz;
-    var fw = rez_fw.yz;
-    let normal = abs(n);
-    if (normal.z >= max(normal.x, normal.y)) {
-        uv = p.xy;
-        fw = rez_fw.xy;
-    } else if (normal.y >= normal.x) {
-        uv = p.xz;
-        fw = rez_fw.xz;
-    }
-    let scale = vec2<f32>(0.19, 0.29);
-    var grid = uv / scale;
-    let column = floor(grid.x);
-    let seed = rez_hash(vec3<f32>(column, 4.0, 19.0));
-    let time = f32(frame.anim_clock.x % 600000u) * 0.001;
-    grid.y += time * (1.9 + seed * 2.8) + seed * 23.0;
-    let row = floor(grid.y);
-    let glyph = u32(rez_hash(vec3<f32>(column, row, floor(time * 2.0))) * 16.0) % 16u;
-    let cell = fract(grid);
-    let pixel = (vec2<f32>(cell.x, 1.0 - cell.y) - vec2<f32>(0.12, 0.10)) * vec2<f32>(5.0, 7.5);
-    let bounded = clamp(pixel, vec2<f32>(0.0), vec2<f32>(3.999, 5.999));
-    let bit = u32(floor(bounded.y)) * 4u + u32(floor(bounded.x));
-    let mask = f32((REZ_GLYPHS[glyph] >> bit) & 1u);
-    let inside = step(0.0, pixel.x) * step(pixel.x, 4.0) * step(0.0, pixel.y) * step(pixel.y, 6.0);
-    let phase = fract((row + seed * 37.0) / (9.0 + floor(seed * 13.0)));
-    let tail = pow(phase, 2.5);
-    let head = smoothstep(0.84, 1.0, phase);
-    // Fade the fine glyphs at distance instead of introducing temporal aliasing.
-    let footprint = max(fw.x / scale.x, fw.y / scale.y);
-    let lod = 1.0 - smoothstep(0.12, 0.42, footprint);
-    return mask * inside * (0.18 + tail + head * 0.8) * lod;
-}
-
 // The look of what is still to come: a dark tint of the surface, lines in
 // the gradient (`g`: where on it), a glowing rim, a soft band of light
 // climbing it and a faint shimmer of its cells.
@@ -3102,12 +3075,12 @@ fn rez_hologram(col: vec3<f32>, in: VsOut, n: vec3<f32>, g: f32, h: f32, t: f32,
     } else if (style == REZ_STYLE_WIRE) {
         lines = max(rez_lines(in.world_pos, n, 0.125), 0.35 * rez_lines(in.world_pos, n, 0.03125));
     } else {
-        lines = rez_matrix_rain(in.world_pos, n);
+        lines = matrix_rain(in.world_pos, n, rez_fw);
     }
     let cell = floor(in.world_pos / 0.25);
     let shimmer = 0.8 + 0.2 * sin(t * 5.0 + rez_hash(cell) * 6.2831853);
     let climb = exp(-pow((fract(h - t * 0.45) - 0.5) * 7.0, 2.0));
-    let body = col * 0.08 + tint * (0.035 + 0.05 * climb);
+    let body = select(col * 0.08, vec3<f32>(0.0), style == REZ_STYLE_GRID) + tint * (0.035 + 0.05 * climb);
     return body + tint * (lines * (1.0 + 1.6 * climb) * shimmer + rim * 0.6);
 }
 
@@ -3130,7 +3103,7 @@ fn rez_line(rec: DrawRecord, elapsed: f32) -> vec2<f32> {
     }
     // eased: it starts and lands softly; a derez runs it backwards
     var e = t * t * (3.0 - 2.0 * t);
-    if (derez) {
+    if (derez || ((rec.rez.y & 0xffu) == REZ_SWEEP && matrix_rez_style(rec))) {
         e = 1.0 - e;
     }
     let band = max(height * 0.02, 0.015);
@@ -3180,6 +3153,25 @@ fn rez_height(rec: DrawRecord, in: VsOut) -> f32 {
     return clamp((in.world_pos.z - rec.model[3].z + half) / (2.0 * half), 0.0, 1.0);
 }
 
+fn matrix_rez_style(rec: DrawRecord) -> bool {
+    let own = rec.rez.y >> 20u;
+    return select(u32(frame.rez_gradient[0].w), own, own != 0u) == REZ_STYLE_GRID;
+}
+
+fn matrix_rez_clip(rec: DrawRecord, p: vec3<f32>) {
+    if (frame.matrix_arrival.w != 0.0 || !matrix_rez_style(rec)) { return; }
+    matrix_rez_clip_at(rec, p, frame.anim_clock.x);
+}
+
+fn matrix_rez_clip_at(rec: DrawRecord, p: vec3<f32>, clock: u32) {
+    if ((rec.rez.y & 0xffu) != REZ_HOLOGRAM) { return; }
+    let elapsed = f32(bitcast<i32>(clock - rec.rez.x)) * 0.001;
+    let height = bitcast<f32>(rec.rez.w);
+    if (height <= 0.0 || elapsed >= REZ_INTRO) { return; }
+    let h = (p.z - bitcast<f32>(rec.rez.z)) / height;
+    if (h < 1.05 - 1.10 * clamp(elapsed / REZ_INTRO, 0.0, 1.0)) { discard; }
+}
+
 fn rez_apply(rec: DrawRecord, in: VsOut, n: vec3<f32>, col: vec3<f32>) -> vec3<f32> {
     var mode = rec.rez.y & 0xffu;
     if (mode == 0u) {
@@ -3206,6 +3198,11 @@ fn rez_apply(rec: DrawRecord, in: VsOut, n: vec3<f32>, col: vec3<f32>) -> vec3<f
         // base first, behind a bright edge, over the grid's dark body (the
         // surface itself is still the untextured grey: never shown)
         let holo = rez_hologram(col, in, n, h, h, elapsed, style);
+        if (style == REZ_STYLE_GRID) {
+            let front = 1.05 - 1.10 * clamp(elapsed / REZ_INTRO, 0.0, 1.0);
+            let edge = exp(-pow((h - front) / 0.035, 2.0)) * (1.0 - step(REZ_INTRO, elapsed));
+            return holo + rez_gradient(0.0) * edge * 3.0;
+        }
         let body = col * 0.08 + rez_gradient(h) * 0.035;
         let front = elapsed / REZ_INTRO;
         let shown = 1.0 - smoothstep(front - 0.05, front, h);
@@ -3238,12 +3235,19 @@ fn rez_apply(rec: DrawRecord, in: VsOut, n: vec3<f32>, col: vec3<f32>) -> vec3<f
     }
     // above: still the grid, its color running from the edge's to the
     // trail's with the distance to the line, brighter near it
-    let ahead = clamp(above / (height * 0.7), 0.0, 1.0);
-    let holo = rez_hologram(col, in, n, ahead, h, elapsed, style) + rez_gradient(0.0) * exp(-max(above, 0.0) / (band * 5.0)) * 0.9;
+    let descending_reveal = mode == REZ_SWEEP && style == REZ_STYLE_GRID;
+    let code_distance = select(above, -above, descending_reveal);
+    let ahead = clamp(code_distance / (height * 0.7), 0.0, 1.0);
+    let halo_strength = select(0.9, 0.3, style == REZ_STYLE_GRID);
+    let holo = rez_hologram(col, in, n, ahead, h, elapsed, style)
+        + rez_gradient(0.0) * exp(-abs(above) / (band * 5.0)) * halo_strength;
     // below: the surface, with a short trail in the gradient's end
     let trail = rez_gradient(1.0) * exp(min(above, 0.0) / (band * 8.0)) * 0.7;
     let revealed = col + trail;
     var c = mix(revealed, holo, smoothstep(-band * 0.5, band * 0.5, above));
+    if (descending_reveal) {
+        c = mix(holo, col, smoothstep(-band * 0.5, band * 0.5, above));
+    }
     // the line itself: white at its core, the leading color around it
     // (softer on a level surface, which it crosses all at once)
     let core = exp(-pow(above / (band * 0.45), 2.0)) * level;
@@ -3272,7 +3276,8 @@ fn rez_glow(rec: DrawRecord, in: VsOut) -> f32 {
     }
     let elapsed = f32(bitcast<i32>(frame.anim_clock.x - rec.rez.x)) * 0.001;
     let n = normalize(in.normal);
-    let grid = rez_lines(in.world_pos, n, 0.25) * 0.25;
+    let grid = select(rez_lines(in.world_pos, n, 0.25) * 0.25,
+        matrix_rain(in.world_pos, n, rez_fw) * 0.045, matrix_rez_style(rec));
     if (mode == REZ_HOLOGRAM) {
         return grid * clamp(elapsed / REZ_INTRO, 0.0, 1.0);
     }
@@ -3286,7 +3291,8 @@ fn rez_glow(rec: DrawRecord, in: VsOut) -> f32 {
         // (the line only: no grid hidden above it)
         return line * 0.8;
     }
-    return max(line * 0.9, select(0.0, grid, above > 0.0));
+    let code_side = select(above > 0.0, above < 0.0, mode == REZ_SWEEP && matrix_rez_style(rec));
+    return max(line * 0.9, select(0.0, grid, code_side));
 }
 
 fn shade(in: VsOut, front: bool) -> Shaded {
@@ -3501,7 +3507,7 @@ fn shade_material(in: VsOut, m_in: Material) -> Shaded {
     if(water_fx_on(256u) && in.world_pos.z<water_level_over(in.world_pos.xy) && (rec.flags.x & FLAG_FULLBRIGHT) == 0u) {
         col = water_scene_lit(col, own, in.world_pos);
     }
-    col = rez_apply(rec, in, m.n, col);
+    if (frame.matrix_arrival.w == 0.0) { col = rez_apply(rec, in, m.n, col); }
     let in_water = water_fogs_source(in.world_pos);
     if (!hazed || in_water) {
         col = apply_fog_known(col, in.world_pos, in_water);
@@ -3510,6 +3516,7 @@ fn shade_material(in: VsOut, m_in: Material) -> Shaded {
         col = weather_fog(col, in.world_pos);
     }
     var s: Shaded;
+    col = matrix_arrival_color(in.world_pos, normalize(in.normal), rez_fw, col);
     col = debug_view(col, in.world_pos, shadow_normal(m), in.view_depth, in.clip.xy);
     // Studio isolation leaves the live avatar and attachments in this pass.
     // Blend the final radiance, preserving material alpha/cutouts and never
@@ -3879,6 +3886,7 @@ fn st_alpha(a: f32) -> f32 {
 // normal perturbation and the specular anti-aliasing are left out: alpha
 // does not read them.
 fn st_material_alpha(rec: DrawRecord, in: VsOut) -> f32 {
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     if ((rec.flags.x & FLAG_EMISSIVE_MASK) != 0u) {
         return rec.base_color.a;
@@ -5039,6 +5047,7 @@ fn glow_amount(in: VsOut, front: bool) -> f32 {
     }
     rez_fw = fwidth(in.world_pos);
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     if (edge_out(in.record, in.clip.xy)) { discard; }
     // a change of level of detail: each level glows over the pixels its
@@ -5081,6 +5090,7 @@ override debug_b: f32 = 0.0;
 override debug_a: f32 = 0.35;
 
 fn debug_flat_color(in: VsOut) -> vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     return vec4<f32>(debug_r, debug_g, debug_b, debug_a);
 }
@@ -5092,6 +5102,7 @@ fn fs_debug_flat(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_hud_debug(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     if (!front && (records[in.record].flags.x & FLAG_DOUBLE_SIDED) == 0u) { discard; }
     return vec4<f32>(debug_r, debug_g, debug_b, debug_a);
@@ -5133,6 +5144,7 @@ fn fs_land_overlay(in: VsOut) -> @location(0) vec4<f32> {
 // masked texture holes but retain invisible faces for editing their TE.
 fn selection_coverage(in: VsOut, keep_invisible: bool) {
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     if ((rec.flags.x & FLAG_ALPHA_MASK) != 0u) {
         let alpha = sample_tex(rec.tex.x, in.uv).a * rec.base_color.a;
@@ -5250,6 +5262,7 @@ fn selection_pattern(in: VsOut, front: bool) -> vec4<f32> {
     let px = max(length(dpdx(in.uv)), length(dpdy(in.uv)));
     let standin = face_select_standin(in.uv, px);
     let rec = records[in.record];
+    matrix_rez_clip(rec, in.world_pos);
     portal_clip(rec, in.world_pos);
     // LL draws it with back faces culled (renderGeomPostDeferred's
     // LLGLEnable cull); a double-sided face shows it on both sides
@@ -5350,6 +5363,7 @@ fn vs_part_mask(in: VsIn) -> PoserPartOut {
 
 @fragment
 fn fs_part_mask(in: PoserPartOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     if (!poser_part_texel_shown(records[in.record], in.uv, front)) { discard; }
     // the part's share, eased so the tint fades where the weights pass to
@@ -5363,6 +5377,7 @@ fn fs_part_mask(in: PoserPartOut, @builtin(front_facing) front: bool) -> @locati
 // body's visible pixels as a mask.
 @fragment
 fn fs_fit_garment(in: PoserPartOut, @builtin(front_facing) front: bool) {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     // (a double-sided garment keeps both sides: its normals may face in)
     if (!poser_part_texel_shown(records[in.record], in.uv, front)) { discard; }
@@ -5370,6 +5385,7 @@ fn fs_fit_garment(in: PoserPartOut, @builtin(front_facing) front: bool) {
 
 @fragment
 fn fs_fit_body(in: PoserPartOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     if (!poser_part_texel_shown(records[in.record], in.uv, front)) { discard; }
     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
@@ -5425,6 +5441,7 @@ fn vs_part_pick(in: VsIn) -> PoserPickOut {
 
 @fragment
 fn fs_part_pick(in: PoserPickOut, @builtin(front_facing) front: bool) -> @location(0) vec4<u32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     if (!poser_part_texel_shown(records[in.record], in.uv, front)) { discard; }
     var best = 0u;
@@ -5442,6 +5459,7 @@ fn fs_part_pick(in: PoserPickOut, @builtin(front_facing) front: bool) -> @locati
 // is scaled by (1 - its alpha) before it adds its own (fs_glow).
 @fragment
 fn fs_glow_suppress(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    matrix_rez_clip(records[in.record], in.world_pos);
     portal_clip(records[in.record], in.world_pos);
     let rec = records[in.record];
     if (!front && (rec.flags.x & FLAG_DOUBLE_SIDED) == 0u) {
@@ -5488,6 +5506,7 @@ fn pick_clip(rec: DrawRecord, world_pos: vec3<f32>) {
     if (frame_soft().w != 0.0 && (rec.flags.w & FLAG_IGNORE_OBJECT_PICK) != 0u) {
         discard;
     }
+    matrix_rez_clip(rec, world_pos);
     portal_clip(rec, world_pos);
 }
 
@@ -5649,6 +5668,8 @@ fn blend_casts(flags: vec4<u32>, tex_alpha: f32, alpha: f32, hole: bool) -> bool
 @fragment
 fn fs_shadow(in: ShadowOut, @builtin(front_facing) front: bool) {
     let rec = records[in.record];
+    let style = rec.rez.y >> 20u;
+    if (style == 0u || style == REZ_STYLE_GRID) { matrix_rez_clip_at(rec, in.world_pos, shadow_params.anim_clock.x); }
     portal_clip(rec, in.world_pos);
     // a change of level fades the shadow too, its dither still (the shadow
     // map's texels are filtered anyway)
@@ -6011,6 +6032,7 @@ fn impostor_sample(in: SpriteOut) -> vec4<f32> {
 }
 
 fn impostor_color(in: SpriteOut) -> vec4<f32> {
+    let fw = fwidth(in.world_pos);
     let t = impostor_sample(in);
     if (t.a < 0.5) {
         discard;
@@ -6031,7 +6053,7 @@ fn impostor_color(in: SpriteOut) -> vec4<f32> {
     let in_water=water_fogs_source(in.world_pos);
     if(!is_classic_sky() || in_water){col=apply_fog_known(col,in.world_pos,in_water);}
     else{col=weather_fog(col,in.world_pos);}
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(matrix_arrival_color(in.world_pos, in.normal, fw, col), 1.0);
 }
 
 // The card's depth alone (contact shadows, TAA): where its picture is covered.

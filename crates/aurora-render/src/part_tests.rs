@@ -40,6 +40,7 @@ fn eye_clip(r:DrawRecord,p:vec4<f32>)->vec4<f32> {{return p;}}
 fn poser_part_uv(r:DrawRecord,v:VsIn)->vec2<f32> {{return vec2<f32>(0.0);}}
 fn sample_tex(t:u32,uv:vec2<f32>)->vec4<f32> {{return vec4<f32>(1.0);}}
 fn portal_clip(r:DrawRecord,p:vec3<f32>) {{}}
+fn matrix_rez_clip(r:DrawRecord,p:vec3<f32>) {{}}
 fn input(vertex:u32,instance:u32)->VsIn {{
     let r=records[instance];
     let index=(vertex+r.tex.x)%3u;

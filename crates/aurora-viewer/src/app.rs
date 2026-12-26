@@ -509,6 +509,11 @@ impl WindowedGeometry {
     }
 }
 
+struct MatrixArrival {
+    visible_since: Option<Instant>,
+    reveal: Option<(Instant, Vec3, f32)>,
+}
+
 /// Teleport screen state (also the login loading screen fading out).
 struct TpOverlay {
     start: Instant,
@@ -1153,6 +1158,8 @@ pub struct App {
     scene_capture_place: Option<(crate::login_accounts::Account, String)>,
     /// Teleport screen: start, end (fade out), destination.
     tp_overlay: Option<TpOverlay>,
+    matrix_region: Option<aurora_net::RegionHandle>,
+    matrix_arrival: Option<MatrixArrival>,
     was_teleporting: bool,
     /// Offline demo teleport: started at.
     demo_tp_start: Option<Instant>,
@@ -2338,6 +2345,54 @@ fn restore_suppressed_sounds(
 }
 
 impl App {
+    /// A region-wide reveal starts once visible materials are mostly resident.
+    fn update_matrix_arrival(&mut self, far_reach: f32) -> [f32; 4] {
+        let now = Instant::now();
+        let region = self.world.main_region;
+        if !self.scene.rez.enabled || !matches!(self.screen, Screen::World | Screen::Loading { .. }) || region.is_none() {
+            self.matrix_region = None;
+            self.matrix_arrival = None;
+            return [0.0; 4];
+        }
+        let replay = self.demo && self.frame_count == 720 && std::env::var_os("AURORA_DEMO_MATRIX_ARRIVAL").is_some();
+        if replay || (region != self.matrix_region && (self.world.movement_complete || self.demo) && !self.world.teleporting) {
+            self.matrix_region = region;
+            self.matrix_arrival = (replay || !self.world.arrived_by_crossing).then_some(MatrixArrival {
+                visible_since: None,
+                reveal: None,
+            });
+        }
+        let Some(arrival) = self.matrix_arrival.as_mut() else {
+            return [0.0; 4];
+        };
+        let visible = matches!(self.screen, Screen::World) && self.tp_overlay.is_none();
+        if visible {
+            let since = *arrival.visible_since.get_or_insert(now);
+            let ready = self.world.terrain_progress() >= 0.9 && self.scene.textures.visible_material_readiness() >= 0.85;
+            if arrival.reveal.is_none()
+                && since.elapsed() >= Duration::from_millis(850)
+                && (ready || since.elapsed() >= Duration::from_secs(10))
+            {
+                let origin = self.world.agent.position;
+                let radius = self.settings.draw_distance * 1.25 + self.camera.position.distance(origin) + 12.0;
+                arrival.reveal = Some((now, origin, radius));
+            }
+        }
+        if let Some((began, origin, radius)) = arrival.reveal {
+            let t = began.elapsed().as_secs_f32() / 3.0;
+            if t >= 1.0 {
+                self.matrix_arrival = None;
+                return [0.0; 4];
+            }
+            let far = (far_reach + self.camera.position.distance(origin) + 12.0 - radius).max(0.0);
+            let distant = ((t - 0.75) / 0.25).clamp(0.0, 1.0);
+            let r = (radius * t.powf(1.7) + far * distant * distant).max(0.001);
+            return [origin.x, origin.y, origin.z, r];
+        }
+        let origin = self.world.agent.position;
+        [origin.x, origin.y, origin.z, -1.0]
+    }
+
     // Growing editor state must not accumulate large return-value temporaries
     // on the Windows main stack while the avatar library is being loaded.
     pub fn new() -> anyhow::Result<Box<App>> {
@@ -2771,6 +2826,8 @@ impl App {
             scene_capture_pending: false,
             scene_capture_place: None,
             tp_overlay: None,
+            matrix_region: None,
+            matrix_arrival: None,
             was_teleporting: false,
             demo_tp_start: None,
             demo_tp_triggered: false,
@@ -15291,6 +15348,32 @@ impl App {
         }
         let far_terrain = self.far_terrain_frame(&gfx.renderer, studio_view.is_some());
         let (sun_shadows, shadows_to_come) = sun_shadows(self.photo_shadow_quality(), &self.screen);
+        let matrix_arrival = self.update_matrix_arrival(far_terrain.as_ref().map_or(0.0, |f| f.reach));
+        if matrix_arrival[3] > 0.2 && !scene_paused {
+            use aurora_render::{ParticleInstance, particle_flags};
+            let origin = Vec3::from_array([matrix_arrival[0], matrix_arrival[1], matrix_arrival[2]]);
+            let radius = matrix_arrival[3];
+            let color = self.palette.aurora_gradient()[0].to_array();
+            // Stable Fibonacci points spread the sparks across the entire expanding shell.
+            const SPARKS: usize = 768;
+            for i in 0..SPARKS {
+                let z = 1.0 - 2.0 * (i as f32 + 0.5) / SPARKS as f32;
+                let phi = i as f32 * 2.399_963_1;
+                let radial = (1.0 - z * z).sqrt();
+                let dir = Vec3::new(radial * phi.cos(), radial * phi.sin(), z);
+                let jitter = (i as f32 * 17.13 + radius * 3.0).sin();
+                let size = (radius * 0.003).clamp(0.025, 0.32);
+                self.scene.lists.particles.push(ParticleInstance {
+                    pos: (origin + dir * (radius + jitter * 0.25)).to_array(),
+                    texture: aurora_render::textures::WHITE,
+                    size: [size, size * 1.8],
+                    flags: particle_flags::EMISSIVE | particle_flags::ADDITIVE,
+                    color: [color[0], color[1], color[2], (100.0 + 100.0 * jitter.abs()) as u8],
+                    glow: 0.65,
+                    ..Default::default()
+                });
+            }
+        }
         let mut fp = FrameParams {
             // (a window behind past the driver's budget, or on a card another
             // program keeps busy, pauses its 3D drawing: its 3D targets
@@ -15358,6 +15441,7 @@ impl App {
                 self.palette.violet_light
             })
             .to_array(),
+            matrix_arrival,
             rez_gradient: {
                 // AURORA_REZ_STYLE=1|2|3: the effect's look (Matrix rain,
                 // scanlines, wireframe), for comparing the styles.

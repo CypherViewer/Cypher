@@ -99,18 +99,17 @@ const MIN_PIXELS: f32 = 24.0;
 const AVATAR_DISTANCE: f32 = 96.0;
 const AVATAR_PIXELS: f32 = 12.0;
 /// Length of a derez, how long a killed object's last frame stays drawn.
-pub const DEREZ: Duration = Duration::from_millis(700);
+pub const DEREZ: Duration = Duration::from_millis(1100);
 /// More objects than this killed at once: no derez (a burst, a cleanup).
 const MAX_KILLS: usize = 24;
 /// Loaded within this long of its grid (from the caches): a fade, never a
 /// line, so an arrival with thousands of cached objects is no firework.
 const HOLOGRAM_AFTER: Duration = Duration::from_millis(300);
 /// The grid of a rezzed object stays at least this long before the line:
-/// its lines trace in from the base in the first 0.2 s (`REZ_INTRO` in
+/// its lines trace down from the top in the first 0.45 s (`REZ_INTRO` in
 /// object.wgsl).
-const MIN_HOLOGRAM: Duration = Duration::from_millis(300);
-/// A rezzed object ready at once (from the caches, a copy in the build
-/// tools) gets a quick line instead.
+const MIN_HOLOGRAM: Duration = Duration::from_millis(450);
+/// A cached object arriving in view gets a quick line.
 const QUICK_SWEEP: Duration = Duration::from_millis(300);
 /// What an avatar puts on or takes off once it has been there this long
 /// rezzes or derezzes on it; this many items within `OUTFIT_WINDOW` (or
@@ -406,15 +405,13 @@ fn next_step(
             // (out of view or far: the cloud, as before)
             if !near {
                 if age > AVATAR_LIMIT { Step::Drop } else { Step::Stay }
-            } else if loaded {
-                Step::Sweep
             } else {
                 Step::Hologram
             }
         }
         Phase::Waiting => {
-            // a rezzed object ready at once (the others start in the grid)
-            if !loaded {
+            // Newly created objects begin with code even if their assets are cached.
+            if !loaded || (rezzed && near) {
                 Step::Hologram
             } else if near {
                 Step::Quick
@@ -426,7 +423,7 @@ fn next_step(
             // an avatar's grid stays until it can really be drawn (the
             // signal that ends its cloud: `loading.rs`), so the line never
             // ends on a cloud or a grey body; past the limit it shows anyway
-            if loaded || in_phase >= AVATAR_GRID_LIMIT {
+            if (loaded && in_phase >= MIN_HOLOGRAM) || in_phase >= AVATAR_GRID_LIMIT {
                 if near { Step::Sweep } else { Step::Fade }
             } else {
                 Step::Stay
@@ -1715,11 +1712,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rezzed_object_ready_at_once_gets_a_quick_line() {
+    fn a_rezzed_object_ready_at_once_starts_in_the_grid() {
         let w = Phase::Waiting;
         assert_eq!(
             next_step(w, false, false, true, true, true, true, Duration::ZERO, Duration::ZERO),
-            Step::Quick
+            Step::Hologram
         );
         // far: nothing (it is ready: no grey to hide)
         assert_eq!(
@@ -1742,7 +1739,7 @@ mod tests {
         );
         assert_eq!(
             next_step(w, true, false, false, true, true, true, Duration::ZERO, Duration::ZERO),
-            Step::Sweep
+            Step::Hologram
         );
         // out of view: the cloud as before, until it comes into view
         assert_eq!(next_step(w, true, false, false, true, false, true, S, Duration::ZERO), Step::Stay);

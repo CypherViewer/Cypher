@@ -121,12 +121,12 @@ struct FarShaded {
 
 // terrain_color (env.wgsl) without what far away cannot be seen: no detail
 // textures, shadows, wet sand, caustics nor local lights.
-fn far_shade(in: FarOut, dx: vec2<f32>, dy: vec2<f32>) -> FarShaded {
+fn far_shade(in: FarOut, dx: vec2<f32>, dy: vec2<f32>, fw: vec3<f32>) -> FarShaded {
     let albedo = textureSampleGrad(far_pictures, far_sampler, in.uv, i32(in.slot), dx, dy).rgb;
-    return far_lit(albedo, normalize(in.normal), in.world_pos, in.clip.xy);
+    return far_lit(albedo, normalize(in.normal), in.world_pos, in.clip.xy, fw);
 }
 
-fn far_lit(albedo: vec3<f32>, n: vec3<f32>, world_pos: vec3<f32>, pixel: vec2<f32>) -> FarShaded {
+fn far_lit(albedo: vec3<f32>, n: vec3<f32>, world_pos: vec3<f32>, pixel: vec2<f32>, fw: vec3<f32>) -> FarShaded {
     var out: FarShaded;
     if (is_classic_sky()) {
         let a = ll_atmos(world_pos - frame.camera_pos.xyz);
@@ -141,6 +141,7 @@ fn far_lit(albedo: vec3<f32>, n: vec3<f32>, world_pos: vec3<f32>, pixel: vec2<f3
         let lit = shade_pbr(albedo, 0.0, 0.95, 0.95, 1.0, n, v, world_pos, 1.0, pixel, true);
         out.color = apply_fog(lit, world_pos);
     }
+    out.color = matrix_arrival_color(world_pos, n, fw, out.color);
     out.albedo = albedo;
     out.normal = n;
     return out;
@@ -150,10 +151,11 @@ fn far_lit(albedo: vec3<f32>, n: vec3<f32>, world_pos: vec3<f32>, pixel: vec2<f3
 fn fs_far(in: FarOut) -> @location(0) vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    let fw = fwidth(in.world_pos);
     // (the shading on the branch that keeps the pixel, as fs_terrain)
     var out = vec4<f32>(0.0);
     if (far_kept(in)) {
-        out = vec4<f32>(far_shade(in, dx, dy).color, 1.0);
+        out = vec4<f32>(far_shade(in, dx, dy, fw).color, 1.0);
     } else {
         discard;
     }
@@ -164,9 +166,10 @@ fn fs_far(in: FarOut) -> @location(0) vec4<f32> {
 fn fs_far_g(in: FarOut) -> GOut {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    let fw = fwidth(in.world_pos);
     var o: GOut;
     if (far_kept(in)) {
-        let s = far_shade(in, dx, dy);
+        let s = far_shade(in, dx, dy, fw);
         o.color = vec4<f32>(s.color, 1.0);
         // matte, not metallic: no screen-space reflection on it
         o.gbuf = vec4<f32>(oct_encode(s.normal), 1.0, 0.0);
@@ -234,9 +237,10 @@ fn far_block_kept(in: FarOut) -> bool {
 fn fs_far_block(in: FarOut) -> @location(0) vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    let fw = fwidth(in.world_pos);
     var out = vec4<f32>(0.0);
     if (far_block_kept(in)) {
-        out = vec4<f32>(far_shade(in, dx, dy).color, 1.0);
+        out = vec4<f32>(far_shade(in, dx, dy, fw).color, 1.0);
     } else {
         discard;
     }
@@ -247,9 +251,10 @@ fn fs_far_block(in: FarOut) -> @location(0) vec4<f32> {
 fn fs_far_block_g(in: FarOut) -> GOut {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    let fw = fwidth(in.world_pos);
     var o: GOut;
     if (far_block_kept(in)) {
-        let s = far_shade(in, dx, dy);
+        let s = far_shade(in, dx, dy, fw);
         o.color = vec4<f32>(s.color, 1.0);
         o.gbuf = vec4<f32>(oct_encode(s.normal), 1.0, 0.0);
         o.albedo = vec4<f32>(s.albedo, 1.0);
@@ -324,7 +329,7 @@ fn far_model_shade(in: FarModelOut, dx: vec3<f32>, dy: vec3<f32>) -> FarShaded {
     let size = length(n);
     n = select(vec3<f32>(0.0, 0.0, 1.0), n / size, size > 1e-12);
     if (dot(n, far.eye.xyz - in.world_pos) < 0.0) { n = -n; }
-    return far_lit(in.color.rgb, n, in.world_pos, in.clip.xy);
+    return far_lit(in.color.rgb, n, in.world_pos, in.clip.xy, abs(dx) + abs(dy));
 }
 
 @fragment

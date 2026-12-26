@@ -754,6 +754,7 @@ fn water_vertex(input:VsIn)->WaterOut {{
     return WaterOut(frame.view_proj*vec4<f32>(world,1.0),world,20.0);
 }}
 fn water_pixel(surface:WaterOut)->vec4<f32> {{return vec4<f32>(0.0,0.0,1.0,1.0);}}
+fn matrix_arrival_color(p:vec3<f32>,n:vec3<f32>,fw:vec3<f32>,color:vec3<f32>)->vec3<f32> {{return color;}}
 @vertex fn vs_exclusion(input:VsIn)->VsOut {{let water=water_vertex(input);return VsOut(water.clip,water.world_pos);}}
 {vertex}
 {fragment}
