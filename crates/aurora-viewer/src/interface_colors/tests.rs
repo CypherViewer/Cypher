@@ -102,7 +102,7 @@ fn the_accent_leaves_the_z_axis_blue() {
         );
         assert_ne!(p.indigo_light, skin.indigo_light, "{accent}: the accent family still moves");
         let z = crate::build::draw::axis_color(&p, 2);
-        assert_eq!(z, skin.indigo_light, "{accent}");
+        assert_eq!(z, skin.axis_z, "{accent}");
         assert_ne!(z, crate::build::draw::axis_color(&p, 0), "{accent}: Z is not X");
         assert_ne!(z, crate::build::draw::axis_color(&p, 1), "{accent}: Z is not Y");
     }
@@ -387,10 +387,10 @@ fn any_accent_keeps_its_text_and_shows_on_the_panel() {
         );
         assert!(contrast(p.violet, p.panel) >= UI, "{accent:?} → {:?}", p.violet);
         assert!(contrast(p.on_accent, p.violet) >= need, "on {:?}: {:?}", p.violet, p.on_accent);
-        assert!([s.on_accent, s.navy].contains(&p.on_accent));
+        assert!([s.on_accent, s.ink, Color32::WHITE, Color32::BLACK].contains(&p.on_accent));
         assert_eq!(adjusted.accent, contrast(accent, s.panel) < UI, "{accent:?}");
     }
-    // the skin's violet keeps its white text, a bright yellow takes navy
+    // The primary and a bright accent keep the dark text.
     assert_eq!(
         derive(
             s,
@@ -413,7 +413,7 @@ fn any_accent_keeps_its_text_and_shows_on_the_panel() {
         )
         .0
         .on_accent,
-        s.navy
+        s.on_accent
     );
 }
 

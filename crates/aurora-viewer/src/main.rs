@@ -71,6 +71,7 @@ mod far_terrain;
 mod fast_hash;
 mod file_watch;
 mod film_sound;
+mod folderstorm;
 mod frame_par;
 mod frame_profile;
 mod game_control;
@@ -108,6 +109,7 @@ mod mac_quit;
 #[cfg(target_os = "macos")]
 mod mac_window_menu;
 mod machine_id;
+mod mcp_bridge;
 mod media;
 mod motion_blur;
 mod movement;

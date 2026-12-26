@@ -37,6 +37,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 use uuid::Uuid;
 
+mod folderstorm;
+
 #[derive(Default)]
 pub(super) struct State {
     pub manager: Manager,

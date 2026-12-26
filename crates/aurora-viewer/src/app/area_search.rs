@@ -105,6 +105,11 @@ pub(super) struct Feed {
 }
 
 impl Feed {
+    /// Already-loaded object properties for automation queries.
+    pub(super) fn props(&self) -> &HashMap<Uuid, ObjectProps> {
+        &self.props
+    }
+
     pub(super) fn expects(&self, id: &Uuid) -> bool {
         self.recent.get(id).is_some_and(|until| Instant::now() < *until)
     }

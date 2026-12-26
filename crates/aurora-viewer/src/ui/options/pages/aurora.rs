@@ -85,10 +85,10 @@ fn write_all(s: &mut Settings, look: Look) {
     s.synchronize_animations = aurora;
 }
 
-/// The aurora gradient at `t` (0 at its start, 1 at its end): the brand's
-/// green, turquoise, indigo, violet and rose, taken from the palette.
+/// The branded gradient at `t` (0 at its dark end, 1 at its bright end).
 pub(crate) fn aurora_color(p: &Palette, t: f32) -> Color32 {
-    let stops = [p.success, p.teal, p.indigo_light, p.violet_light, p.rose];
+    let [light, primary, dark] = p.aurora_gradient();
+    let stops = [dark, primary, light];
     let x = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
     let i = (x.floor() as usize).min(stops.len() - 2);
     stops[i].lerp_to_gamma(stops[i + 1], x - i as f32)
@@ -718,10 +718,10 @@ mod tests {
     }
 
     #[test]
-    fn the_aurora_gradient_runs_from_green_to_rose() {
+    fn the_gradient_follows_the_primary_accent() {
         let p = crate::theme::Theme::default().palette();
-        assert_eq!(aurora_color(&p, 0.0), p.success);
-        assert_eq!(aurora_color(&p, 1.0), p.rose);
-        assert_eq!(aurora_color(&p, 0.5), p.indigo_light);
+        assert_eq!(aurora_color(&p, 0.0), p.indigo);
+        assert_eq!(aurora_color(&p, 1.0), p.violet_light);
+        assert_eq!(aurora_color(&p, 0.5), p.violet);
     }
 }

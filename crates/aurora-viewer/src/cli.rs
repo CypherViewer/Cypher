@@ -47,6 +47,8 @@ pub struct Cli {
     /// `--uninstall`: remove what the viewer registered on this computer,
     /// print what it did and exit, without a window (`uninstall.rs`).
     pub uninstall: bool,
+    /// Enable MCP for this viewer session.
+    pub mcp_api: bool,
     /// `--packaged`: what `AURORA_PACKAGED=1` says (`updater::packaged`),
     /// for the link entry a packaged viewer registers (`url_scheme.rs`): a
     /// link opened while Aurora is closed starts the executable, not the
@@ -103,6 +105,7 @@ pub fn get() -> &'static Cli {
                 .collect::<Vec<_>>()
                 .join(", ");
             println!("{}", aurora_i18n::tr!("cli-usage-text", languages = languages));
+            println!("{}", aurora_i18n::tr!("fs-mcp-cli-help"));
             std::process::exit(0);
         }
         if cli.version {
@@ -121,6 +124,8 @@ fn parse(args: impl Iterator<Item = String>) -> Cli {
             cli.help = true;
         } else if a == "-V" || a == "--version" {
             cli.version = true;
+        } else if a == "--mcp-api" {
+            cli.mcp_api = true;
         } else if a == "--uninstall" {
             cli.uninstall = true;
         } else if let Some(value) = a.strip_prefix("--language=") {

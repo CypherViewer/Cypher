@@ -12,7 +12,7 @@
 // See NOTICE.md.
 
 //! Customisable egui theme. Defaults follow the Aurora brand palette
-//! (subtle glass, violet/indigo accents on navy). Users can override any color in
+//! (subtle glass, emerald accents on charcoal). Users can override any color in
 //! `theme.json` in the config directory.
 
 use egui::{Color32, CornerRadius, Stroke, Visuals};
@@ -53,27 +53,27 @@ impl Default for Theme {
     /// the shared hierarchy documented in `docs/BRANDING.md`.
     fn default() -> Self {
         Theme {
-            violet: "#8B5CF6".into(),
-            indigo: "#4F46E5".into(),
-            teal: "#5EEAD4".into(),
-            navy: "#070B1F".into(),
-            panel: "#252830".into(),
-            bar: "#1B1E26".into(),
-            field: "#181B23".into(),
-            raised: "#363B47".into(),
-            violet_light: "#A78BFA".into(),
-            violet_pale: "#C4B5FD".into(),
-            ink: "#E8EDFB".into(),
-            muted: "#9AA6C6".into(),
-            muted_dim: "#6F7BA0".into(),
+            violet: "#32C96A".into(),
+            indigo: "#126B39".into(),
+            teal: "#86F5A7".into(),
+            navy: "#08140D".into(),
+            panel: "#202A24".into(),
+            bar: "#161F19".into(),
+            field: "#111A14".into(),
+            raised: "#30423A".into(),
+            violet_light: "#86F5A7".into(),
+            violet_pale: "#AFFFC7".into(),
+            ink: "#E1F3E7".into(),
+            muted: "#A2B9AB".into(),
+            muted_dim: "#799888".into(),
             amber: "#FCD34D".into(),
             rose: "#F472B6".into(),
             danger: "#F87171".into(),
             success: "#4ADE80".into(),
             warn: "#FB923C".into(),
             danger_dim: "#A85252".into(),
-            indigo_light: "#818CF8".into(),
-            on_accent: "#FFFFFF".into(),
+            indigo_light: "#58D680".into(),
+            on_accent: "#08140D".into(),
             panel_alpha: 230,
             button_radius: 5,
             window_radius: 3,
@@ -115,7 +115,7 @@ pub struct Palette {
     pub warn: Color32,
     pub danger_dim: Color32,
     pub indigo_light: Color32,
-    /// The Z axis of the build tools: the skin's light indigo, which the
+    /// The Z axis of the build tools: blue, which the
     /// interface accent does not recolour (X and Y are `danger`, `success`).
     /// The Legacy Viewer keeps red, green and blue whatever the skin
     /// (LLManipTranslate::renderArrow, indra/newview/llmaniptranslate.cpp).
@@ -151,11 +151,11 @@ pub struct Marks {
 
 impl Palette {
     /// The brand gradient in the world (docs/BRANDING.md: gradients are for
-    /// brand elements), from its bright end to its deep one: teal, light
-    /// indigo, violet, the colors of the aurora of the login screen. The
+    /// brand elements), from its bright end through the primary accent to
+    /// its deep shade. The
     /// rez effect runs along it (scene/rez.rs).
     pub fn aurora_gradient(&self) -> [Color32; 3] {
-        [self.teal, self.indigo_light, self.violet]
+        [self.violet_light, self.violet, self.indigo]
     }
 
     /// A northern light, from the green of its foot to the violet of its
@@ -220,7 +220,7 @@ impl Theme {
             warn: hex(&self.warn),
             danger_dim: hex(&self.danger_dim),
             indigo_light: hex(&self.indigo_light),
-            axis_z: hex(&self.indigo_light),
+            axis_z: hex("#818CF8"),
             marks: Marks {
                 violet: hex(&self.violet),
                 violet_light: hex(&self.violet_light),

@@ -330,6 +330,7 @@ mod joystick;
 mod land_moderation;
 mod land_rights;
 mod link_health;
+mod local_assistant;
 mod login_cancel;
 mod login_favorites;
 mod login_start;
@@ -4629,6 +4630,7 @@ impl App {
     }
 
     fn on_app_event(&mut self, ev: NetEvent) {
+        crate::mcp_bridge::observe(&ev);
         // a login cancelled by hand (#5035): its end, or the answer that
         // crossed it, which starts the session and logs it out at once
         if self.login_answer_crossed_cancel(&ev) {
@@ -4767,7 +4769,10 @@ impl App {
             return;
         }
         if let NetEvent::MeshQuoted { request, result } = ev {
-            self.imports.mesh_quoted(request, result);
+            // Folderstorm: route the assistant's one-use offer to its own plan.
+            if !crate::mcp_bridge::mesh_quoted(request, &result) {
+                self.imports.mesh_quoted(request, result);
+            }
             return;
         }
         if let NetEvent::AssetUploaded { request, result } = ev {
@@ -4780,6 +4785,13 @@ impl App {
             }
             if self.outfit_hd_owns(request) {
                 self.outfit_hd_uploaded(result);
+                return;
+            }
+            // Folderstorm: the local assistant's upload (mcp-uploads.md)
+            if crate::mcp_bridge::upload_owns(request) {
+                if let Some(item) = crate::mcp_bridge::uploaded(request, result) {
+                    self.world.inventory.add_items(vec![item]);
+                }
                 return;
             }
             if self.build.material_uploads.remove(&request) {
@@ -4818,6 +4830,11 @@ impl App {
             };
             let gesture = item.asset_type == 21;
             let id = item.id;
+            // Folderstorm: the local assistant's new item: no rename in the inventory
+            if crate::mcp_bridge::created_by_assistant(id) {
+                self.world.inventory.add_items(vec![item]);
+                return;
+            }
             if self.create_landmark_ui.created(id, item.parent, item.asset_type) {
                 // the Create Landmark window edits it: no rename in the inventory
                 self.world.inventory.add_items(vec![item]);
@@ -4942,6 +4959,11 @@ impl App {
             }
             if self.imports.folders.owns(request) {
                 self.imports.import_folder_result(request, result, &mut self.world.inventory);
+                return;
+            }
+            // Folderstorm: a folder of the local assistant's upload (mcp-uploads.md)
+            if crate::mcp_bridge::upload_folder_owns(request) {
+                crate::mcp_bridge::upload_folder_result(request, result, &mut self.world.inventory);
                 return;
             }
             if self.texture_library_result(request, &result) {
@@ -12553,6 +12575,7 @@ impl App {
         self.between.turn("loop_window");
         self.world.anti_spam.configure(self.settings.anti_spam);
         self.update_rlva();
+        self.local_assistant_frame();
         if self.demo && self.frame_count == 700 && std::env::var_os("AURORA_DEMO_ANTI_SPAM").is_some() {
             for event in crate::demo::anti_spam::events(self.world.agent_id) {
                 if let Some(event) = self.world.apply(event) {
@@ -13422,6 +13445,7 @@ impl App {
         {
             self.input = input;
         }
+        self.local_assistant_navigation(); // Folderstorm: the local assistant's move, before the autopilot
         self.update_autopilot(dt);
         self.update_selection_turn(dt);
         self.vr_update_body_follow(typing, dt);
@@ -14049,6 +14073,7 @@ impl App {
                 .ik_editor
                 .pose_layers_with_base(&self.world, |id| self.scene.skeleton_base(&id));
             self.scene.poser = poser;
+            self.local_assistant_pose(); // Folderstorm: the local assistant's pose (mcp-gestures.md)
             self.outfit_portrait_pose();
             self.ik_editor.tick_pose_storage(&self.scene.jobs, &self.egui_ctx, &self.world);
             if !self.scene.poser.is_empty() {
@@ -16557,6 +16582,7 @@ impl App {
         self.poll_key_to_name();
 
         self.poll_outfit_photo(&gfx.renderer);
+        self.local_assistant_photo(&gfx.renderer);
         if let Some(request) = self.inventory_images.capture.take() {
             if !gfx.renderer.can_capture() {
                 // a surface that cannot be read back never answers: refused
@@ -24428,6 +24454,7 @@ impl App {
                 for action in ui::inventory::task_drop::confirm(&ctx, &p, &mut self.task_transfer) {
                     self.apply_inventory_action(action);
                 }
+                crate::mcp_bridge::ask::show(&ctx, &p); // Folderstorm: local assistant's Ask dialog
                 if let Some(confirm) = ui::object_actions::confirm_copy(&ctx, &p, &mut self.contents_copies.confirm) {
                     self.contents_copy_confirmed(confirm);
                 }
@@ -29313,6 +29340,7 @@ impl ApplicationHandler for App {
     /// closed connection and every exit ended in a segmentation fault (before
     /// the browsers' private profiles were cleaned up).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        crate::mcp_bridge::shutdown();
         self.hide_windows_for_exit();
         // a password the user asked to forget leaves the store before the
         // process ends (a store waiting on its unlock dialog is not waited

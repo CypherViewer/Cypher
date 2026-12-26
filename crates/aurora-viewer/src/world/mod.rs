@@ -5962,6 +5962,8 @@ impl World {
         if !self.omnifilter_chat(&mut c) {
             return;
         }
+        // Folderstorm: the local assistant's script output feed (mcp-task-scripts.md)
+        crate::mcp_bridge::script_feed::capture(&c, self.agent_id);
         // forwardChatToIDE, where processChat sends it: after the filters,
         // before the debug window takes its lines
         self.editor_sync_chat.offer(&c);

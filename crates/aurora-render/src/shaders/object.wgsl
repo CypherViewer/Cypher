@@ -3044,6 +3044,51 @@ fn rez_scan(z: f32, step: f32) -> f32 {
     return (1.0 - smoothstep(fw * 0.5, fw * 1.5, q)) * (1.0 - smoothstep(0.12, 0.35, fw));
 }
 
+// A four-by-six bitmap alphabet, sampled in world-space character cells.
+// The long vertical streams share the frame clock, so linkset faces line up.
+const REZ_GLYPHS: array<u32, 16> = array<u32, 16>(
+    0x699996u, 0xe44464u, 0xf24896u, 0x698687u,
+    0x888f99u, 0x69871fu, 0x69971eu, 0x22248fu,
+    0x699696u, 0x78e996u, 0x99f996u, 0x799797u,
+    0xe1111eu, 0x799997u, 0xf1171fu, 0x11171fu
+);
+
+fn rez_matrix_rain(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    // Use the most front-facing projection: walls scroll down in world Z,
+    // horizontal surfaces scroll along world Y.
+    var uv = p.yz;
+    var fw = rez_fw.yz;
+    let normal = abs(n);
+    if (normal.z >= max(normal.x, normal.y)) {
+        uv = p.xy;
+        fw = rez_fw.xy;
+    } else if (normal.y >= normal.x) {
+        uv = p.xz;
+        fw = rez_fw.xz;
+    }
+    let scale = vec2<f32>(0.19, 0.29);
+    var grid = uv / scale;
+    let column = floor(grid.x);
+    let seed = rez_hash(vec3<f32>(column, 4.0, 19.0));
+    let time = f32(frame.anim_clock.x % 600000u) * 0.001;
+    grid.y += time * (1.9 + seed * 2.8) + seed * 23.0;
+    let row = floor(grid.y);
+    let glyph = u32(rez_hash(vec3<f32>(column, row, floor(time * 2.0))) * 16.0) % 16u;
+    let cell = fract(grid);
+    let pixel = (vec2<f32>(cell.x, 1.0 - cell.y) - vec2<f32>(0.12, 0.10)) * vec2<f32>(5.0, 7.5);
+    let bounded = clamp(pixel, vec2<f32>(0.0), vec2<f32>(3.999, 5.999));
+    let bit = u32(floor(bounded.y)) * 4u + u32(floor(bounded.x));
+    let mask = f32((REZ_GLYPHS[glyph] >> bit) & 1u);
+    let inside = step(0.0, pixel.x) * step(pixel.x, 4.0) * step(0.0, pixel.y) * step(pixel.y, 6.0);
+    let phase = fract((row + seed * 37.0) / (9.0 + floor(seed * 13.0)));
+    let tail = pow(phase, 2.5);
+    let head = smoothstep(0.84, 1.0, phase);
+    // Fade the fine glyphs at distance instead of introducing temporal aliasing.
+    let footprint = max(fw.x / scale.x, fw.y / scale.y);
+    let lod = 1.0 - smoothstep(0.12, 0.42, footprint);
+    return mask * inside * (0.18 + tail + head * 0.8) * lod;
+}
+
 // The look of what is still to come: a dark tint of the surface, lines in
 // the gradient (`g`: where on it), a glowing rim, a soft band of light
 // climbing it and a faint shimmer of its cells.
@@ -3057,7 +3102,7 @@ fn rez_hologram(col: vec3<f32>, in: VsOut, n: vec3<f32>, g: f32, h: f32, t: f32,
     } else if (style == REZ_STYLE_WIRE) {
         lines = max(rez_lines(in.world_pos, n, 0.125), 0.35 * rez_lines(in.world_pos, n, 0.03125));
     } else {
-        lines = max(rez_lines(in.world_pos, n, 0.25), 0.4 * rez_scan(in.world_pos.z, 0.0625));
+        lines = rez_matrix_rain(in.world_pos, n);
     }
     let cell = floor(in.world_pos / 0.25);
     let shimmer = 0.8 + 0.2 * sin(t * 5.0 + rez_hash(cell) * 6.2831853);

@@ -328,10 +328,12 @@ impl App {
         });
     }
     pub(super) fn finish_inventory_image(&mut self, request: Uuid, error: Option<String>) {
+        crate::mcp_bridge::image_finished(request, error.as_deref());
         self.inventory_images.requests.remove(&request);
         if self.inventory_images.outfit == Some(request) {
             // the gallery's snapshot has no window: Appearance says why
             self.inventory_images.outfit = None;
+            crate::mcp_bridge::thumbnail_done(error.as_deref());
             self.outfit_batch_picture_ended(error.as_deref());
             if let Some(error) = error {
                 self.appearance_ui.message = error;
@@ -382,7 +384,8 @@ impl App {
                 continue;
             };
             let outfit = self.inventory_images.outfit == Some(reply.request);
-            if !outfit && inventory_panel(self, reply.request).is_none_or(|st| st.item != Some(item)) {
+            let assistant = crate::mcp_bridge::image_job(reply.request); // Folderstorm: the local assistant's picture has no window
+            if !outfit && !assistant && inventory_panel(self, reply.request).is_none_or(|st| st.item != Some(item)) {
                 self.finish_inventory_image(reply.request, None);
                 continue;
             }
@@ -464,6 +467,10 @@ impl App {
                             }
                         }
                         Prepared::Upload(data) => {
+                            // Folderstorm: the local assistant's thumbnail is decided again just before it is sent
+                            if outfit && self.local_assistant_thumbnail_stopped(reply.request) {
+                                continue;
+                            }
                             self.inventory_ui.pending = Some(reply.request);
                             if let Some(st) = inventory_request_state(self, reply.request) {
                                 st.begin_thumbnail_upload(reply.request);

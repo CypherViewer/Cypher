@@ -1519,3 +1519,18 @@ Aurora Viewer is not affiliated with Linden Lab or the Firestorm project.
 Second Life® is a trademark of Linden Research, Inc.
 
 Experimental headset viewing: [cross-platform VR setup and limitations](docs/VR.md).
+
+## Cypher MCP development
+
+Cypher integrates the Folderstorm2 MCP protocol, sidecar and native viewer
+bridge. The sidecar communicates over stdio and discovers authenticated
+loopback endpoints under Cypher's discovery directory.
+
+Build the sidecar with `cargo build -p folderstorm-mcp --bin cypher-mcp`.
+Start the viewer with `cargo run -p aurora-viewer -- --mcp-api` to enable
+MCP for that session, or enable Local assistant access in Preferences ›
+Privacy. The setup section provides a client configuration and connection
+check. `CYPHER_MCP_DISCOVERY` can select a separate discovery directory.
+
+For offline viewer integration testing, set `AURORA_DEMO=1` and
+`AURORA_DEMO_MCP=ask`. These are demo fixtures, independent of a grid login.

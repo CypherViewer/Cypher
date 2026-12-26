@@ -617,7 +617,7 @@ ui-options-reset-windows-text = Every window is reset to its default place and s
 
 ui-options-aurora-profiles-help = A header with an image, badges and actions, with content in cards, or Legacy Viewer-style windows with tabs such as Second Life, Feed and Favourites. Both styles apply to avatars and groups.
 
-ui-options-aurora-rez-effect-help = An object or avatar appearing while you watch: a glowing grid while it loads, then a line of light that reveals it. Or grey until it has loaded, like the Legacy Viewer. Off with Reduce animations.
+ui-options-aurora-rez-effect-help = An object or avatar appearing while you watch: cascading luminous characters while it loads, then a line of light that reveals it. Or grey until loaded. Off with Reduce animations.
 
 ui-options-aurora-rez-effect-classic = Grey (Legacy)
 
@@ -952,3 +952,9 @@ ui-options-prompts-requests-hint = Requests to join you appear in the centre of 
 ui-options-prompts-friends-hint = Friend requests from anyone appear in the centre of the screen instead of as a toast.
 
 object-export-materials-gltf-only = Only the glTF format saves PBR materials; the others keep each face's texture, or its colour when the texture is not saved.
+
+# Cypher MCP messages adapted from Folderstorm2.
+fs-mcp-ask-build-surface = Change face { $face } of the object “{ $object }” (colour, glow or texture repeats)
+fs-mcp-ask-favorite-add = Add { $what } to Favourites
+fs-mcp-ask-favorite-remove = Remove { $what } from Favourites
+fs-mcp-edit-hint = Create folders and new items (notecards, scripts, landmarks…), rename items and folders, change descriptions, favourites and pictures. System folders, the Library and items without Modify permission stay as they are.

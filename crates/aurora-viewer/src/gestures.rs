@@ -15,6 +15,8 @@
 //! (Firestorm indra/newview/llgesturemgr.cpp, originally LGPL 2.1).
 
 pub mod builtins;
+
+mod folderstorm;
 pub mod keys;
 #[cfg(test)]
 mod tests;

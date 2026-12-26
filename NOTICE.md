@@ -19,6 +19,14 @@ Aurora Viewer is not provided, endorsed or supported by Linden Research, Inc.
 ("Linden Lab"), The Phoenix Firestorm Project, Inc. or the Alchemy Viewer
 Project. Second Life® is a trademark of Linden Research, Inc.
 
+## Cypher and Folderstorm2
+
+Cypher is a modified version of Aurora Viewer. Its MCP sidecar, bridge,
+operation infrastructure and viewer adapters are derived from
+[Folderstorm2](https://github.com/Sodie-Pop/Folderstorm2), revision
+`dac447afaeed515126b79e883244e24a7940c84e`, copyright the Folderstorm2
+contributors, under GPL-3.0-or-later. Original source notices are retained.
+
 ## Code derived from the Second Life viewer, Firestorm and Alchemy
 
 Many parts of this program are Rust ports of the Second Life viewer

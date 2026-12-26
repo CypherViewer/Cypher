@@ -314,6 +314,7 @@ pub(super) fn page(cx: &mut Cx) {
             },
         );
     });
+    super::local_assistant::page(cx);
 }
 
 #[cfg(test)]

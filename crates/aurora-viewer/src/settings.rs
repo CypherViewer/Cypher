@@ -782,6 +782,9 @@ pub struct Settings {
     pub update_grace: Option<crate::updater::GraceStart>,
     pub area_search: area_search::AreaSearch,
     pub crash_reports: CrashReports,
+    /// Folderstorm: Preferences › Privacy › Local assistant (src/mcp_bridge.rs).
+    #[serde(default)]
+    pub local_assistant: folderstorm_mcp_bridge::LocalAssistant,
     /// Firestorm Language: default follows the OS.
     pub language: String,
     /// Firestorm LanguageIsPublic, exposed through llGetAgentLanguage.
@@ -2773,7 +2776,7 @@ impl Default for ColorSettings {
             tag_linden: hex(0xF472B6),
             tag_match: hex(0xE8EDFB),
             tag_mismatch: hex(0xE8EDFB),
-            map_me: hex(0x8B5CF6),
+            map_me: hex(0x32C96A),
             map_other: hex(0x4ADE80),
             // gold since version 52: the indigo of the friends' tags and chat
             // lines sank into the map tiles, next to our own violet
@@ -2797,17 +2800,17 @@ impl Default for ColorSettings {
             chat_errors: hex(0xF87171),
             chat_object_im: hex(0xA78BFA),
             chat_owner: hex(0xFCD34D),
-            chat_urls: hex(0x5EEAD4),
+            chat_urls: hex(0x86F5A7),
             // every clickable link of a text (web, place, avatar, group)
             // shares the brand teal
-            chat_slurl: hex(0x5EEAD4),
+            chat_slurl: hex(0x86F5A7),
             chat_direct: hex(0xFB923C),
             chat_beyond_range: 0.8,
             sender_avatar: hex(0xC4B5FD),
             sender_object: hex(0x4ADE80),
             mention_text: hex(0xFCD34D),
-            mention_residents: hex(0x8B5CF6),
-            mention_me: hex(0x4F46E5),
+            mention_residents: hex(0x32C96A),
+            mention_me: hex(0x126B39),
         }
     }
 }
@@ -3060,6 +3063,7 @@ impl Default for Settings {
             update_grace: None,
             area_search: Default::default(),
             crash_reports: CrashReports::Ask,
+            local_assistant: Default::default(), // Folderstorm: local assistant
             language: "default".into(),
             language_is_public: true,
             custom_language: false,
