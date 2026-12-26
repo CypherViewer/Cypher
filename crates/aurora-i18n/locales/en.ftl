@@ -18733,6 +18733,7 @@ fs-mcp-ask-countdown = Refused automatically in { $seconds } s.
 fs-mcp-ask-more = { $count ->
     [one] One more request is waiting.
    *[other] { $count } more requests are waiting.
+}
 fs-mcp-ask-one = “{ $name }”
 fs-mcp-ask-many = { $count } entries (“{ $name }”…)
 fs-mcp-ask-create-item = Create the { $kind } “{ $name }” in “{ $folder }”
@@ -18743,23 +18744,34 @@ fs-mcp-ask-batch-rename = Rename { $count } entries, “{ $old }” to “{ $new
 fs-mcp-ask-plan-rename = Rename { $count ->
     [one] one entry
    *[other] { $count } entries
+}:
 fs-mcp-ask-plan-move = Move { $count ->
     [one] one entry
    *[other] { $count } entries
+} to “{ $folder }”:
 fs-mcp-ask-plan-row-rename = “{ $before }” → “{ $after }”
 fs-mcp-ask-plan-row-move = “{ $name }”
 fs-mcp-ask-plan-more = …and { $count } more
 fs-mcp-ask-plan-skipped = { $count ->
     [one] One entry is left out (the plan says why).
    *[other] { $count } entries are left out (the plan says why).
+}
 fs-mcp-ask-picture-set = Set the picture of “{ $name }” to “{ $texture }”
 fs-mcp-ask-picture-clear = Remove the picture of “{ $name }”
 fs-mcp-ask-save-notecard = Save the notecard “{ $name }” ({ $added ->
     [one] one line
    *[other] { $added } lines
+} added, { $removed ->
+    [one] one
+   *[other] { $removed }
+} removed)
 fs-mcp-ask-save-script = Save and compile the script “{ $name }” ({ $added ->
     [one] one line
    *[other] { $added } lines
+} added, { $removed ->
+    [one] one
+   *[other] { $removed }
+} removed)
 fs-mcp-demo-content-folder = Assistant content tests
 fs-mcp-demo-content-notes = Assistant notes
 fs-mcp-demo-content-notes-items = Notes with items
@@ -18823,9 +18835,17 @@ fs-mcp-ask-object-rez-identify = Record the object “{ $object }” as the one 
 fs-mcp-ask-task-script-save = Save and compile the script “{ $name }” in the object “{ $object }” ({ $added ->
     [one] one line
    *[other] { $added } lines
+} added, { $removed ->
+    [one] one
+   *[other] { $removed }
+} removed), stopped afterwards
 fs-mcp-ask-task-script-save-run = Save and compile the script “{ $name }” in the object “{ $object }” ({ $added ->
     [one] one line
    *[other] { $added } lines
+} added, { $removed ->
+    [one] one
+   *[other] { $removed }
+} removed), then leave it running
 fs-mcp-ask-task-script-start = Start the script “{ $name }” in the object “{ $object }”
 fs-mcp-ask-task-script-stop = Stop the script “{ $name }” in the object “{ $object }”
 fs-mcp-ask-task-script-reset = Reset the script “{ $name }” in the object “{ $object }” (it starts over from the beginning)
@@ -18838,6 +18858,10 @@ fs-mcp-ask-dialog-typed = Answer: “{ $text }”
 fs-mcp-ask-script-test = Run a test of { $steps ->
     [one] one step
    *[other] { $steps } steps
+} on { $objects ->
+    [one] one of your objects
+   *[other] { $objects } of your objects
+} for at most { $seconds } s, without asking again for its steps
 fs-mcp-test-step-touch = { $n }. Touch “{ $object }”
 fs-mcp-test-step-channel = { $n }. Say “{ $text }” on channel { $channel } near “{ $object }” (heard by every listener)
 fs-mcp-test-step-reset = { $n }. Reset the script “{ $name }” in “{ $object }”
