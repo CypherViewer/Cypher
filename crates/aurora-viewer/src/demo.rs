@@ -2956,7 +2956,7 @@ pub fn applinks_text(item: Option<(Uuid, String)>) -> String {
             "demo-applinks-preview",
             who = format!("{app}/agent/{DEMO_LOUP}/about"),
             group = format!("{app}/group/{DEMO_GROUP2}/about"),
-            place = format!("{app}/teleport/Aurora%20Demo/128/128/25")
+            place = format!("{app}/teleport/Cypher%20Demo/128/128/25")
         );
     }
     if applinks_actions_scene() {
@@ -2970,8 +2970,8 @@ pub fn applinks_text(item: Option<(Uuid, String)>) -> String {
         links.extend([
             format!("[{app}/group/{DEMO_GROUP1}/about Cypher Builders]"),
             format!("[{app}/parcel/{}/about Cypher Demo]", land::PARCEL_UUID),
-            format!("[{app}/worldmap/Aurora%20Demo/128/128/25 Cypher Demo]"),
-            format!("[{app}/teleport/Aurora%20Demo/128/128/25 Cypher Demo]"),
+            format!("[{app}/worldmap/Cypher%20Demo/128/128/25 Cypher Demo]"),
+            format!("[{app}/teleport/Cypher%20Demo/128/128/25 Cypher Demo]"),
             format!("[{app}/inventory/show inventory]"),
             format!("[{app}/search/people/Orion%20Exemple {resident}]"),
             format!("[{app}/frobnicate/1 {resident}]"),
@@ -3001,7 +3001,7 @@ pub fn applinks_text(item: Option<(Uuid, String)>) -> String {
         format!("[{app}/group/{DEMO_GROUP1}/about our group]"),
         format!("{app}/parcel/{}/about", land::PARCEL_UUID),
         format!(
-            "{app}/objectim/{}?name=Welcome%20Sign&owner={DEMO_LOUP}&slurl=Aurora%20Demo/140/120/25",
+            "{app}/objectim/{}?name=Welcome%20Sign&owner={DEMO_LOUP}&slurl=Cypher%20Demo/140/120/25",
             Uuid::from_u128(0x5106)
         ),
         format!("{app}/experience/{experience}/profile"),
@@ -8415,7 +8415,7 @@ fn notification_samples(notifications: bool, inventory_offer: bool, menu: Option
     if menu == "links" {
         let message = format!(
             "{}\n#1 secondlife:///app/agent/{DEMO_FRIEND}/about\n#2 secondlife:///app/agent/{DEMO_GIVER}/about\n\
-             #3 secondlife:///app/group/{DEMO_GROUP1}/about\n#4 secondlife:///app/region/Aurora%20D%C3%A9mo/128/128/25",
+             #3 secondlife:///app/group/{DEMO_GROUP1}/about\n#4 secondlife:///app/region/Cypher%20D%C3%A9mo/128/128/25",
             aurora_i18n::tr!("demo-pick-a-resident")
         );
         ev.push(NetEvent::ScriptDialog {

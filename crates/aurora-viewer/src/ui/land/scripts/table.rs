@@ -281,7 +281,7 @@ mod tests {
         let mut object = entry(1, "HUD", 1, 0, 0.0, "").object;
         object.owner = Uuid::nil();
         let mut table = Table {
-            filter: "aurora".into(),
+            filter: "cypher".into(),
             ..Default::default()
         };
         table.replace(vec![Row::attachment(object, "Skull".into(), agent)], 1);

@@ -65,7 +65,7 @@ impl Default for Theme {
             violet_pale: "#AFFFC7".into(),
             ink: "#E1F3E7".into(),
             muted: "#A2B9AB".into(),
-            muted_dim: "#799888".into(),
+            muted_dim: "#657E8B".into(),
             amber: "#FCD34D".into(),
             rose: "#F472B6".into(),
             danger: "#F87171".into(),

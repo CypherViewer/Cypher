@@ -1788,6 +1788,9 @@ pub(crate) mod tests {
         let icons = Icons::default();
         let settings = crate::settings::Settings::default();
         let mut st = status(true, false);
+        // Keep the established glyph fixture for the baseline alignment test.
+        st.region = "Aurora Demo";
+        st.parcel = "Aurora Plaza";
         st.maturity = aurora_i18n::text("common-general");
         for font in crate::ui::widgets::alignment_tests::fonts() {
             for zoom in [1.0f32, 1.25, 1.5] {

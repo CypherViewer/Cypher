@@ -116,7 +116,8 @@ fn a_plan_never_names_the_resident_of_a_calling_card() {
     // the demo's calling card, named after Orion Example (the wolf's key in
     // its description)
     let card = Uuid::from_u128(8114);
-    let inv = demo_inventory();
+    let mut inv = demo_inventory();
+    inv.items.get_mut(&card).expect("demo calling card").name = "Orion Example".into();
     assert_eq!(inv.items[&card].asset_type, 2);
     let real = inv.items[&card].name.clone();
     let mut desk = desk_with(allow_all());

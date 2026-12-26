@@ -734,7 +734,7 @@ mod tests {
         world.social.avatar_names.on_display_names(
             &[
                 name(near, "near.tester", "Nova", "Near", "Tester"),
-                name(me, "aurora.demo", "Aurie", "Aurora", "Demo"),
+                name(me, "cypher.demo", "Aurie", "Cypher", "Demo"),
             ],
             &[],
             Some(3600),

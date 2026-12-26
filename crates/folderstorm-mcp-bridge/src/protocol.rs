@@ -665,7 +665,7 @@ pub const TOOLS: &[ToolSpec] = &[
         also: None,
         schema: no_arguments,
         group: binding::INVENTORY,
-        wait: NO_WAIT,
+        wait: CAMERA_WAIT,
     },
     ToolSpec {
         name: "inventory_search",

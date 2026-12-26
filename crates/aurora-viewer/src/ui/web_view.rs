@@ -1467,12 +1467,12 @@ mod tests {
     fn new_window_links_follow_the_clicked_link_rules() {
         use super::super::context::CtxAction;
         // the Marketplace's "See in Second Life": a map SLURL in a new window
-        let place = href("https://maps.secondlife.com/secondlife/Aurora%20Plaza/12/34/56", "_blank");
+        let place = href("https://maps.secondlife.com/secondlife/Cypher%20Plaza/12/34/56", "_blank");
         assert!(matches!(place, Some(CtxAction::ShowPlaceInfo(region, pos))
             if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
         // a SLURL is dispatched before the target is looked at; with no
         // proof of a click, a teleport only shows the place
-        let teleport = href("secondlife:///app/teleport/Aurora%20Plaza/12/34/56", "_external");
+        let teleport = href("secondlife:///app/teleport/Cypher%20Plaza/12/34/56", "_external");
         assert!(matches!(teleport, Some(CtxAction::ShowPlaceInfo(region, pos))
             if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
         // and an app command is not run
@@ -1810,14 +1810,14 @@ mod tests {
 
     #[test]
     fn clicked_teleport_slurl_uses_the_viewers_teleport_flow() {
-        let action = clicked_link_action("secondlife:///app/teleport/Aurora%20Plaza/12/34/56");
+        let action = clicked_link_action("secondlife:///app/teleport/Cypher%20Plaza/12/34/56");
         assert!(matches!(action, super::super::context::CtxAction::TeleportToPlace(region, pos)
             if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
     }
 
     #[test]
     fn clicked_map_slurl_opens_place_details() {
-        let action = clicked_link_action("https://maps.secondlife.com/secondlife/Aurora%20Plaza/12/34/56");
+        let action = clicked_link_action("https://maps.secondlife.com/secondlife/Cypher%20Plaza/12/34/56");
         assert!(matches!(action, super::super::context::CtxAction::ShowPlaceInfo(region, pos)
             if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
     }

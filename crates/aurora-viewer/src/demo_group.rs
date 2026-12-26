@@ -152,7 +152,7 @@ fn group_experience() -> ExperienceDetails {
         maturity: aurora_net::search::SIM_ACCESS_PG,
         owner: DEMO_LOUP,
         group: DEMO_GROUP1,
-        slurl: "secondlife://Aurora%20D%C3%A9mo/64/200/24".into(),
+        slurl: "secondlife://Cypher%20D%C3%A9mo/64/200/24".into(),
         ..Default::default()
     }
 }
@@ -790,7 +790,7 @@ fn group_account(r: &AccountRequest) -> Vec<NetEvent> {
 /// The charter of "Cypher Builders", with a place link.
 fn charter() -> String {
     format!(
-        "{}\n{} http://maps.secondlife.com/secondlife/Aurora%20D%C3%A9mo/64/200/24",
+        "{}\n{} http://maps.secondlife.com/secondlife/Cypher%20D%C3%A9mo/64/200/24",
         aurora_i18n::tr!("demo-resident-in-aurora-viewer-s-offline-demo"),
         aurora_i18n::tr!("demo-group-charter")
     )
@@ -1224,7 +1224,7 @@ mod tests {
             ..Default::default()
         };
         let refused = |events: Vec<NetEvent>| matches!(events.as_slice(), [NetEvent::GroupCreated { success: false, .. }]);
-        assert!(refused(create("aurora builders", &info, 1000, 100, true)), "a demo group's name");
+        assert!(refused(create("cypher builders", &info, 1000, 100, true)), "a demo group's name");
         assert!(refused(create("Test Fee Group", &info, 50, 100, true)), "not enough L$");
         assert!(refused(create("Test Limit Group", &info, 1000, 100, false)), "the group limit");
         let events = create("Test Created Group", &info, 1000, 100, true);

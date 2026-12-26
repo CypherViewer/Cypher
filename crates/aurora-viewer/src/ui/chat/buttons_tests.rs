@@ -199,7 +199,7 @@ fn teleport_invitation_paints_one_destination_in_every_style() {
     use crate::world::teleport_invites::{Answer, Invite, InviteKind, Place, Rating};
     for style in ALL {
         let mut h = H::new(style);
-        let message = "Join me\r\nhttp://maps.secondlife.com/secondlife/Aurora%20Demo/135/88/24";
+        let message = "Join me\r\nhttp://maps.secondlife.com/secondlife/Cypher%20Demo/135/88/24";
         h.world.teleport_invites.list.push(Invite {
             id: 1,
             from: JANE,
@@ -1964,7 +1964,7 @@ fn a_web_link_in_a_group_chat_copies_its_address() {
 /// while retaining its original native actions.
 #[test]
 fn an_inline_place_menu_holds_its_containing_message() {
-    let url = "http://maps.secondlife.com/secondlife/Aurora%20Demo/128/130/24";
+    let url = "http://maps.secondlife.com/secondlife/Cypher%20Demo/128/130/24";
     for style in [ChatStyle::Aurora, ChatStyle::Compact] {
         let mut h = H::new(style);
         h.world

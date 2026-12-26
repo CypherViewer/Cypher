@@ -711,9 +711,9 @@ mod tests {
         let t = "Cypher Viewer 0.8 (Dev)";
         assert_eq!(titled(t, 3, false), t, "off by default");
         assert_eq!(titled(t, 0, true), t);
-        assert_eq!(titled(t, 3, true), "(3) Aurora Viewer 0.8 (Dev)");
-        assert_eq!(titled(t, 99, true), "(99) Aurora Viewer 0.8 (Dev)");
-        assert_eq!(titled(t, 100, true), "(99+) Aurora Viewer 0.8 (Dev)");
+        assert_eq!(titled(t, 3, true), "(3) Cypher Viewer 0.8 (Dev)");
+        assert_eq!(titled(t, 99, true), "(99) Cypher Viewer 0.8 (Dev)");
+        assert_eq!(titled(t, 100, true), "(99+) Cypher Viewer 0.8 (Dev)");
         assert_eq!(titled(&"é".repeat(300), 1, true).chars().count(), MAX_TITLE);
     }
 

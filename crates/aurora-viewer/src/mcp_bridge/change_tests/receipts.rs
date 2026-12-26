@@ -28,8 +28,9 @@ fn newest(desk: &mut Desk, inv: &Inventory) -> Value {
 
 #[test]
 fn a_calling_card_move_names_the_resident_only_in_the_dialog() {
-    let inv = demo_inventory();
+    let mut inv = demo_inventory();
     let card = Uuid::from_u128(8114);
+    inv.items.get_mut(&card).expect("demo calling card").name = "Orion Example".into();
     let name = &inv.items[&card].name;
     let mut desk = desk_with(Preset::AskBeforeChanges.permissions());
     let args = json!({"ids": [card.to_string()], "folder_id": SUBFOLDER.to_string()});
