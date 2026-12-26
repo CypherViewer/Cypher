@@ -31,8 +31,8 @@
 # outlives --remove). An install or --remove waits for it; --update does
 # not.
 #
-# The files go to $AURORA_DLSS_DIR, else $XDG_DATA_HOME/aurora-dlss, else
-# ~/.local/share/aurora-dlss: the folder the viewer looks in at start.
+# The files go to $AURORA_DLSS_DIR, else $XDG_DATA_HOME/cypher-dlss, else
+# ~/.local/share/cypher-dlss: the folder the viewer looks in at start.
 #   libnvidia-ngx-dlss.so.<version>   copied from the SDK (lib/Linux_x86_64/rel)
 #   libnvidia-ngx-dlssd.so.<version>  the same, for Ray Reconstruction
 #   libnvidia-ngx-dlssg.so.<version>  the same, for frame generation
@@ -57,7 +57,7 @@ dest=${AURORA_DLSS_DIR:-}
 if [[ -z $dest ]]; then
     dest=${XDG_DATA_HOME:-}
     [[ -n $dest ]] || dest=$HOME/.local/share
-    dest=$dest/aurora-dlss
+    dest=$dest/cypher-dlss
 fi
 
 # The licence goes in under its own name, so a LICENSE.txt of the user's in

@@ -208,7 +208,7 @@ fn teleport_invitation_paints_one_destination_in_every_style() {
                 place: Some(Place {
                     grid: (1000, 1000),
                     pos: glam::Vec3::new(133.0, 88.0, 25.0),
-                    region: Some("Aurora Demo".into()),
+                    region: Some("Cypher Demo".into()),
                 }),
                 godlike: false,
             },
@@ -221,7 +221,7 @@ fn teleport_invitation_paints_one_destination_in_every_style() {
         h.world.conversation_line(JANE, line("Jane", JANE, ChatKind::Invite(1), message));
         h.open(Some(JANE));
         h.settle();
-        let occurrences: usize = h.texts.iter().map(|t| t.source.matches("Aurora Demo (").count()).sum();
+        let occurrences: usize = h.texts.iter().map(|t| t.source.matches("Cypher Demo (").count()).sum();
         assert_eq!(occurrences, 1, "{style:?}: the destination is painted once");
         assert!(
             h.texts.iter().any(|t| t.source.contains("Join me")),
@@ -1975,7 +1975,7 @@ fn an_inline_place_menu_holds_its_containing_message() {
         let link = h
             .texts
             .iter()
-            .find(|t| t.source.contains("Aurora Demo (") && !t.source.contains("Look here"))
+            .find(|t| t.source.contains("Cypher Demo (") && !t.source.contains("Look here"))
             .expect("place badge")
             .source
             .clone();

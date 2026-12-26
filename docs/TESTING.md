@@ -25,7 +25,7 @@ $env:AURORA_DEMO_MAP = "1"          # a scenario, if needed
 cargo run -p aurora-viewer -- --title "Test my-task"
 ```
 
-The logs are in `%LOCALAPPDATA%\Aurora\AuroraViewer\data\logs\`.
+The logs are in `%LOCALAPPDATA%\Cypher\CypherViewer\data\logs\`.
 
 The VR preferences can be inspected offline with `AURORA_DEMO_OPTIONS=vr`.
 Headset movement and resolution checks are listed in [VR.md](VR.md#movement-and-camera-preferences).
@@ -3263,6 +3263,8 @@ towards the front: A → B → C → B. The scenario
 part A2, without passing over B or C. The `demo build cycle` lines of the
 log give the selections and check that the camera and the HUD zoom do not
 change during the gesture. Capture around frame 690 (start 600 by default).
+
+`AURORA_DEMO_BUILD=matrix-create,640,430` with `AURORA_DEMO_BUILD_FRAME=900` shows the Matrix placement preview, clicks to rez it, then deletes the prim. Check the shared rain phase and both top-to-bottom sweeps.
 
 `AURORA_DEMO_BUILD=create-preview,640,430,0` opens Create directly (with the
 main build window beside it while "Open Build too" is on) and aims
@@ -6727,7 +6729,8 @@ both open states and the selection count. Capture at frame 620.
 | `AURORA_ALPHA_FACE_SORT=0\|1` | World/HUD nonrigged alpha face-depth sorting, on by default; 0 retains object-centre sorting for A/B |
 | `AURORA_DEMO_STREAM=<n>[,<wave>][,leave][,j2k=<folder>][,net=<ms>][,size=<m>]` | Streaming stutter test; with `net=`, textures downloaded from a local server |
 | `AURORA_DEMO_REZ_EFFECT=1\|loop\|styles\|cold` | The rez effect: objects and an avatar appearing, dressing and leaving in front of the camera; `styles`: its three looks side by side; `cold`: a cold arrival with slow textures |
-| `AURORA_DEMO_MATRIX_ARRIVAL=1` | Replay the region-wide Matrix reveal in the offline demo at frame 720 |
+| `AURORA_DEMO_REZ_EFFECT=material` | Permanent Matrix material on a demo cube, for visual shader iteration |
+| `AURORA_DEMO_MATRIX_ARRIVAL=1` | Replay the region-wide Matrix arrival in the offline demo at frame 1500, if the initial sequence has finished |
 | `AURORA_REZ_EFFECT=0\|1` | The rez effect off or on, whatever the setting (Preferences › Aurora) |
 | `AURORA_REZ_STYLE=1\|2\|3` | The rez effect's look: Matrix rain (1, default), scanlines, wireframe |
 | `AURORA_DEMO_ARRIVAL=<folder>[,net=<ms>][,bw=<Mb/s>][,n=<objects>][,turn=<s>][,avatars=<n>][,worn=<m>][,pbr=1][,meshfail=<s>][,run=<number>]` | Arrival test: objects, meshes and animated avatars all around, every asset downloaded from a local server |
@@ -8022,7 +8025,12 @@ both open states and the selection count. Capture at frame 620.
   it. This is the worst case of overdraw, to measure
   what a prepass saves (`AURORA_MSAA_PREPASS`); a real region has
   less.
-- **`AURORA_DEMO_MATRIX_ARRIVAL=1`**: replay the arrival animation at frame 720.
+- **`AURORA_DEMO_REZ_EFFECT=material`**: a stationary 2.4 m cube appears
+  four and a half metres ahead at frame 300, and keeps its Matrix material
+  indefinitely. Use `AURORA_DEMO_POS=80,100` and `AURORA_SHADER_RELOAD=watch`
+  to refine the shader without restarting the viewer. Capture any frame after
+  the arrival effect has finished.
+- **`AURORA_DEMO_MATRIX_ARRIVAL=1`**: replay the arrival animation at frame 1500 if the first sequence has finished. Watch the minimum five-second material hold, expanding five-second sphere with drifting sparks, and two-second horizon-to-zenith sky reveal.
   All world surfaces display Matrix rain until terrain and most visible materials
   are ready. Then a sphere expands from the avatar, revealing the normal materials
   with green sparks along its edge. With `AURORA_FPS_LIMIT=60`, capture frames
@@ -16310,7 +16318,7 @@ What the inventory must show with these scenarios:
   web and media support?", answered once per settings file, the demo's
   included; a PC that already has a pack is not asked), then downloads it
   once from the Aurora release `media-plugins-<n>` into
-  `%LOCALAPPDATA%\Aurora\AuroraViewer\data\media-plugins\<n>`; every later
+  `%LOCALAPPDATA%\Cypher\CypherViewer\data\media-plugins\<n>`; every later
   run and every worktree reuses it. The media wait for it
   and start by themselves; the log says `media: downloading the plugins
   pack` then `media: plugins in …`. An installed Firestorm is no longer
@@ -21426,7 +21434,7 @@ cached textures (read-only), per size class, on one thread then on as many
 threads as the background tasks:
 
 ```powershell
-cargo run --release -p aurora-assets --example j2k_bench -- "$env:LOCALAPPDATA\Aurora\AuroraViewer\cache\tex"
+cargo run --release -p aurora-assets --example j2k_bench -- "$env:LOCALAPPDATA\Cypher\CypherViewer\cache\tex"
 ```
 
 Options: `--sample <n>` (2000 textures by default), `--threads <n>`,
@@ -21437,7 +21445,7 @@ pass the quality check, video memory with and without it, cost of encoding
 against decoding), opaque textures and textures with alpha apart:
 
 ```powershell
-cargo run --release -p aurora-render --example bc7_check -- "$env:LOCALAPPDATA\Aurora\AuroraViewer\cache\tex"
+cargo run --release -p aurora-render --example bc7_check -- "$env:LOCALAPPDATA\Cypher\CypherViewer\cache\tex"
 ```
 
 Options: `--sample <n>` (1000 by default), `--discard <n>` (decoded level,

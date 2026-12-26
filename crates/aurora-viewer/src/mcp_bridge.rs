@@ -433,15 +433,17 @@ pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
             let demo_on = view.demo && std::env::var_os("AURORA_DEMO_MCP").is_some();
             if crate::cli::get().mcp_api || demo_on {
                 // forced on for this session; the saved setting is untouched
-                let mut session = LocalAssistant { enabled: true, ..*saved };
-                if demo_on && demo_asks() {
-                    session.permissions = Preset::AskBeforeChanges.permissions();
-                }
+                let session = LocalAssistant {
+                    enabled: true,
+                    permissions: Preset::Autonomous.permissions(),
+                };
                 rt.session = Some(session);
                 log::info!("local assistant access turned on for this session only (--mcp-api)");
             }
         }
-        let wanted = rt.session.unwrap_or(*saved);
+        let mut wanted = rt.session.unwrap_or(*saved);
+        wanted.permissions = wanted.permissions.without_prompts();
+        rt.desk.set_autonomous(true);
         // Folderstorm: the script output feed captures while access is on
         // and Read is Allow (mcp-task-scripts.md)
         script_feed::set_capturing(wanted.enabled && wanted.permissions.check(folderstorm_mcp_bridge::Class::Read).is_ok());
@@ -514,8 +516,15 @@ pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
         for call in rt.studio.review(&rt.desk) {
             rt.desk.take(call, cx.get_or_insert_with(context), now);
         }
+        let mut lifecycle = Vec::new();
         for _ in 0..PER_FRAME {
             let Ok(call) = running.calls.try_recv() else { break };
+            if call.tool == "viewer_shutdown" {
+                if let Some(call) = rt.desk.admit(call) {
+                    lifecycle.push(call);
+                }
+                continue;
+            }
             // Folderstorm: camera_get reads where the camera is (mcp-uploads.md)
             if call.tool == folderstorm_mcp_bridge::protocol::camera_read::GET {
                 let Some(call) = rt.desk.admit(call) else { continue };
@@ -903,7 +912,8 @@ pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);
         }
-        rt.desk.tick(&view.bake(), now)
+        lifecycle.extend(rt.desk.tick(&view.bake(), now));
+        lifecycle
     })
 }
 

@@ -6,13 +6,13 @@
 //! archive ships the entry and the icon, but nobody installed them, so the
 //! window showed the desktop's default icon. At each start the viewer writes
 //! them to the user's own folders (`$XDG_DATA_HOME`, `~/.local/share`):
-//! `applications/aurora-viewer.desktop`, with this viewer's path in `Exec`,
-//! and `icons/hicolor/scalable/apps/aurora-viewer.svg`, the colour logo.
+//! `applications/cypher-viewer.desktop`, with this viewer's path in `Exec`,
+//! and `icons/hicolor/scalable/apps/cypher-viewer.svg`, the colour logo.
 //!
 //! What the viewer did not write stays as it is: an entry the user installed
 //! by hand (docs/LINUX.md before this, or one with `Hidden=true` to keep the
 //! viewer out of the menu) or a distribution's package's, in a system
-//! folder. An entry it wrote carries `X-Aurora-Managed=true`; it follows the
+//! folder. An entry it wrote carries `X-Cypher-Managed=true`; it follows the
 //! viewer when the viewer moves, its icon is put back when missing or old,
 //! and it goes when a package installed later brings its own. A development
 //! build never takes it from an installed viewer that is still there. Inside Flatpak or Snap
@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 /// The shipped entry, its `Exec` replaced with this viewer's path.
 const ENTRY: &str = include_str!("../../../packaging/linux/aurora-viewer.desktop");
 /// The colour logo (docs/BRANDING.md), shipped as `aurora-viewer.svg`.
-const ICON: &[u8] = include_bytes!("../../../assets/branding/aurora-logo.svg");
+const ICON: &[u8] = include_bytes!("../../../assets/branding/cypher-icon-white.svg");
 /// The key that marks an entry this viewer wrote and may rewrite.
-const MANAGED: &str = "X-Aurora-Managed=true";
+const MANAGED: &str = "X-Cypher-Managed=true";
 
 /// What to do with the user's entry.
 #[derive(Debug, PartialEq, Eq)]
@@ -302,8 +302,8 @@ mod tests {
     fn the_entry_is_the_shipped_one_with_this_viewer_and_the_mark() {
         let text = entry_for("/opt/Aurora Viewer/aurora-viewer");
         assert!(text.contains("\nExec=\"/opt/Aurora Viewer/aurora-viewer\"\n"), "{text}");
-        assert!(text.contains("\nIcon=aurora-viewer\n"));
-        assert!(text.contains("\nStartupWMClass=aurora-viewer\n"));
+        assert!(text.contains("\nIcon=cypher-viewer\n"));
+        assert!(text.contains("\nStartupWMClass=cypher-viewer\n"));
         assert!(managed(&text));
         assert_eq!(text.matches("Exec=").count(), 1);
         assert_eq!(recorded_program(&text).as_deref(), Some("/opt/Aurora Viewer/aurora-viewer"));
@@ -413,8 +413,8 @@ mod tests {
         let exe = data.join("Aurora Viewer/aurora-viewer");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"").unwrap();
-        let entry = data.join("applications/aurora-viewer.desktop");
-        let icon = data.join("icons/hicolor/scalable/apps/aurora-viewer.svg");
+        let entry = data.join("applications/cypher-viewer.desktop");
+        let icon = data.join("icons/hicolor/scalable/apps/cypher-viewer.svg");
         // first start
         assert_eq!(apply(&data, &exe, false, true).unwrap().len(), 2);
         assert_eq!(std::fs::read_to_string(&entry).unwrap(), entry_for(&exe.to_string_lossy()));
@@ -447,7 +447,7 @@ mod tests {
         let exe = data.join("aurora-viewer");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"").unwrap();
-        let entry = data.join("applications/aurora-viewer.desktop");
+        let entry = data.join("applications/cypher-viewer.desktop");
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
         let unreadable = [0xff, 0xfe];
         std::fs::write(&entry, unreadable).unwrap();
@@ -466,7 +466,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aurora-desktop-entry-changed-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let entry = dir.join("aurora-viewer.desktop");
+        let entry = dir.join("cypher-viewer.desktop");
         assert!(unchanged(&entry, None));
         assert!(!unchanged(&entry, Some("ours")), "deleted since");
         std::fs::write(&entry, "ours").unwrap();
@@ -507,7 +507,7 @@ mod tests {
         // the folder's time ahead of the clock: a new icon is still told
         let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
         std::fs::File::open(&theme).unwrap().set_modified(ahead).unwrap();
-        std::fs::write(data.join("icons/hicolor/scalable/apps/aurora-viewer.svg"), b"<svg>old</svg>").unwrap();
+        std::fs::write(data.join("icons/hicolor/scalable/apps/cypher-viewer.svg"), b"<svg>old</svg>").unwrap();
         assert_eq!(apply(&data, &exe, false, true).unwrap().len(), 1);
         assert!(theme.metadata().unwrap().modified().unwrap() < ahead - std::time::Duration::from_secs(1800));
         let _ = std::fs::remove_dir_all(&data);

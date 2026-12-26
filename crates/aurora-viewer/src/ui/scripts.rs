@@ -336,6 +336,10 @@ impl Editors {
         }
     }
 
+    pub(crate) fn exit_blocked(&self) -> bool {
+        self.documents.iter().any(|doc| doc.dirty() || doc.saving.is_some())
+    }
+
     pub fn prepare_exit(&mut self) -> bool {
         let mut ready = true;
         for e in &mut self.documents {

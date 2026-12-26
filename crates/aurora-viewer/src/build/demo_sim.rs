@@ -41,6 +41,8 @@ pub struct DemoSim {
     /// Prims made with the Create tool (ObjectAdd): our own work, so their
     /// creator and last owner are us, as on a grid.
     created: HashSet<Uuid>,
+    /// Source and destination of a script copied during the current simulator reply.
+    script_copy: Option<(aurora_net::scripts::ScriptTarget, aurora_net::scripts::ScriptTarget)>,
     /// What an object item holds (`AURORA_DEMO_DEEP_PERMS`), by item id: a
     /// rez from contents gets it, a save back keeps the copy's contents.
     stored: HashMap<Uuid, Vec<TaskItem>>,
@@ -192,6 +194,10 @@ impl DemoSim {
         for h in self.history.values_mut() {
             h.last = None;
         }
+    }
+
+    pub fn take_script_copy(&mut self) -> Option<(aurora_net::scripts::ScriptTarget, aurora_net::scripts::ScriptTarget)> {
+        self.script_copy.take()
     }
 
     pub fn save_script(
@@ -382,6 +388,7 @@ impl DemoSim {
                 let object = crate::demo::build_rez(p);
                 self.rezzed_groups.insert(object.full_id, p.group_id);
                 self.created.insert(object.full_id);
+                self.contents.insert(object.full_id, (1, Vec::new()));
                 vec![NetEvent::ObjectUpdates {
                     handle: p.handle,
                     objects: vec![object],
@@ -559,6 +566,31 @@ impl DemoSim {
                     self.physics.insert(*id, *params);
                 }
                 Vec::new()
+            }
+            BuildCmd::SetTextures {
+                handle,
+                local_id,
+                texture_entry,
+                ..
+            } => {
+                let Some(idx) = world.objects.index_of(&crate::world::objects::ObjKey {
+                    region: *handle,
+                    local_id: *local_id,
+                }) else {
+                    return Vec::new();
+                };
+                let Some(object) = world.objects.get(idx) else {
+                    return Vec::new();
+                };
+                let Some(entry) = aurora_prim::parse_texture_entry(texture_entry) else {
+                    return Vec::new();
+                };
+                let mut update = super::replace::demo_update(object);
+                update.texture_entry = Some(std::sync::Arc::new(entry));
+                vec![NetEvent::ObjectUpdates {
+                    handle: *handle,
+                    objects: vec![update],
+                }]
             }
             BuildCmd::Transform { handle, updates } => {
                 let mut objects = Vec::new();
@@ -935,6 +967,18 @@ impl DemoSim {
                 entry.0 = entry.0.wrapping_add(1);
                 let serial = entry.0;
                 if let BuildCmd::RezScript { enabled, .. } = c {
+                    if world.inventory.items.contains_key(&item.item_id) {
+                        self.script_copy = Some((
+                            aurora_net::scripts::ScriptTarget {
+                                object: Uuid::nil(),
+                                item: item.item_id,
+                            },
+                            aurora_net::scripts::ScriptTarget {
+                                object: id,
+                                item: script_id,
+                            },
+                        ));
+                    }
                     self.running
                         .insert((id, script_id), (*enabled, aurora_net::scripts::CompileTarget::Mono));
                 }

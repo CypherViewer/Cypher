@@ -218,7 +218,7 @@ pub const OBJECT_TOOLS: &[ToolSpec] = &[
     ),
     change(
         REMOVE,
-        "Delete one item from a prim you own and may modify, for good: it does not go to the Trash. Only an item you may copy and modify. Always asks the user. Needs a client_request_id. Does not delete the object itself.",
+        "Delete one item from a prim you own and may modify, for good: it does not go to the Trash. Only an item you may copy and modify. Needs a client_request_id. Does not delete the object itself.",
         Class::Objects,
         remove_schema,
     ),

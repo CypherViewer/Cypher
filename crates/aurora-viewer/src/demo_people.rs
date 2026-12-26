@@ -707,7 +707,7 @@ pub fn hovered() -> Option<Uuid> {
 }
 
 /// `groups-hover`: the Northern Wolves under the pointer, its Activate out;
-/// `groups-hover-active`: the active Aurora Builders, its Deactivate.
+/// `groups-hover-active`: the active Cypher Builders, its Deactivate.
 fn groups_hover() -> Option<Uuid> {
     match std::env::var("AURORA_DEMO_PEOPLE").ok()?.split(':').next()?.trim() {
         "groups-hover" => Some(super::DEMO_GROUP2),

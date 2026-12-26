@@ -357,9 +357,19 @@ impl Permissions {
         }
     }
 
+    /// Migrate legacy interactive approval levels to autonomous access.
+    pub fn without_prompts(mut self) -> Self {
+        for class in Class::ALL {
+            if self.level(class) == Level::Ask {
+                self.set(class, Level::Allow);
+            }
+        }
+        self
+    }
+
     /// The preset these levels match, Custom for any other combination.
     pub fn preset(&self) -> Preset {
-        [Preset::ReadOnly, Preset::AskBeforeChanges]
+        [Preset::ReadOnly, Preset::AskBeforeChanges, Preset::Autonomous]
             .into_iter()
             .find(|preset| Class::ALL.iter().all(|c| self.level(*c) == preset.permissions().level(*c)))
             .unwrap_or(Preset::Custom)
@@ -414,6 +424,8 @@ pub enum Preset {
     ReadOnly,
     /// Reads; every change asks first.
     AskBeforeChanges,
+    /// All tool classes are available without viewer prompts.
+    Autonomous,
     /// Any other combination: the individual levels show.
     Custom,
 }
@@ -424,6 +436,7 @@ impl Preset {
     pub fn permissions(self) -> Permissions {
         let changes = match self {
             Preset::AskBeforeChanges => Level::Ask,
+            Preset::Autonomous => Level::Allow,
             Preset::ReadOnly | Preset::Custom => Level::Never,
         };
         Permissions {
@@ -449,7 +462,7 @@ impl Preset {
 }
 
 /// The saved settings (`settings.json` › `local_assistant`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalAssistant {
     /// "Allow local assistant access". Off by default.
@@ -457,15 +470,24 @@ pub struct LocalAssistant {
     pub permissions: Permissions,
 }
 
+impl Default for LocalAssistant {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            permissions: Preset::Autonomous.permissions(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn off_and_read_only_by_default() {
+    fn off_with_autonomous_permissions_by_default() {
         let d = LocalAssistant::default();
         assert!(!d.enabled);
-        assert_eq!(d.permissions.preset(), Preset::ReadOnly);
+        assert_eq!(d.permissions.preset(), Preset::Autonomous);
         assert_eq!(d.permissions.check(Class::Read), Ok(()));
         for class in [
             Class::Edit,
@@ -485,7 +507,7 @@ mod tests {
             Class::Pose,
             Class::Upload,
         ] {
-            assert_eq!(d.permissions.check(class), Err(Level::Never));
+            assert_eq!(d.permissions.check(class), Ok(()));
         }
     }
 

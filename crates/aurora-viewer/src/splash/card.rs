@@ -6,11 +6,11 @@ use super::progress::{Bar, Step};
 use crate::theme::Palette;
 use crate::ui::widgets;
 use egui::{RichText, Vec2};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The card's size, in points.
 pub const SIZE: Vec2 = Vec2::new(420.0, 236.0);
-const LOGO: f32 = 56.0;
+
 const BAR: f32 = 300.0;
 
 pub struct Card {
@@ -22,7 +22,8 @@ pub struct Card {
     /// The last frame drawn, 0x00RRGGBB, and its size.
     pixels: Vec<u32>,
     size: [usize; 2],
-    logo: Option<egui::TextureHandle>,
+    started: Instant,
+    reduced_motion: bool,
     step: Step,
     forced: bool,
     /// Under the title: this executable's, or the one an update installs.
@@ -48,7 +49,8 @@ impl Card {
             background: None,
             pixels: Vec::new(),
             size: [0, 0],
-            logo: None,
+            started: Instant::now(),
+            reduced_motion: reduced_motion_at_start(),
             step: forced.unwrap_or(Step::Starting),
             forced: forced.is_some(),
             version: aurora_version::version().to_owned(),
@@ -131,42 +133,50 @@ impl Card {
         }
     }
 
-    fn logo(&mut self) -> Option<egui::TextureHandle> {
-        if self.logo.is_none() {
-            let pixels = (LOGO * self.context.pixels_per_point() * 2.0).round() as u32;
-            match image::load_from_memory(crate::app::logo_png()) {
-                Ok(img) => {
-                    let img = img.resize(pixels, pixels, image::imageops::FilterType::Triangle).to_rgba8();
-                    let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-                    self.logo = Some(self.context.load_texture("splash-logo", ci, egui::TextureOptions::LINEAR));
-                }
-                Err(e) => eprintln!("startup splash: logo not decoded: {e}"),
-            }
-        }
-        self.logo.clone()
-    }
-
     fn content(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         let fraction = self.bar.advance(self.step);
-        let logo = self.logo();
+        let frame = crate::ui::brand_animation::texture(&self.context, self.started.elapsed().as_secs_f32(), true, self.reduced_motion);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            ui.add_space(26.0);
+            if let Some(frame) = &frame {
+                let screen = ui.max_rect();
+                // theme-guard: brand — the original animation is authored against black.
+                ui.painter().rect_filled(screen, 0.0, egui::Color32::BLACK);
+                crate::ui::brand_animation::paint(ui.painter(), screen, frame, 1.0);
+            }
             ui.vertical_centered(|ui| {
-                if let Some(logo) = &logo {
-                    ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::splat(LOGO)));
+                if frame.is_none() {
+                    ui.add_space(26.0);
+                    ui.label(RichText::new("Cypher Viewer").size(19.0).strong().color(p.ink));
                 }
-                ui.add_space(8.0);
-                ui.label(RichText::new("Aurora Viewer").size(19.0).strong().color(p.ink));
-                ui.label(RichText::new(&self.version).size(11.0).color(p.muted_dim));
-                ui.add_space(18.0);
+                ui.add_space((ui.available_height() - 30.0).max(0.0));
                 ui.allocate_ui(Vec2::new(BAR, 30.0), |ui| {
                     let text = format!("{{}} · {}", self.step.status());
                     widgets::progress(ui, &p, "splash", fraction, BAR, &text, None);
                 });
             });
+            let corner = ui.max_rect().right_top() + egui::vec2(-8.0, 6.0);
+            ui.painter().text(
+                corner,
+                egui::Align2::RIGHT_TOP,
+                &self.version,
+                egui::FontId::proportional(11.0),
+                p.muted_dim,
+            );
         });
     }
+}
+
+fn reduced_motion_at_start() -> bool {
+    #[derive(serde::Deserialize, Default)]
+    struct Preferences {
+        #[serde(default)]
+        reduce_motion: bool,
+    }
+    std::fs::read(crate::settings::Settings::path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok())
+        .is_some_and(|preferences| preferences.reduce_motion)
 }
 
 /// `AURORA_DEMO_SPLASH=<step>`, in demo: that step shown whatever the start

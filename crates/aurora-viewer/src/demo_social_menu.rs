@@ -11,7 +11,7 @@ pub enum Step {
     Menu,
     /// "Invite to group": the group picker.
     Picker,
-    /// The picker answered: the invitation into "Aurora Builders".
+    /// The picker answered: the invitation into "Cypher Builders".
     Invite,
     /// "New contact set…": its name asked.
     NewSet,

@@ -81,8 +81,8 @@ use uuid::Uuid;
 /// Length of the line's rise: longer for a taller object, within these
 /// bounds (`sweep_for`); the records keep it a little longer so its last
 /// frame is drawn.
-const SWEEP_MIN: Duration = Duration::from_millis(550);
-const SWEEP_MAX: Duration = Duration::from_millis(800);
+const SWEEP_MIN: Duration = Duration::from_millis(750);
+const SWEEP_MAX: Duration = Duration::from_millis(1000);
 const SWEEP_TAIL: Duration = Duration::from_millis(60);
 /// Lines running at once; beyond, an object fades in from its grid.
 pub const MAX_SWEEPS: usize = 6;
@@ -99,16 +99,16 @@ const MIN_PIXELS: f32 = 24.0;
 const AVATAR_DISTANCE: f32 = 96.0;
 const AVATAR_PIXELS: f32 = 12.0;
 /// Length of a derez, how long a killed object's last frame stays drawn.
-pub const DEREZ: Duration = Duration::from_millis(1100);
+pub const DEREZ: Duration = Duration::from_millis(1600);
 /// More objects than this killed at once: no derez (a burst, a cleanup).
 const MAX_KILLS: usize = 24;
 /// Loaded within this long of its grid (from the caches): a fade, never a
 /// line, so an arrival with thousands of cached objects is no firework.
 const HOLOGRAM_AFTER: Duration = Duration::from_millis(300);
 /// The grid of a rezzed object stays at least this long before the line:
-/// its lines trace down from the top in the first 0.45 s (`REZ_INTRO` in
+/// its lines trace down from the top in the first 0.65 s (`REZ_INTRO` in
 /// object.wgsl).
-const MIN_HOLOGRAM: Duration = Duration::from_millis(450);
+const MIN_HOLOGRAM: Duration = Duration::from_millis(650);
 /// A cached object arriving in view gets a quick line.
 const QUICK_SWEEP: Duration = Duration::from_millis(300);
 /// What an avatar puts on or takes off once it has been there this long
@@ -281,7 +281,7 @@ fn with_style(mut value: [u32; 4], style: u32) -> [u32; 4] {
 /// How long the line takes to rise over `height` metres: a little longer
 /// for a building than for a cup.
 pub fn sweep_for(height: f32) -> Duration {
-    let ms = 520.0 + 60.0 * height.max(0.0);
+    let ms = 720.0 + 60.0 * height.max(0.0);
     Duration::from_millis(ms as u64).clamp(SWEEP_MIN, SWEEP_MAX)
 }
 
@@ -607,6 +607,12 @@ impl Scene {
                 self.list_index.set(m, g);
             }
         }
+    }
+
+    /// The offline material fixture is fully covered from its first visible frame.
+    pub(crate) fn demo_hold_matrix_material(&mut self, renderer: &mut Renderer, index: usize, bottom: f32, height: f32) {
+        let value = with_style(record_value(rez_mode::HOLOGRAM, 0, Duration::ZERO, bottom, height), 1);
+        self.write_rez(renderer, &[index], value, false);
     }
 
     /// Whether every prim of `members` shows its own textures (or never
@@ -959,7 +965,12 @@ impl Scene {
             return;
         };
         u.phase = Phase::Hologram(f.now);
-        u.value = with_style(record_value(rez_mode::HOLOGRAM, f.ms, Duration::ZERO, bottom, height), style);
+        let start = if !avatar && u.rezzed {
+            self.creation_preview.claim_handoff(f.world, root, f.now).unwrap_or(f.ms)
+        } else {
+            f.ms
+        };
+        u.value = with_style(record_value(rez_mode::HOLOGRAM, start, Duration::ZERO, bottom, height), style);
         u.glow = near;
         let (v, glow) = (u.value, u.glow);
         for &m in &members {
@@ -1352,7 +1363,7 @@ impl Scene {
                 }
             }
             rez.add_unit(idx, self.object_unit(world, idx, o.full_id, rezzed, now));
-            if !loaded {
+            if !loaded || self.creation_preview.matches_handoff(world, idx, now) {
                 self.start_hologram(renderer, &mut rez, &f, idx);
             }
         }

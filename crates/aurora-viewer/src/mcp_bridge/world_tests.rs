@@ -42,7 +42,7 @@ fn plaza() -> (World, RegionHandle) {
         .and_then(|i| world.objects.get(i))
         .expect("the wolf");
     world.agent.position = Vec3::new(ME.0, ME.1, wolf.position.z);
-    world.parcel_name = "Aurora Plaza".into();
+    world.parcel_name = "Cypher Plaza".into();
     (world, handle)
 }
 
@@ -151,7 +151,7 @@ fn location_gives_the_region_the_position_and_the_facing() {
     let out = ok(&world, "world_location", json!({}));
     assert_eq!(out["region"]["name"], json!(world.region_name()));
     assert!(!world.region_name().is_empty());
-    assert_eq!(out["parcel"]["name"], "Aurora Plaza");
+    assert_eq!(out["parcel"]["name"], "Cypher Plaza");
     assert_eq!(out["position"]["x"], 132.0);
     assert_eq!(out["position"]["y"], 126.0);
     assert_eq!(out["global"]["x"], 256_000.0 + 132.0);
@@ -171,7 +171,7 @@ fn showloc_hides_the_location_as_the_navigation_bar_does() {
     assert!(out.get("position").is_none() && out.get("global").is_none());
     assert_eq!(out["region"]["name"], json!(world.rlva_region_label()));
     let text = out.to_string();
-    assert!(!text.contains(&region) && !text.contains("Aurora Plaza"), "{text}");
+    assert!(!text.contains(&region) && !text.contains("Cypher Plaza"), "{text}");
     // the rest of what the avatar does stays
     assert!(out["facing"]["compass"].is_string());
 }
@@ -179,7 +179,7 @@ fn showloc_hides_the_location_as_the_navigation_bar_does() {
 fn parcel(owner: Uuid) -> Arc<ParcelInfo> {
     Arc::new(ParcelInfo {
         local_id: 7,
-        name: "Aurora Plaza".into(),
+        name: "Cypher Plaza".into(),
         desc: "The demo's square".into(),
         owner_id: owner,
         area: 4096,
@@ -199,7 +199,7 @@ fn parcel_gives_about_land_s_summary() {
     assert_eq!(code(observe(&world, "world_parcel", json!({}))), ErrorCode::NotReady);
     world.parcel = Some(parcel(DEMO_LOUP));
     let out = ok(&world, "world_parcel", json!({}));
-    assert_eq!(out["name"], "Aurora Plaza");
+    assert_eq!(out["name"], "Cypher Plaza");
     assert_eq!(out["description"], "The demo's square");
     assert_eq!(out["area_m2"], 4096);
     assert_eq!(out["prims"], json!({"used": 120, "max": 937}));

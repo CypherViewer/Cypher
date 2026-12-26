@@ -719,7 +719,7 @@ mod tests {
             private_history: false,
         };
         assert_eq!(NAMES, NameScope::Roster);
-        assert_eq!(super::super::sender_name(&world, "Aurora Demo", &line), "Near Tester");
+        assert_eq!(super::super::sender_name(&world, "Cypher Demo", &line), "Near Tester");
         // the same lines as a private conversation and a group load them
         // (`World::history_lines`), the group member's name cached too
         let me = world.agent_id;
@@ -745,7 +745,7 @@ mod tests {
             from: from.into(),
             text: "hello".into(),
         };
-        let entries = || vec![entry("Near Tester"), entry("Aurora Demo")];
+        let entries = || vec![entry("Near Tester"), entry("Cypher Demo")];
         let private = world.history_lines(entries(), false, false, Some(near));
         let group = world.history_lines(entries(), false, false, None);
         let senders = |world: &World, lines: &[ChatLine]| -> Vec<String> {
@@ -765,13 +765,13 @@ mod tests {
         assert!(private.iter().all(super::super::log_names_resolve));
         // a group member's line keeps the name it was written with, and so
         // does ours there
-        assert_eq!(senders(&world, &group), ["Near Tester", "Aurora Demo"]);
+        assert_eq!(senders(&world, &group), ["Near Tester", "Cypher Demo"]);
         assert!(!group.iter().any(super::super::log_names_resolve));
         assert!(!super::super::log_names_resolve(&line));
         // display names turned off while the conversation is open: both
         // sides follow, and back
         world.social.avatar_names.options.use_display_names = false;
-        assert_eq!(senders(&world, &private), ["Near Tester", "Aurora Demo"]);
+        assert_eq!(senders(&world, &private), ["Near Tester", "Cypher Demo"]);
         world.social.avatar_names.options.use_display_names = true;
         assert_eq!(senders(&world, &private), ["Nova", "Aurie"]);
         // a name not cached yet: as the file gives it, theirs (the lookup is
@@ -780,14 +780,14 @@ mod tests {
         unknown.source = uuid::Uuid::from_u128(77);
         assert_eq!(super::super::sender_name(&world, "Me", &unknown), "Near Tester");
         world.agent_id = uuid::Uuid::from_u128(78);
-        assert_eq!(super::super::sender_name(&world, "Me", &private[1]), "Aurora Demo");
+        assert_eq!(super::super::sender_name(&world, "Me", &private[1]), "Cypher Demo");
         world.agent_id = me;
         // said now: the stand-in the line takes when it arrives
         let mut said = line.clone();
         said.origin = crate::world::Origin::Live;
         said.source = near;
         world.rlva_freeze_line(NameScope::World, &mut said);
-        let around = super::super::sender_name(&world, "Aurora Demo", &said);
+        let around = super::super::sender_name(&world, "Cypher Demo", &said);
         assert!(!around.contains("Tester"), "{around}");
         // the text: a notice of the viewer is rewritten when it comes, and
         // read back as the file has it

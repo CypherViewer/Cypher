@@ -59,7 +59,8 @@ pub(in crate::ui::options) fn page(cx: &mut Cx) {
     use aurora_i18n::tr;
     let p = cx.p;
     let session = mcp_bridge::session();
-    let current = session.unwrap_or(cx.s.local_assistant);
+    let mut current = session.unwrap_or(cx.s.local_assistant);
+    current.permissions = current.permissions.without_prompts();
     // the bridge's state, read once for the three groups
     let status = mcp_bridge::status();
     cx.group(tr!("fs-mcp-access"), |cx| {
@@ -105,7 +106,7 @@ pub(in crate::ui::options) fn page(cx: &mut Cx) {
         };
         let choices = [
             (Preset::ReadOnly, tr!("fs-mcp-preset-read-only"), false),
-            (Preset::AskBeforeChanges, tr!("fs-mcp-preset-ask"), false),
+            (Preset::Autonomous, tr!("fs-mcp-preset-autonomous"), false),
             (Preset::Custom, tr!("fs-mcp-preset-custom"), false),
         ];
         let saved_permissions = field!(local_assistant.permissions);
@@ -242,11 +243,10 @@ pub(in crate::ui::options) fn page(cx: &mut Cx) {
                 ),
             ];
             for (class, label, hint, saved) in rows {
-                let mut levels = vec![(Level::Allow, tr!("fs-mcp-level-allow"), false)];
-                if class.can_ask() {
-                    levels.push((Level::Ask, tr!("fs-mcp-level-ask"), false));
-                }
-                levels.push((Level::Never, tr!("fs-mcp-level-never"), false));
+                let levels = [
+                    (Level::Allow, tr!("fs-mcp-level-allow"), false),
+                    (Level::Never, tr!("fs-mcp-level-never"), false),
+                ];
                 let track: &dyn super::super::cx::Track = if session.is_none() { &saved } else { &Nothing };
                 cx.row(label, hint, track, |ui, s| {
                     let mut level = current.permissions.level(class);

@@ -179,7 +179,7 @@ struct Frame {
     part_joints: array<vec4<u32>, 2>,
     // Eight four-bit part classes per word, summed before interpolation.
     part_classes: array<vec4<u32>, 8>,
-    matrix_arrival: vec4<f32>, // arrival origin and reveal radius
+    matrix_arrival: vec4<f32>, // arrival origin and signed world/sky reveal phase
     rez_gradient: array<vec4<f32>, 3>, // rez effect: the brand gradient (linear rgb), edge to trail; [0].w its look
     cascade_vp: array<mat4x4<f32>, 3>,
     lights: array<Light, 64>,
@@ -5329,70 +5329,195 @@ fn matrix_hash(p: vec3<f32>) -> f32 {
     return fract(sin(dot(p, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
-// A four-by-six bitmap alphabet, sampled in world-space character cells.
-// The long vertical streams share the frame clock, so linkset faces line up.
-const REZ_GLYPHS: array<u32, 16> = array<u32, 16>(
-    0x699996u, 0xe44464u, 0xf24896u, 0x698687u,
-    0x888f99u, 0x69871fu, 0x69971eu, 0x22248fu,
-    0x699696u, 0x78e996u, 0x99f996u, 0x799797u,
-    0xe1111eu, 0x799997u, 0xf1171fu, 0x11171fu
+// Fine monospaced glyphs in eight-by-twelve cells. Independent, staggered
+// streams scroll in world space while their tails fade into dark gaps.
+const MATRIX_GLYPHS: array<vec3<u32>, 46> = array<vec3<u32>, 46>(
+    vec3<u32>(0x24380000u, 0x24647e64u, 0x0000001cu),
+    vec3<u32>(0x14180000u, 0x10101010u, 0x0000003cu),
+    vec3<u32>(0x241c0000u, 0x0c183020u, 0x0000003cu),
+    vec3<u32>(0x201c0000u, 0x20201820u, 0x0000001cu),
+    vec3<u32>(0x38300000u, 0x207e2424u, 0x00000020u),
+    vec3<u32>(0x043c0000u, 0x20203c04u, 0x0000001cu),
+    vec3<u32>(0x0c380000u, 0x24243c04u, 0x00000038u),
+    vec3<u32>(0x203c0000u, 0x08101020u, 0x00000008u),
+    vec3<u32>(0x243c0000u, 0x24241824u, 0x0000003cu),
+    vec3<u32>(0x241c0000u, 0x30203c24u, 0x0000001cu),
+    vec3<u32>(0x18180000u, 0x423c2424u, 0x00000042u),
+    vec3<u32>(0x243c0000u, 0x24243c24u, 0x0000003cu),
+    vec3<u32>(0x04380000u, 0x04040604u, 0x00000038u),
+    vec3<u32>(0x241c0000u, 0x24644464u, 0x0000001cu),
+    vec3<u32>(0x043c0000u, 0x04043c04u, 0x0000003cu),
+    vec3<u32>(0x043c0000u, 0x04043c04u, 0x00000004u),
+    vec3<u32>(0x04380000u, 0x64667206u, 0x00000038u),
+    vec3<u32>(0x64640000u, 0x64647c64u, 0x00000064u),
+    vec3<u32>(0x183c0000u, 0x18181818u, 0x0000003cu),
+    vec3<u32>(0x203c0000u, 0x34202020u, 0x0000001cu),
+    vec3<u32>(0x14240000u, 0x141c0c14u, 0x00000024u),
+    vec3<u32>(0x04040000u, 0x04040404u, 0x0000003cu),
+    vec3<u32>(0x66640000u, 0x424a5a5au, 0x00000042u),
+    vec3<u32>(0x2c240000u, 0x3434342cu, 0x00000024u),
+    vec3<u32>(0x24380000u, 0x24424246u, 0x0000003cu),
+    vec3<u32>(0x243c0000u, 0x04043c24u, 0x00000004u),
+    vec3<u32>(0x46240000u, 0x3c244242u, 0x00007010u),
+    vec3<u32>(0x243c0000u, 0x24141c24u, 0x00000024u),
+    vec3<u32>(0x043c0000u, 0x20201804u, 0x0000003cu),
+    vec3<u32>(0x187e0000u, 0x18181818u, 0x00000018u),
+    vec3<u32>(0x64640000u, 0x24646464u, 0x0000003cu),
+    vec3<u32>(0x66420000u, 0x183c2424u, 0x00000018u),
+    vec3<u32>(0x42420000u, 0x645a5a5au, 0x00000024u),
+    vec3<u32>(0x24240000u, 0x24181818u, 0x00000066u),
+    vec3<u32>(0x24460000u, 0x18181838u, 0x00000018u),
+    vec3<u32>(0x203c0000u, 0x04080010u, 0x0000007cu),
+    vec3<u32>(0x20000000u, 0x180c0c18u, 0x00000020u),
+    vec3<u32>(0x04000000u, 0x18303018u, 0x00000004u),
+    vec3<u32>(0x08083800u, 0x08080808u, 0x00380808u),
+    vec3<u32>(0x10101c00u, 0x10101010u, 0x001c1010u),
+    vec3<u32>(0x08183000u, 0x08080c08u, 0x00301808u),
+    vec3<u32>(0x10180c00u, 0x10103010u, 0x000c1810u),
+    vec3<u32>(0x18000000u, 0x18187e18u, 0x00000000u),
+    vec3<u32>(0x00000000u, 0x00000000u, 0x00000000u),
+    vec3<u32>(0x00000000u, 0x003c003cu, 0x00000000u),
+    vec3<u32>(0x10202000u, 0x08080810u, 0x00000404u),
 );
 
-fn matrix_rain(p: vec3<f32>, n: vec3<f32>, footprint_world: vec3<f32>) -> f32 {
-    // Use the most front-facing projection: walls scroll down in world Z,
-    // horizontal surfaces scroll along world Y.
+fn matrix_glyph_bit(glyph: u32, pixel: vec2<i32>) -> f32 {
+    if (pixel.x < 0 || pixel.x >= 8 || pixel.y < 0 || pixel.y >= 12) { return 0.0; }
+    let bit = u32(pixel.y * 8 + pixel.x);
+    return f32((MATRIX_GLYPHS[glyph][bit >> 5u] >> (bit & 31u)) & 1u);
+}
+
+struct MatrixRainSample {
+    intensity: f32,
+    coverage: f32,
+    head: f32,
+    lane: f32,
+    relief: vec3<f32>,
+}
+
+fn matrix_rain_sample(p: vec3<f32>, n: vec3<f32>, footprint_world: vec3<f32>) -> MatrixRainSample {
+    // A consistent world-space grid; horizontal surfaces use the XY plane.
     var uv = p.yz;
     var fw = footprint_world.yz;
+    var u_axis = vec3<f32>(0.0, 1.0, 0.0);
+    var v_axis = vec3<f32>(0.0, 0.0, 1.0);
     let normal = abs(n);
     if (normal.z >= max(normal.x, normal.y)) {
         uv = p.xy;
         fw = footprint_world.xy;
+        u_axis = vec3<f32>(1.0, 0.0, 0.0);
+        v_axis = vec3<f32>(0.0, 1.0, 0.0);
     } else if (normal.y >= normal.x) {
         uv = p.xz;
         fw = footprint_world.xz;
+        u_axis = vec3<f32>(1.0, 0.0, 0.0);
     }
-    let detail = exp2(clamp(floor(log2(max(1.0, max(fw.x, fw.y) / 0.025))), 0.0, 6.0));
-    let scale = vec2<f32>(0.19, 0.29) * detail;
+    let scale = vec2<f32>(0.10, 0.145);
+    let footprint = max(fw.x / scale.x, fw.y / scale.y);
+    // Fine characters fade at distance, rather than growing larger.
+    let lod = 1.0 - smoothstep(0.16, 0.48, footprint);
+    if (lod <= 0.0) { return MatrixRainSample(0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0)); }
+
     var grid = uv / scale;
     let column = floor(grid.x);
     let seed = matrix_hash(vec3<f32>(column, 4.0, 19.0));
+    let variation = matrix_hash(vec3<f32>(column, 28.0, 9.0));
     let time = f32(frame.anim_clock.x % 600000u) * 0.001;
-    grid.y += time * (1.9 + seed * 2.8) + seed * 23.0;
+    grid.y += time * (1.5 + seed * 4.0) + seed * 43.0;
     let row = floor(grid.y);
-    let glyph = u32(matrix_hash(vec3<f32>(column, row, floor(time * 2.0))) * 16.0) % 16u;
+    let period = 22.0 + floor(variation * 15.0);
+    let length = 10.0 + floor(seed * 15.0);
+    let phase = row + floor(variation * 37.0);
+    let trail_row = phase - floor(phase / period) * period;
+    if (trail_row >= length || variation < 0.12) { return MatrixRainSample(0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0)); }
+    // Only the first glyph is bright; a quick falloff leaves a long, faint tail.
+    let remaining = max(1.0 - trail_row / length, 0.0);
+    let tail = (0.30 * exp2(-0.85 * (trail_row - 1.0)) + 0.025) * pow(remaining, 1.4);
+    let head = select(0.0, 1.0, trail_row == 0.0);
+    let glyph = u32(matrix_hash(vec3<f32>(column, row, floor(time * 3.0 + seed * 17.0))) * 46.0) % 46u;
     let cell = fract(grid);
-    let pixel = (vec2<f32>(cell.x, 1.0 - cell.y) - vec2<f32>(0.12, 0.10)) * vec2<f32>(5.0, 7.5);
-    let bounded = clamp(pixel, vec2<f32>(0.0), vec2<f32>(3.999, 5.999));
-    let bit = u32(floor(bounded.y)) * 4u + u32(floor(bounded.x));
-    let mask = f32((REZ_GLYPHS[glyph] >> bit) & 1u);
-    let inside = step(0.0, pixel.x) * step(pixel.x, 4.0) * step(0.0, pixel.y) * step(pixel.y, 6.0);
-    let phase = fract((row + seed * 37.0) / (9.0 + floor(seed * 13.0)));
-    let tail = pow(phase, 2.5);
-    let head = smoothstep(0.84, 1.0, phase);
-    // Fade the fine glyphs at distance instead of introducing temporal aliasing.
-    let footprint = max(fw.x / scale.x, fw.y / scale.y);
-    let lod = 1.0 - smoothstep(0.12, 0.42, footprint);
-    return mask * inside * (0.18 + tail + head * 0.8) * lod;
+    let pixel = (vec2<f32>(cell.x, 1.0 - cell.y) - vec2<f32>(0.12, 0.10)) * vec2<f32>(10.0, 15.0) - 0.5;
+    let at = vec2<i32>(floor(pixel));
+    let cell_blend = clamp((fract(pixel) - vec2<f32>(0.15)) / 0.7, vec2<f32>(0.0), vec2<f32>(1.0));
+    let blend = cell_blend * cell_blend * (vec2<f32>(3.0) - 2.0 * cell_blend);
+    let a = matrix_glyph_bit(glyph, at);
+    let b = matrix_glyph_bit(glyph, at + vec2<i32>(1, 0));
+    let c = matrix_glyph_bit(glyph, at + vec2<i32>(0, 1));
+    let d = matrix_glyph_bit(glyph, at + vec2<i32>(1, 1));
+    let top = mix(a, b, blend.x);
+    let bottom = mix(c, d, blend.x);
+    let glyph_mask = mix(top, bottom, blend.y);
+    // Analytic slopes of the interpolated glyph mask give each stroke a bevel.
+    // Reuse the four atlas samples and vary the relief height between lanes.
+    let slope = 6.0 * cell_blend * (vec2<f32>(1.0) - cell_blend) / 0.7;
+    let dx = mix(b - a, d - c, blend.y) * slope.x;
+    let dy = (bottom - top) * slope.y;
+    let relief = (u_axis * dx - v_axis * dy) * mix(0.23, 0.85, seed) * lod;
+    let coverage = glyph_mask * lod;
+    return MatrixRainSample(coverage * mix(tail, 1.0, head), coverage, head, seed, relief);
 }
 
+fn matrix_rain(p: vec3<f32>, n: vec3<f32>, footprint_world: vec3<f32>) -> f32 {
+    return matrix_rain_sample(p, n, footprint_world).intensity;
+}
 
-// Negative radius holds every surface in code; zero disables the effect.
-// A positive radius reveals the world inside a sphere centered on the avatar.
+// Light green heads, primary green in their wake and dark green tails.
+fn matrix_rain_color(rain: f32) -> vec3<f32> {
+    let base = mix(frame.rez_gradient[2].rgb, frame.rez_gradient[1].rgb, smoothstep(0.015, 0.22, rain));
+    let tip = mix(base, frame.rez_gradient[0].rgb, smoothstep(0.25, 0.9, rain));
+    return tip * rain;
+}
+
+fn matrix_surface_color(p: vec3<f32>, n: vec3<f32>, fw: vec3<f32>) -> vec3<f32> {
+    let v = normalize(frame.camera_pos.xyz - p);
+    let rim = pow(1.0 - abs(dot(n, v)), 3.0);
+    let rain = matrix_rain_sample(p, n, fw);
+    let backing = vec3<f32>(0.0013, 0.0018, 0.0014) + frame.rez_gradient[2].rgb * (0.012 + 0.008 * rim);
+    if (rain.coverage <= 0.0) { return backing; }
+    // The backing is matte. The glyphs are raised, with a lane-dependent
+    // bevel and sheen; only the head receives additional emission.
+    let relief = rain.relief - n * dot(n, rain.relief);
+    let raised = normalize(n - relief);
+    let l = normalize(frame.sun_dir.xyz);
+    let nl = max(dot(raised, l), 0.0);
+    let nv = max(dot(raised, v), 0.001);
+    let half_v = normalize(l + v + vec3<f32>(0.00001));
+    let nh = max(dot(raised, half_v), 0.0);
+    let vh = max(dot(v, half_v), 0.0);
+    let roughness = mix(0.48, 0.34, rain.lane);
+    let alpha = roughness * roughness;
+    let f0 = vec3<f32>(0.055, 0.095, 0.065);
+    let brdf = d_ggx(nh, alpha) * v_smith(nv, nl, alpha) * f_schlick(f0, vh);
+    let sun = frame.sky_obj_light.rgb * frame.sun_dir.w;
+    let direct = min(brdf * sun * nl, vec3<f32>(0.18));
+    let reflected = reflect(-v, raised);
+    let sky = frame.sky_ambient.rgb * (0.2 + 0.8 * max(reflected.z, 0.0));
+    let sheen = (direct + sky * env_brdf(f0, roughness, nv) * 0.6) * rain.coverage;
+    let lit = matrix_rain_color(rain.intensity) * (0.70 + 0.5 * nl + 0.18 * max(raised.z, 0.0));
+    let emission = frame.rez_gradient[0].rgb * rain.coverage * rain.head * 0.28;
+    return backing + mix(lit, matrix_rain_color(rain.intensity), rain.head)
+        + sheen * (0.12 + 0.85 * sqrt(rain.intensity)) + emission;
+}
+
+// The fourth value is -1 during the hold, positive during the expanding
+// world reveal, -2 through -3 for the sky-only wipe, and zero when inactive.
+fn matrix_world_active() -> bool {
+    return frame.matrix_arrival.w == -1.0 || frame.matrix_arrival.w > 0.0;
+}
+
 fn matrix_arrival_color(p: vec3<f32>, n: vec3<f32>, fw: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     let radius = frame.matrix_arrival.w;
-    if (radius == 0.0) { return color; }
-    let distance = length(p - frame.matrix_arrival.xyz);
-    let shell = distance - radius;
-    if (radius > 0.0 && shell < -1.4) { return color; }
+    if (!matrix_world_active()) { return color; }
+    if (radius < 0.0) { return matrix_surface_color(p, normalize(n), fw); }
+    let shell = length(p - frame.matrix_arrival.xyz) - radius;
+    // A narrow luminous front stays visible even when the sphere grows large.
+    let width = 0.28 + min(radius * 0.008, 1.8);
+    if (shell < -width * 3.0) { return color; }
+    let code = matrix_surface_color(p, normalize(n), fw);
     let bright = frame.rez_gradient[0].rgb;
-    let dark = frame.rez_gradient[2].rgb;
-    let rain = matrix_rain(p, n, fw);
-    let rim = pow(1.0 - abs(dot(normalize(n), normalize(frame.camera_pos.xyz - p))), 3.0);
-    let code = dark * (0.10 + rim * 0.18) + bright * rain * 2.2;
-    if (radius < 0.0) { return code; }
-    let veil = smoothstep(-0.35, 0.65, shell);
-    let edge = exp(-pow(shell / 0.38, 2.0));
-    let seed = matrix_hash(floor(p * 5.0));
-    let sparks = smoothstep(0.88, 0.99, seed) * edge * 4.0;
-    return mix(color, code, veil) + bright * (edge * 0.65 + sparks);
+    let veil = smoothstep(-width, width * 1.6, shell);
+    let edge = exp(-pow(shell / width, 2.0));
+    let glow = exp(-pow(shell / (width * 2.8), 2.0));
+    let seed = matrix_hash(floor(p * 6.0));
+    let sparks = smoothstep(0.94, 0.997, seed) * edge * 1.8;
+    return mix(color, code, veil) + bright * (edge * 0.55 + glow * 0.13 + sparks);
 }

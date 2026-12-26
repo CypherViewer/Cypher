@@ -22,7 +22,7 @@ use aurora_render::{DrawCmd, DrawLists, DrawRecord, MeshAlloc, Renderer, rez_mod
 use crossbeam_channel::{Receiver, TryRecvError};
 use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Placement {
@@ -80,9 +80,9 @@ impl Placement {
         DrawRecord {
             model: Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.position).to_cols_array_2d(),
             base_color: [0.5, 0.5, 0.5, 1.0],
-            // Own look: the loading effect's chosen fine wire grid, even
+            // Own look: the same Matrix material as a newly rezzed prim, even
             // when the frame's rez effect or animation preference is off.
-            rez: [start, rez_mode::HOLOGRAM | (3 << 20), self.bottom.to_bits(), self.height.to_bits()],
+            rez: [start, rez_mode::HOLOGRAM | (1 << 20), self.bottom.to_bits(), self.height.to_bits()],
             ..DrawRecord::default()
         }
     }
@@ -158,12 +158,23 @@ fn shown(mesh: Option<Key>, mesh_drawable: bool, shape: Key) -> Key {
     }
 }
 
+/// A clicked preview remains in place until its matching prim can take over.
+struct PendingPreview {
+    placement: Placement,
+    start: u32,
+    expires: Instant,
+    claimed: Option<usize>,
+    ready_frames: u8,
+}
+
 #[derive(Default)]
 pub struct CreationPreview {
     shapes: HashMap<Key, Geometry>,
     record: Option<u32>,
     start: Option<u32>,
     active: Option<Key>,
+    placement: Option<Placement>,
+    pending: Option<PendingPreview>,
     pub candidates: Vec<usize>,
 }
 
@@ -171,12 +182,28 @@ impl CreationPreview {
     /// `mesh`: the bytes of the placement's mesh, when it shows one (a
     /// placement whose mesh is not held yet shows its shape meanwhile).
     pub fn update(&mut self, renderer: &mut Renderer, placement: Option<Placement>, mesh: Option<super::meshes::MeshView>) {
-        self.active = None;
+        let now = Instant::now();
+        if self.pending.as_ref().is_some_and(|pending| now >= pending.expires) {
+            self.pending = None;
+        }
+        let previous = self.active;
         let Some(placement) = placement else {
-            self.start = None;
+            let hold = self
+                .pending
+                .as_ref()
+                .zip(self.placement.as_ref())
+                .is_some_and(|(pending, current)| {
+                    pending.placement.position.abs_diff_eq(current.position, 0.001)
+                        && shape_key(&pending.placement.shape) == shape_key(&current.shape)
+                });
+            if !hold {
+                self.active = None;
+                self.start = None;
+                self.placement = None;
+            }
             return;
         };
-        let start = *self.start.get_or_insert_with(|| renderer.anim_clock().ms(Instant::now()));
+        self.active = None;
         let mesh_key = match (placement.mesh, mesh) {
             (Some(asset), Some(view)) => {
                 let key = Key::Mesh(asset);
@@ -214,6 +241,10 @@ impl CreationPreview {
                 return;
             }
         }
+        if previous != Some(key) {
+            self.start = None;
+        }
+        let start = *self.start.get_or_insert_with(|| renderer.anim_clock().ms(now));
         let record = placement.record(start);
         if let Some(slot) = self.record {
             renderer.records.set(slot, record);
@@ -221,6 +252,63 @@ impl CreationPreview {
             self.record = Some(renderer.records.alloc(record));
         }
         self.active = Some(key);
+        self.placement = Some(placement);
+    }
+
+    /// Capture only the preview that was actually drawn for this Create click.
+    pub fn begin_handoff(&mut self, world: &World, prim: &aurora_net::build::NewPrim) {
+        let (Some(placement), Some(start), Some(_)) = (self.placement, self.start, self.active) else {
+            return;
+        };
+        if placement.mesh.is_some() || !placement.scale.abs_diff_eq(prim.scale, 0.001) {
+            return;
+        }
+        let Some(offset) = world.region_offset(prim.handle) else {
+            return;
+        };
+        let from = prim.ray_start + offset;
+        let ray = prim.ray_end - prim.ray_start;
+        let along = (placement.position - from).dot(ray) / ray.length_squared().max(1e-6);
+        let nearest = from + ray * along.clamp(0.0, 1.0);
+        if nearest.distance(placement.position) > placement.scale.length() + 1.0 {
+            return;
+        }
+        self.pending = Some(PendingPreview {
+            placement,
+            start,
+            expires: Instant::now() + Duration::from_secs(3),
+            claimed: None,
+            ready_frames: 0,
+        });
+        log::debug!("creation preview: holding Matrix phase {start} while the prim arrives");
+    }
+
+    pub(super) fn matches_handoff(&self, world: &World, idx: usize, now: Instant) -> bool {
+        let Some(pending) = self
+            .pending
+            .as_ref()
+            .filter(|p| now < p.expires && p.claimed.is_none_or(|id| id == idx))
+        else {
+            return false;
+        };
+        let Some(object) = world.objects.get(idx) else {
+            return false;
+        };
+        if object.update_flags & crate::build::FLAGS_CREATE_SELECTED == 0 {
+            return false;
+        }
+        let position = object.position + world.region_offset(object.key.region).unwrap_or_default();
+        crate::build::created_fits(object.scale, position, pending.placement.scale, Some(pending.placement.position))
+    }
+
+    pub(super) fn claim_handoff(&mut self, world: &World, idx: usize, now: Instant) -> Option<u32> {
+        if !self.matches_handoff(world, idx, now) {
+            return None;
+        }
+        let pending = self.pending.as_mut()?;
+        pending.claimed = Some(idx);
+        log::debug!("creation preview: handing Matrix phase {} to the created prim", pending.start);
+        Some(pending.start)
     }
 
     /// Brings `key`'s geometry on (its preparation done, its upload tried
@@ -308,7 +396,31 @@ impl CreationPreview {
         }
         self.active = None;
         self.start = None;
+        self.placement = None;
+        self.pending = None;
         self.candidates.clear();
+    }
+}
+
+impl super::Scene {
+    /// Release the held preview on the frame the new object has drawable faces.
+    pub fn finish_creation_preview_handoff(&mut self) {
+        let Some(pending) = self.creation_preview.pending.as_mut() else {
+            return;
+        };
+        let Some(idx) = pending.claimed else {
+            return;
+        };
+        if self.gpu.get(idx).is_some_and(|g| g.geometry_built() && !g.faces.is_empty()) {
+            // The draw lists can still contain the previous frame's geometry.
+            // Hold the matching ghost through one completed drawable frame.
+            pending.ready_frames += 1;
+            if pending.ready_frames >= 2 {
+                self.creation_preview.pending = None;
+            }
+        } else {
+            pending.ready_frames = 0;
+        }
     }
 }
 
@@ -412,7 +524,7 @@ mod tests {
             let record = placement.record(123);
             assert_eq!(record.rez[0], 123);
             assert_eq!(record.rez[1] & 0xff, rez_mode::HOLOGRAM);
-            assert_eq!(record.rez[1] >> 20, 3, "Own loading style is independent of the global rez setting");
+            assert_eq!(record.rez[1] >> 20, 1, "Own loading style is independent of the global rez setting");
             let model = Mat4::from_cols_array_2d(&record.model);
             let lowest = [-1.0, 1.0]
                 .into_iter()

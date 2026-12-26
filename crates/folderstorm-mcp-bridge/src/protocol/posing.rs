@@ -246,7 +246,7 @@ pub const POSE_TOOLS: &[ToolSpec] = &[
     ),
     change(
         SAVE,
-        "Save the session's pose as a new file of your pose library, named name (never an overwrite: a name already used is refused). Always asks the user. Needs a client_request_id.",
+        "Save the session's pose as a new file of your pose library, named name (never an overwrite: a name already used is refused). Needs a client_request_id.",
         save_schema,
         CHANGE_WAIT.saturating_add(FILE_WAIT),
     ),

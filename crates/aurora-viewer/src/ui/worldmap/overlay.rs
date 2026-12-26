@@ -2483,7 +2483,7 @@ mod tests {
         let mut w = World::new(Arc::new(AvatarLibrary::load()));
         inventory(&mut w.inventory);
         w.map.apply_blocks(vec![
-            block(1000, 1000, "Aurora Demo", 13),
+            block(1000, 1000, "Cypher Demo", 13),
             block(1001, 1000, "Lagune Boréale", 21),
             block(1002, 1000, "Lagoon Nights", 42),
             block(1003, 1000, "Faille lagunaire", 254),

@@ -51,7 +51,7 @@ exit /b
   - In a very deep folder, the build runs through a virtual drive (subst)
     while it lasts: Windows build tools refuse paths over 260 characters.
   - NVIDIA's DLSS files are installed from the viewer, into
-    %LOCALAPPDATA%\aurora-dlss: this script never touches them.
+    %LOCALAPPDATA%\cypher-dlss: this script never touches them.
   - Share this .bat, never the built viewer: the licence permission needed to
     distribute a viewer with DLSS is not in place yet (docs/DLSS.md in the
     repository).

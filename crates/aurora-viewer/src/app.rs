@@ -608,7 +608,7 @@ const PAUSED_RESOLUTION_DIVISOR: u32 = 16;
 /// notifications), read from the branding folder: one file for the viewer,
 /// the README and the exe icon. Read through [`logo_png`]: as a const it
 /// was in the binary three times (one per module that reads it).
-static LOGO_PNG: &[u8] = include_bytes!("../../../assets/branding/aurora-logo.png");
+static LOGO_PNG: &[u8] = include_bytes!("../../../assets/branding/cypher-icon.png");
 
 /// The wolf logo, from its one copy above.
 #[inline(never)]
@@ -2354,7 +2354,10 @@ impl App {
             self.matrix_arrival = None;
             return [0.0; 4];
         }
-        let replay = self.demo && self.frame_count == 720 && std::env::var_os("AURORA_DEMO_MATRIX_ARRIVAL").is_some();
+        let replay = self.demo
+            && self.frame_count == 1500
+            && self.matrix_arrival.is_none()
+            && std::env::var_os("AURORA_DEMO_MATRIX_ARRIVAL").is_some();
         if replay || (region != self.matrix_region && (self.world.movement_complete || self.demo) && !self.world.teleporting) {
             self.matrix_region = region;
             self.matrix_arrival = (replay || !self.world.arrived_by_crossing).then_some(MatrixArrival {
@@ -2369,9 +2372,15 @@ impl App {
         if visible {
             let since = *arrival.visible_since.get_or_insert(now);
             let ready = self.world.terrain_progress() >= 0.9 && self.scene.textures.visible_material_readiness() >= 0.85;
+            let minimum_hold = if self.demo {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_secs(2)
+            };
             if arrival.reveal.is_none()
-                && since.elapsed() >= Duration::from_millis(850)
-                && (ready || since.elapsed() >= Duration::from_secs(10))
+                && since.elapsed() >= minimum_hold
+                && (!self.demo || self.frame_count >= 360)
+                && (ready || since.elapsed() >= Duration::from_secs(15))
             {
                 let origin = self.world.agent.position;
                 let radius = self.settings.draw_distance * 1.25 + self.camera.position.distance(origin) + 12.0;
@@ -2379,14 +2388,22 @@ impl App {
             }
         }
         if let Some((began, origin, radius)) = arrival.reveal {
-            let t = began.elapsed().as_secs_f32() / 3.0;
-            if t >= 1.0 {
+            let elapsed = began.elapsed().as_secs_f32();
+            const WORLD_SECONDS: f32 = 5.0;
+            const SKY_SECONDS: f32 = 2.0;
+            if elapsed >= WORLD_SECONDS + SKY_SECONDS {
                 self.matrix_arrival = None;
                 return [0.0; 4];
             }
+            if elapsed >= WORLD_SECONDS {
+                // -2 through -3 is the final sky-only horizon-to-zenith wipe.
+                let sky = (elapsed - WORLD_SECONDS) / SKY_SECONDS;
+                return [origin.x, origin.y, origin.z, -2.0 - sky];
+            }
+            let t = elapsed / WORLD_SECONDS;
             let far = (far_reach + self.camera.position.distance(origin) + 12.0 - radius).max(0.0);
-            let distant = ((t - 0.75) / 0.25).clamp(0.0, 1.0);
-            let r = (radius * t.powf(1.7) + far * distant * distant).max(0.001);
+            let distant = ((t - 0.78) / 0.22).clamp(0.0, 1.0);
+            let r = (radius * t.powf(2.65) + far * distant * distant).max(0.001);
             return [origin.x, origin.y, origin.z, r];
         }
         let origin = self.world.agent.position;
@@ -3631,7 +3648,13 @@ impl App {
                 return;
             }
             if let NetCommand::Build(b) = &cmd {
-                for ev in self.build_demo.reply(&self.world, b) {
+                let replies = self.build_demo.reply(&self.world, b);
+                if let Some((from, to)) = self.build_demo.take_script_copy()
+                    && let Some(source) = self.demo_script_sources.get(&from).cloned()
+                {
+                    self.demo_script_sources.insert(to, source);
+                }
+                for ev in replies {
                     if let Some(e) = self.world.apply(ev) {
                         self.on_app_event(e);
                     }
@@ -9905,6 +9928,11 @@ impl App {
     /// Send what the build tools queued.
     fn flush_build(&mut self) {
         for mut c in std::mem::take(&mut self.build.out) {
+            if self.scene.rez.enabled
+                && let NetCommand::Build(aurora_net::build::BuildCmd::Add(prim)) = &c
+            {
+                self.scene.creation_preview.begin_handoff(&self.world, prim);
+            }
             // A material saved from the PBR panel: its item's rights narrowed
             // by the creation defaults for materials (LLFloaterPerms "Materials",
             // permissions_out.accumulate in can_use_objects_material).
@@ -14542,6 +14570,9 @@ impl App {
             self.scene.rez.log = self.demo;
             let covered = matches!(self.screen, Screen::Loading { .. }) || self.tp_overlay.as_ref().is_some_and(|o| o.end.is_none());
             self.scene.update_rez(&mut gfx.renderer, &self.world, &cull, covered, effects_now());
+            if let Some(demo) = &self.rez_demo {
+                demo.hold_material(&self.world, &mut self.scene, &mut gfx.renderer);
+            }
             let t_part = self.scene.parts.lap(Part::ExtrasRez, t_part);
             // smooth changes of level of detail (Preferences › Graphics;
             // AURORA_LOD_FADE=0|1 overrides it): the fades that are over
@@ -14671,6 +14702,7 @@ impl App {
                 let mesh = preview
                     .and_then(|_| self.anchor_mesh())
                     .and_then(|asset| self.scene.meshes.view(&asset));
+                self.scene.finish_creation_preview_handoff();
                 self.scene.creation_preview.update(&mut gfx.renderer, preview, mesh);
                 self.scene.creation_preview.append(&mut self.scene.lists);
                 self.scene.spinning_cat.append(&mut self.scene.lists);
@@ -15354,24 +15386,50 @@ impl App {
             let origin = Vec3::from_array([matrix_arrival[0], matrix_arrival[1], matrix_arrival[2]]);
             let radius = matrix_arrival[3];
             let color = self.palette.aurora_gradient()[0].to_array();
-            // Stable Fibonacci points spread the sparks across the entire expanding shell.
-            const SPARKS: usize = 768;
+            // These sparks live on the expanding front, drifting tangentially
+            // along stable Fibonacci lanes. A second, shorter tail trails
+            // just behind the front, so the boundary remains visible as it grows.
+            const SPARKS: usize = 1536;
+            let time = self
+                .matrix_arrival
+                .as_ref()
+                .and_then(|a| a.reveal)
+                .map_or(0.0, |(start, _, _)| start.elapsed().as_secs_f32());
+            let fade = ((5.0 - time) / 0.45).clamp(0.0, 1.0);
             for i in 0..SPARKS {
-                let z = 1.0 - 2.0 * (i as f32 + 0.5) / SPARKS as f32;
-                let phi = i as f32 * 2.399_963_1;
+                let index = i as f32;
+                let z = 1.0 - 2.0 * (index + 0.5) / SPARKS as f32;
+                let phase = index * 17.13;
+                let phi = index * 2.399_963_1 + time * (0.16 + phase.sin() * 0.10);
                 let radial = (1.0 - z * z).sqrt();
                 let dir = Vec3::new(radial * phi.cos(), radial * phi.sin(), z);
-                let jitter = (i as f32 * 17.13 + radius * 3.0).sin();
-                let size = (radius * 0.003).clamp(0.025, 0.32);
+                let tangent = Vec3::new(-phi.sin(), phi.cos(), 0.0);
+                let shimmer = 0.55 + 0.45 * (phase + time * 5.0).sin().abs();
+                let size = (radius * 0.006).clamp(0.025, 2.0) * (0.65 + 0.35 * shimmer);
+                let pos = origin + dir * radius;
                 self.scene.lists.particles.push(ParticleInstance {
-                    pos: (origin + dir * (radius + jitter * 0.25)).to_array(),
+                    pos: pos.to_array(),
                     texture: aurora_render::textures::WHITE,
-                    size: [size, size * 1.8],
-                    flags: particle_flags::EMISSIVE | particle_flags::ADDITIVE,
-                    color: [color[0], color[1], color[2], (100.0 + 100.0 * jitter.abs()) as u8],
-                    glow: 0.65,
+                    size: [size, size * 2.5],
+                    axis: tangent.to_array(),
+                    flags: particle_flags::EMISSIVE | particle_flags::ADDITIVE | particle_flags::FOLLOW_VELOCITY,
+                    color: [color[0], color[1], color[2], (190.0 * shimmer * fade) as u8],
+                    glow: 0.72,
                     ..Default::default()
                 });
+                if i % 4 == 0 {
+                    let drift = (radius * 0.012).clamp(0.05, 2.5);
+                    self.scene.lists.particles.push(ParticleInstance {
+                        pos: (pos - dir * drift - tangent * drift * shimmer).to_array(),
+                        texture: aurora_render::textures::WHITE,
+                        size: [size * 0.65, size * 2.8],
+                        axis: (dir + tangent * 0.5).to_array(),
+                        flags: particle_flags::EMISSIVE | particle_flags::ADDITIVE | particle_flags::FOLLOW_VELOCITY,
+                        color: [color[0], color[1], color[2], (70.0 * shimmer * fade) as u8],
+                        glow: 0.35,
+                        ..Default::default()
+                    });
+                }
             }
         }
         let mut fp = FrameParams {
@@ -15671,7 +15729,7 @@ impl App {
                 self.weather_now.quality_index(),
             ),
             clouds: crate::world::env::clouds_frame(
-                self.settings.volumetric_clouds,
+                self.settings.volumetric_clouds && matrix_arrival[3] == 0.0,
                 self.world.main_region,
                 Some(env.sky.cloud_texture)
                     .filter(|slot| *slot != 0)
@@ -17178,7 +17236,7 @@ impl App {
                     self.send(command);
                 }
             }
-            // the notices' cards closed, then Aurora Builders' chat shown:
+            // the notices' cards closed, then Cypher Builders' chat shown:
             // its notice's line stays (FSGroupNoticesToIMLog)
             if self.frame_count == crate::demo::notifs::CHAT_AT && mode == "group-notice-chat" {
                 let ids: Vec<u64> = self.world.notifications.list.iter().map(|n| n.id).collect();
@@ -21942,6 +22000,7 @@ impl App {
                     self.settings.loading_backdrop.then_some(&self.backdrop),
                     &info,
                     &facts.place(),
+                    self.settings.reduce_motion,
                 );
             }
             Screen::World => {
@@ -25599,6 +25658,8 @@ impl App {
                         alpha,
                         &text.facts.place(),
                         cancel,
+                        o.start.elapsed().as_secs_f32(),
+                        self.settings.reduce_motion,
                     );
                     if o.end.is_some() {
                         o.leaving = Some(text);

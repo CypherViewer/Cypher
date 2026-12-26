@@ -196,7 +196,7 @@ pub fn ban_all_entries(ui: &mut egui::Ui, p: &Palette, world: &World, id: Uuid, 
 
 /// `AURORA_DEMO_CONV_MODERATE=menu|eject|ban|banned|error|ban-all|
 /// unban-all|ban-all-run|profile` (with `AURORA_DEMO_CONV=aurora:group`):
-/// we moderate Aurora Builders' chat with every ability, and may manage
+/// we moderate Cypher Builders' chat with every ability, and may manage
 /// bans in the Northern Wolves too; `menu` right-clicks the builder shown
 /// as "Tess" in its members and opens "Moderator options", `eject` and
 /// `ban` ask about her, `banned` bans her at once (the group's members and

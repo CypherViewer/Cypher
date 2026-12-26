@@ -151,7 +151,7 @@ pub const CONTENT_TOOLS: &[ToolSpec] = &[
     ),
     spec(
         PREVIEW,
-        "Show what saving `text` would change, against the snapshot of inventory_content_get, without saving: lines added and removed, a unified diff, and the problems a save would refuse (embedded items removed, too long, item changed since: stale). Says whether a save is allowed now, asks the user, or is refused.",
+        "Show what saving `text` would change, against the snapshot of inventory_content_get, without saving: lines added and removed, a unified diff, and the problems a save would refuse (embedded items removed, too long, item changed since: stale). Says whether a save is allowed now or refused.",
         Class::Read,
         None,
         preview_schema,

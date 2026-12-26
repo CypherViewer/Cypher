@@ -1667,7 +1667,7 @@ mod tests {
     #[test]
     fn offline_offers_are_answered_by_capability() {
         let mut n = Notifications {
-            own_name: "Aurora Demo".into(),
+            own_name: "Cypher Demo".into(),
             ..Default::default()
         };
         let (from, cards) = (Uuid::from_u128(7), Uuid::from_u128(8));
@@ -1678,7 +1678,7 @@ mod tests {
         assert!(matches!(
             &cmds[..],
             [NetCommand::AnswerOfflineFriendship { from: f, transaction, folder, accept: true, agent_name }]
-                if *f == from && transaction.is_nil() && *folder == cards && agent_name == "Aurora Demo"
+                if *f == from && transaction.is_nil() && *folder == cards && agent_name == "Cypher Demo"
         ));
         // closing it declines it, the same way
         let id = offer(&mut n, Uuid::nil(), true);
@@ -1734,7 +1734,7 @@ mod tests {
         n.push(Kind::Info, "Lune paid you L$50", "", Data::None);
         n.push(
             Kind::Group,
-            "Join Aurora Builders",
+            "Join Cypher Builders",
             "",
             Data::Group {
                 group,
@@ -1850,7 +1850,7 @@ mod tests {
             fee,
             confirming: false,
         };
-        let paid = n.push(Kind::Group, "Join Aurora Builders", "", invitation(4, 50));
+        let paid = n.push(Kind::Group, "Join Cypher Builders", "", invitation(4, 50));
         n.push(Kind::Group, "Join Aurora Friends", "", invitation(5, 50));
         // Accept was pressed on the first one only
         let question = n.ask_group_fee(paid).expect("an invitation with a fee asks");
@@ -1867,7 +1867,7 @@ mod tests {
         let mut n = Notifications::default();
         n.push(
             Kind::Group,
-            "Join Aurora Builders",
+            "Join Cypher Builders",
             "",
             Data::Group {
                 group: Uuid::from_u128(4),

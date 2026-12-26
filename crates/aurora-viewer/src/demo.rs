@@ -909,9 +909,11 @@ pub fn inventory_rez(rez: &aurora_net::inventory::rez::RezInventory) -> ObjectUp
 /// as ordinary simulator updates. Selection and permissions use update flags.
 pub fn build_rez(p: &aurora_net::build::NewPrim) -> ObjectUpdate {
     let id = Uuid::new_v4();
+    // The grid places the center half the prim height above the supplied endpoint.
+    let position = p.ray_end + Vec3::Z * (p.scale.z * 0.5);
     let mut object = prim(
         next_rez_local_id(),
-        p.ray_end + Vec3::Z * (p.scale.z * 0.5),
+        position,
         p.rotation,
         p.scale,
         p.shape.to_params(),
@@ -1556,7 +1558,7 @@ pub fn flash_message(agent: Uuid, secs: f64) -> Option<NetEvent> {
 }
 
 /// AURORA_DEMO_SNOOZE=<seconds>[,auto][,ask]: a group chat's snooze
-/// (`world/groups.rs`). Tess writes in the Aurora Builders chat every 6
+/// (`world/groups.rs`). Tess writes in the Cypher Builders chat every 6
 /// seconds from the 10th in world; a snooze lasts `<seconds>` instead of
 /// the setting's minutes, to watch it end; `auto` snoozes that chat by
 /// itself at the 14th second; `ask` asks the duration first, as the setting
@@ -1630,7 +1632,7 @@ pub fn snooze_message(agent: Uuid) -> Option<NetEvent> {
         message: aurora_i18n::tr!("demo-snooze-message", n = due as i64),
         offline: false,
         from_group: false,
-        binary_bucket: b"Aurora Builders\0".to_vec(),
+        binary_bucket: b"Cypher Builders\0".to_vec(),
         timestamp: 0,
     }))
 }
@@ -1763,7 +1765,7 @@ pub fn bubbles_scenario() -> Option<Bubbles> {
 /// `bubbles…`): conversations in their own windows (#717).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popout {
-    /// The friend's IM and the Aurora Builders group popped out by hand.
+    /// The friend's IM and the Cypher Builders group popped out by hand.
     Hand,
     /// The option on, and the group opened as from a notification.
     Option,
@@ -1955,7 +1957,7 @@ fn chat_lines_said() -> Vec<NetEvent> {
         .into_iter()
         .flat_map(|(volume, text)| {
             [
-                say(DEMO_AGENT, "Aurora Demo", text, false, volume),
+                say(DEMO_AGENT, "Cypher Demo", text, false, volume),
                 say(object, aurora_i18n::tr!("common-demo-hud"), text, true, volume),
             ]
         })
@@ -2553,7 +2555,7 @@ pub fn aurora_lines(world: &mut crate::world::World, scene: AuroraScene) {
             aurora_i18n::tr!("demo-aurora-tess"),
         ),
     );
-    // a second group, with its insignia (Aurora Builders has none)
+    // a second group, with its insignia (Cypher Builders has none)
     let wolves = world.groups.sessions.entry(DEMO_GROUP2).or_default();
     wolves.name = aurora_i18n::tr!("demo-northern-wolves").to_owned();
     wolves.group = true;
@@ -2650,26 +2652,26 @@ pub fn aurora_events(scene: &AuroraScene) -> Vec<NetEvent> {
         // ours, whispered then shouted, tagged like anyone's (#1323)
         say(
             DEMO_AGENT,
-            "Aurora Demo",
+            "Cypher Demo",
             aurora_i18n::tr!("demo-aurora-local-own-whisper").to_owned(),
             ChatType::Whisper,
         ),
         say(
             DEMO_AGENT,
-            "Aurora Demo",
+            "Cypher Demo",
             aurora_i18n::tr!("demo-aurora-local-own-shout").to_owned(),
             ChatType::Shout,
         ),
         say(
             DEMO_AGENT,
-            "Aurora Demo",
+            "Cypher Demo",
             aurora_i18n::tr!("demo-aurora-local-emote").to_owned(),
             ChatType::Normal,
         ),
         say(
             DEMO_NOVA,
             aurora_i18n::tr!("demo-nova-example"),
-            aurora_i18n::tr!("demo-aurora-mention", name = "Aurora Demo"),
+            aurora_i18n::tr!("demo-aurora-mention", name = "Cypher Demo"),
             ChatType::Normal,
         ),
     ];
@@ -2966,10 +2968,10 @@ pub fn applinks_text(item: Option<(Uuid, String)>) -> String {
             .map(|verb| format!("[{app}/agent/{DEMO_LOUP}/{verb} {resident}]"))
             .collect();
         links.extend([
-            format!("[{app}/group/{DEMO_GROUP1}/about Aurora Builders]"),
-            format!("[{app}/parcel/{}/about Aurora Demo]", land::PARCEL_UUID),
-            format!("[{app}/worldmap/Aurora%20Demo/128/128/25 Aurora Demo]"),
-            format!("[{app}/teleport/Aurora%20Demo/128/128/25 Aurora Demo]"),
+            format!("[{app}/group/{DEMO_GROUP1}/about Cypher Builders]"),
+            format!("[{app}/parcel/{}/about Cypher Demo]", land::PARCEL_UUID),
+            format!("[{app}/worldmap/Aurora%20Demo/128/128/25 Cypher Demo]"),
+            format!("[{app}/teleport/Aurora%20Demo/128/128/25 Cypher Demo]"),
             format!("[{app}/inventory/show inventory]"),
             format!("[{app}/search/people/Orion%20Exemple {resident}]"),
             format!("[{app}/frobnicate/1 {resident}]"),
@@ -3720,7 +3722,7 @@ fn demo_profile(id: Uuid) -> aurora_net::AvatarProfile {
     let groups = vec![
         aurora_net::ProfileGroup {
             id: DEMO_GROUP1,
-            name: "Aurora Builders".into(),
+            name: "Cypher Builders".into(),
             insignia: Uuid::nil(),
         },
         aurora_net::ProfileGroup {
@@ -4266,7 +4268,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
                         }
                         let glyphs = glyphs::resident(id);
                         let (first, last, dn) = if *id == DEMO_AGENT {
-                            ("Aurora", "Demo", "")
+                            ("Cypher", "Demo", "")
                         } else if let Some(long) = long_name(id) {
                             long
                         } else if let Some(resident) = people::name(id) {
@@ -4336,8 +4338,8 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
             let name = aurora_net::AvatarNameData {
                 id: DEMO_AGENT,
                 username: "aurora.demo".into(),
-                display_name: if reset { "Aurora Demo".into() } else { new.clone() },
-                legacy_first: "Aurora".into(),
+                display_name: if reset { "Cypher Demo".into() } else { new.clone() },
+                legacy_first: "Cypher".into(),
                 legacy_last: "Demo".into(),
                 is_default: reset,
                 next_update: now + 7.0 * 86400.0,
@@ -4453,7 +4455,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
                     // with the land powers of AURORA_DEMO_LAND's role
                     powers: group::my_powers() | land::group_powers(DEMO_GROUP1),
                     contribution: group::MY_CONTRIBUTION,
-                    ..g(DEMO_GROUP1, "Aurora Builders", true)
+                    ..g(DEMO_GROUP1, "Cypher Builders", true)
                 },
                 // the one with an insignia (its search profile's): the
                 // lists show it, the others the group glyph
@@ -4516,7 +4518,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
             } else {
                 NetEvent::ActiveGroup {
                     id: DEMO_GROUP1,
-                    name: "Aurora Builders".into(),
+                    name: "Cypher Builders".into(),
                     title: aurora_i18n::tr!("demo-builder").into(),
                 }
             };
@@ -4528,7 +4530,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
                     from: DEMO_NOVA,
                     from_name: aurora_i18n::tr!("demo-nova-example").into(),
                     message: aurora_i18n::tr!("demo-hi-everyone-we-re-building-the-plaza-tonight").into(),
-                    session_name: "Aurora Builders".into(),
+                    session_name: "Cypher Builders".into(),
                     offline: false,
                     timestamp: 0,
                 }),
@@ -4536,7 +4538,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
         }
         aurora_net::NetCommand::ActivateGroup(id) => {
             let (name, title) = if *id == DEMO_GROUP1 {
-                ("Aurora Builders".into(), aurora_i18n::tr!("demo-builder").into())
+                ("Cypher Builders".into(), aurora_i18n::tr!("demo-builder").into())
             } else if *id == DEMO_GROUP2 {
                 (
                     aurora_i18n::tr!("demo-northern-wolves").into(),
@@ -4611,7 +4613,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
                         message: aurora_i18n::tr!("demo-message-from-a-blocked-resident").into(),
                         offline: false,
                         from_group: false,
-                        binary_bucket: b"Aurora Builders\0".to_vec(),
+                        binary_bucket: b"Cypher Builders\0".to_vec(),
                         timestamp: 0,
                     }));
                     ev.push(NetEvent::InstantMessage(aurora_net::InstantMessage {
@@ -4623,7 +4625,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
                         message: aurora_i18n::tr!("demo-arriving-with-textures").into(),
                         offline: false,
                         from_group: false,
-                        binary_bucket: b"Aurora Builders\0".to_vec(),
+                        binary_bucket: b"Cypher Builders\0".to_vec(),
                         timestamp: 0,
                     }));
                     ev
@@ -4740,7 +4742,7 @@ pub fn demo_reply(cmd: &aurora_net::NetCommand) -> Vec<NetEvent> {
         }
         // local chat echoes back like the simulator does
         aurora_net::NetCommand::Chat { message, chat_type, .. } => vec![NetEvent::Chat(aurora_net::ChatMessage {
-            from_name: "Aurora Demo".into(),
+            from_name: "Cypher Demo".into(),
             source_id: Uuid::from_u128(0xA0E0_A6E1_0000_0000_0000_0000_0000_0001),
             owner_id: Uuid::from_u128(0xA0E0_A6E1_0000_0000_0000_0000_0000_0001),
             source_type: aurora_net::ChatSourceType::Agent,
@@ -5788,7 +5790,7 @@ pub fn events() -> Vec<NetEvent> {
         agent_id: agent,
         session_id: Uuid::nil(),
         secure_session_id: Uuid::nil(),
-        first_name: "Aurora".into(),
+        first_name: "Cypher".into(),
         last_name: "Demo".into(),
         sim_ip: std::net::Ipv4Addr::LOCALHOST,
         sim_port: 0,
@@ -8024,7 +8026,7 @@ pub fn events() -> Vec<NetEvent> {
     // our avatar + a second one
     let mut avatars = Vec::new();
     for (k, (pos, first, last)) in [
-        (Vec3::new(132.0, 126.0, 0.0), "Aurora", "Demo"),
+        (Vec3::new(132.0, 126.0, 0.0), "Cypher", "Demo"),
         (
             Vec3::new(136.0, 128.5, 0.0),
             aurora_i18n::tr!("demo-wolf"),
@@ -12316,7 +12318,7 @@ pub fn terrain_crossing_step(world: &mut crate::world::World, frame: u64) {
         let heightmap = region.heightmap.clone();
         info.handle = neighbour;
         info.is_main = false;
-        info.name = "Aurora Demo Neighbour".into();
+        info.name = "Cypher Demo Neighbour".into();
         info.region_id = Uuid::from_u128(0xded00000_0000_0000_0000_000000002335);
         world.apply(NetEvent::RegionHandshake(Arc::new(info)));
         if let Some(region) = world.regions.get_mut(&neighbour) {

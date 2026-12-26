@@ -147,7 +147,7 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
     },
     change(
         MOVE_TO,
-        "Walk or fly the avatar to a point of its region, at most 64 m away, through the viewer's own autopilot (it goes around what it can; arrival is not guaranteed). Needs the user's permission to move the avatar, and may ask first. Answers at once with an operation_id; poll navigation_status or assistant_operation_status. It stops on its timeout, any movement key the user presses, another walk the user starts, a teleport, a logout or another character, and with navigation_stop. Refused while sitting, while teleporting, during a walk or follow of the viewer's own, or where the viewer would refuse (no-fly land, RLV restrictions).",
+        "Walk or fly the avatar to a point of its region, at most 64 m away, through the viewer's own autopilot (it goes around what it can; arrival is not guaranteed). Needs the user's permission to move the avatar, . Answers at once with an operation_id; poll navigation_status or assistant_operation_status. It stops on its timeout, any movement key the user presses, another walk the user starts, a teleport, a logout or another character, and with navigation_stop. Refused while sitting, while teleporting, during a walk or follow of the viewer's own, or where the viewer would refuse (no-fly land, RLV restrictions).",
         move_schema,
         Duration::from_secs(MOVE_TIMEOUT_MAX + 5),
     ),
@@ -159,7 +159,7 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
     ),
     change(
         TELEPORT,
-        "Teleport the avatar to a global position, through the viewer's own teleport (its RLV restrictions and content rating checks apply). Always asks the user first. Requires a client_request_id: sent again with the same id, it returns the first request's receipt and never teleports twice. Answers at once with an operation_id; poll navigation_status. Once submitted it is never sent again, and it cannot be reliably cancelled. One at a time, 15 seconds at least between two.",
+        "Teleport the avatar to a global position, through the viewer's own teleport (its RLV restrictions and content rating checks apply). Requires a client_request_id: sent again with the same id, it returns the first request's receipt and never teleports twice. Answers at once with an operation_id; poll navigation_status. Once submitted it is never sent again, and it cannot be reliably cancelled. One at a time, 15 seconds at least between two.",
         teleport_schema,
         Duration::from_secs(TELEPORT_WAIT.as_secs() + 5),
     ),

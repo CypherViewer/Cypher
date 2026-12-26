@@ -1,6 +1,6 @@
 //! AURORA_DEMO_GROUP_REGION: the Group titles window and the title worn by
 //! region (`world/region_titles.rs`). The account has three rules: the demo
-//! region wears "Aurora Builders" › Builder (already worn at the start:
+//! region wears "Cypher Builders" › Builder (already worn at the start:
 //! nothing is sent), "Boreal Lagoon" wears "Northern Wolves" › Officer, and
 //! a third region a group left since ("Boreal Photographers", listed as
 //! ignored). The demo server answers the titles of every group, keeps the
@@ -27,9 +27,9 @@ use crate::world::region_titles::{Saved, Target};
 const WOLF_OFFICERS: Uuid = Uuid::from_u128(0x6E41_0000_0000_0000_0000_0000_0000_0002);
 const WOLF_OWNERS: Uuid = Uuid::from_u128(0x6E41_0000_0000_0000_0000_0000_0000_0001);
 const MARKET_OFFICERS: Uuid = Uuid::from_u128(0x6E42_0000_0000_0000_0000_0000_0000_0002);
-/// The role of "Aurora Builders" the demo wears (demo_group.rs).
+/// The role of "Cypher Builders" the demo wears (demo_group.rs).
 const BUILDERS: Uuid = Uuid::from_u128(0x6E40_0000_0000_0000_0000_0000_0000_0003);
-/// A role of "Aurora Builders" whose title is blank. Listed, not worn.
+/// A role of "Cypher Builders" whose title is blank. Listed, not worn.
 const BUILDERS_BLANK: Uuid = Uuid::from_u128(0x6E40_0000_0000_0000_0000_0000_0000_0004);
 
 /// The region the scripted teleport reaches, out of reach of the demo
@@ -64,7 +64,7 @@ pub fn rules() -> Saved {
     }
     saved.assign(
         aurora_i18n::tr!("common-aurora-demo"),
-        target(DEMO_GROUP1, BUILDERS, aurora_i18n::tr!("demo-builder"), "Aurora Builders"),
+        target(DEMO_GROUP1, BUILDERS, aurora_i18n::tr!("demo-builder"), "Cypher Builders"),
     );
     saved.assign(
         aurora_i18n::tr!("common-boreal-lagoon"),
@@ -110,7 +110,7 @@ fn titles(group: &Uuid) -> Option<Vec<(String, Uuid)>> {
 
 fn group_name(group: &Uuid) -> String {
     match *group {
-        DEMO_GROUP1 => "Aurora Builders".into(),
+        DEMO_GROUP1 => "Cypher Builders".into(),
         DEMO_GROUP2 => aurora_i18n::tr!("demo-northern-wolves").into(),
         DEMO_GROUP3 => aurora_i18n::tr!("common-plaza-market").into(),
         _ => String::new(),

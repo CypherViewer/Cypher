@@ -119,7 +119,7 @@ fn friend_world() -> (World, Uuid) {
         flags: flags::IDENTIFIED,
         groups: vec![aurora_net::ProfileGroup {
             id: Uuid::from_u128(0x6E),
-            name: "Aurora Builders".into(),
+            name: "Cypher Builders".into(),
             insignia: Uuid::nil(),
         }],
         notes: Some("Rencontrée à la plage".into()),
@@ -171,7 +171,7 @@ fn a_friends_profile_reads_in_the_order_of_the_mockup() {
             tr("ui-profile-aurora-permissions"),
             tr("ui-profile-aurora-key"),
             &aurora_i18n::tr!("ui-profile-aurora-groups", count = 1).to_uppercase(),
-            "Aurora Builders",
+            "Cypher Builders",
             &tr("ui-profile-aurora-private-notes").to_uppercase(),
             "Rencontrée à la plage",
         ],
@@ -235,7 +235,7 @@ fn the_compact_window_stacks_its_cards() {
             "Musicienne du dimanche",
             tr("ui-profile-aurora-account"),
             tr("ui-profile-aurora-permissions"),
-            "Aurora Builders",
+            "Cypher Builders",
             &tr("ui-profile-aurora-private-notes").to_uppercase(),
         ],
     );

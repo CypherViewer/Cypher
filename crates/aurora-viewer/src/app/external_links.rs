@@ -51,6 +51,7 @@ pub(super) struct ExternalLinks {
     startup: Option<String>,
     /// `--login`, until the login screen takes it.
     login: Option<crate::cli::Login>,
+    login_saved: bool,
     /// Requests waiting for the world.
     waiting: Vec<Request>,
     throttle: Throttle,
@@ -112,7 +113,7 @@ impl ExternalLinks {
     /// A `--login` the login screen has not taken yet: it chooses the
     /// account, so the screen asks the store for none before.
     pub(super) fn login_pending(&self) -> bool {
-        self.login.is_some()
+        self.login.is_some() || self.login_saved
     }
 
     pub(super) fn start() -> Self {
@@ -121,6 +122,7 @@ impl ExternalLinks {
             rx: crate::slurl_handoff::listen(),
             startup: crate::cli::get().url.clone(),
             login: crate::cli::take_login(),
+            login_saved: crate::cli::get().login_saved,
             ..Default::default()
         }
     }
@@ -290,6 +292,19 @@ impl App {
             Some(step) => return self.command_line_login_step(step),
             None if self.login_form.auto_login.is_some() => return,
             None => {}
+        }
+        if std::mem::take(&mut self.external.login_saved) && self.external.login.is_none() {
+            if self.login_form.block_reason.is_none() && self.login_form.accounts.iter().any(|account| account.key() == shown) {
+                self.login_form.auto_login = Some(shown.clone());
+                self.login_form.auto_login_refused = false;
+                self.sync_remembered_password();
+                if let Some(step) = self.login_form.auto_login_step(&shown) {
+                    self.command_line_login_step(step);
+                }
+            } else {
+                log::warn!("saved login unavailable for the selected account");
+            }
+            return;
         }
         if self.external.login.is_none() {
             return;

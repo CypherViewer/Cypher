@@ -1469,12 +1469,12 @@ mod tests {
         // the Marketplace's "See in Second Life": a map SLURL in a new window
         let place = href("https://maps.secondlife.com/secondlife/Aurora%20Plaza/12/34/56", "_blank");
         assert!(matches!(place, Some(CtxAction::ShowPlaceInfo(region, pos))
-            if region == "Aurora Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
+            if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
         // a SLURL is dispatched before the target is looked at; with no
         // proof of a click, a teleport only shows the place
         let teleport = href("secondlife:///app/teleport/Aurora%20Plaza/12/34/56", "_external");
         assert!(matches!(teleport, Some(CtxAction::ShowPlaceInfo(region, pos))
-            if region == "Aurora Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
+            if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
         // and an app command is not run
         assert!(href("secondlife:///app/chat/42/hello", "_blank").is_none());
         assert!(href("secondlife:///app/agent/00000000-0000-0000-0000-000000000001/about", "_blank").is_none());
@@ -1812,14 +1812,14 @@ mod tests {
     fn clicked_teleport_slurl_uses_the_viewers_teleport_flow() {
         let action = clicked_link_action("secondlife:///app/teleport/Aurora%20Plaza/12/34/56");
         assert!(matches!(action, super::super::context::CtxAction::TeleportToPlace(region, pos)
-            if region == "Aurora Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
+            if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
     }
 
     #[test]
     fn clicked_map_slurl_opens_place_details() {
         let action = clicked_link_action("https://maps.secondlife.com/secondlife/Aurora%20Plaza/12/34/56");
         assert!(matches!(action, super::super::context::CtxAction::ShowPlaceInfo(region, pos)
-            if region == "Aurora Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
+            if region == "Cypher Plaza" && pos == glam::Vec3::new(12.0, 34.0, 56.0)));
     }
 
     #[test]

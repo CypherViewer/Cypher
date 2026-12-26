@@ -90,6 +90,10 @@ fn lod_fade_hides(rec: DrawRecord, pixel: vec2<f32>, clock_ms: u32, temporal: bo
     let fade = rec.identity.w;
     let mode = fade & 3u;
     if (mode == 0u) { return false; }
+    // Matrix already supplies the visible entrance. Do not dither its new
+    // geometry a second time; retire the outgoing LOD if one exists.
+    let style = rec.rez.y >> 20u;
+    if ((rec.rez.y & 0xffu) == REZ_HOLOGRAM && (style == 0u || style == REZ_STYLE_GRID)) { return mode == 2u; }
     let elapsed = f32(bitcast<i32>(clock_ms - (fade & ~3u)));
     let t = clamp(elapsed / LOD_FADE_MS, 0.0, 1.0);
     let d = lod_fade_dither(pixel, clock_ms, temporal);
@@ -126,6 +130,8 @@ const EDGE_BLEND: u32 = 0x10000u;
 // 0.106 ms with it on (RTX 3090, 2026-12-08).
 fn edge_gone(record: u32) -> f32 {
     if (frame.tex_lod.y < 0.5 || record >= arrayLength(&edge_fades)) { return 0.0; }
+    let rec = records[record];
+    if ((rec.rez.y & 0xffu) == REZ_HOLOGRAM && matrix_rez_style(rec)) { return 0.0; }
     return f32(edge_fades[record].y & EDGE_GONE) / f32(EDGE_GONE);
 }
 
@@ -147,6 +153,8 @@ fn edge_out(record: u32, pixel: vec2<f32>) -> bool {
 // What is left of a blended face's alpha.
 fn edge_alpha(record: u32) -> f32 {
     if (frame.tex_lod.y < 0.5 || record >= arrayLength(&edge_fades)) { return 1.0; }
+    let rec = records[record];
+    if ((rec.rez.y & 0xffu) == REZ_HOLOGRAM && matrix_rez_style(rec)) { return 1.0; }
     let edge = edge_fades[record].y;
     return select(1.0, 1.0 - f32(edge & EDGE_GONE) / f32(EDGE_GONE), (edge & EDGE_BLEND) != 0u);
 }
@@ -3017,7 +3025,7 @@ const REZ_FADE: u32 = 4u;
 const REZ_GLINT: u32 = 5u;
 // the grid's lines trace in over this long (s); a derez's line comes down
 // in this part of its time, its grid fades out in the rest
-const REZ_INTRO: f32 = 0.45;
+const REZ_INTRO: f32 = 0.65;
 const REZ_DEREZ_LINE: f32 = 0.5;
 // grid and scanlines; scanlines only; a fine wireframe
 const REZ_STYLE_GRID: u32 = 1u;
@@ -3069,6 +3077,9 @@ fn rez_hologram(col: vec3<f32>, in: VsOut, n: vec3<f32>, g: f32, h: f32, t: f32,
     let tint = rez_gradient(g);
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
     let rim = pow(1.0 - abs(dot(n, v)), 3.0);
+    if (style == REZ_STYLE_GRID) {
+        return matrix_surface_color(in.world_pos, n, rez_fw);
+    }
     var lines: f32;
     if (style == REZ_STYLE_SCAN) {
         lines = rez_scan(in.world_pos.z, 0.05);
@@ -3110,10 +3121,21 @@ fn rez_line(rec: DrawRecord, elapsed: f32) -> vec2<f32> {
     return vec2<f32>(bottom - 3.0 * band + e * (height + 6.0 * band), band);
 }
 
+// A single descending front drives coverage, colour and glow of all Matrix sweeps.
+fn matrix_sweep_front(progress: f32) -> f32 {
+    let t = clamp(progress, 0.0, 1.0);
+    return 1.10 - 1.20 * t * t * (3.0 - 2.0 * t);
+}
+
+fn matrix_sweep_edge(h: f32, front: f32, n: vec3<f32>) -> f32 {
+    let delta = h - front;
+    return (exp(-pow(delta / 0.018, 2.0)) * 0.85 + exp(-pow(delta / 0.045, 2.0)) * 0.20) * rez_level(n);
+}
+
 // A derez's fading front, in heights from the bottom (above 1: none yet).
 fn rez_fade_front(rec: DrawRecord, elapsed: f32) -> f32 {
     let t = clamp((rez_progress(rec, elapsed) - REZ_DEREZ_LINE) / (1.0 - REZ_DEREZ_LINE), 0.0, 1.0);
-    return 1.08 - 1.16 * t;
+    return select(1.08 - 1.16 * t, matrix_sweep_front(t), matrix_rez_style(rec));
 }
 
 // Opacity of a derezzing face (drawn blended while it lasts: rez.rs): the
@@ -3159,7 +3181,7 @@ fn matrix_rez_style(rec: DrawRecord) -> bool {
 }
 
 fn matrix_rez_clip(rec: DrawRecord, p: vec3<f32>) {
-    if (frame.matrix_arrival.w != 0.0 || !matrix_rez_style(rec)) { return; }
+    if (matrix_world_active() || !matrix_rez_style(rec)) { return; }
     matrix_rez_clip_at(rec, p, frame.anim_clock.x);
 }
 
@@ -3169,7 +3191,7 @@ fn matrix_rez_clip_at(rec: DrawRecord, p: vec3<f32>, clock: u32) {
     let height = bitcast<f32>(rec.rez.w);
     if (height <= 0.0 || elapsed >= REZ_INTRO) { return; }
     let h = (p.z - bitcast<f32>(rec.rez.z)) / height;
-    if (h < 1.05 - 1.10 * clamp(elapsed / REZ_INTRO, 0.0, 1.0)) { discard; }
+    if (h < matrix_sweep_front(elapsed / REZ_INTRO)) { discard; }
 }
 
 fn rez_apply(rec: DrawRecord, in: VsOut, n: vec3<f32>, col: vec3<f32>) -> vec3<f32> {
@@ -3199,15 +3221,34 @@ fn rez_apply(rec: DrawRecord, in: VsOut, n: vec3<f32>, col: vec3<f32>) -> vec3<f
         // surface itself is still the untextured grey: never shown)
         let holo = rez_hologram(col, in, n, h, h, elapsed, style);
         if (style == REZ_STYLE_GRID) {
-            let front = 1.05 - 1.10 * clamp(elapsed / REZ_INTRO, 0.0, 1.0);
-            let edge = exp(-pow((h - front) / 0.035, 2.0)) * (1.0 - step(REZ_INTRO, elapsed));
-            return holo + rez_gradient(0.0) * edge * 3.0;
+            let front = matrix_sweep_front(elapsed / REZ_INTRO);
+            let edge = matrix_sweep_edge(h, front, n) * (1.0 - step(REZ_INTRO, elapsed));
+            return holo + rez_gradient(0.0) * edge;
         }
         let body = col * 0.08 + rez_gradient(h) * 0.035;
         let front = elapsed / REZ_INTRO;
         let shown = 1.0 - smoothstep(front - 0.05, front, h);
         let edge = exp(-pow((h - front) / 0.03, 2.0)) * (1.0 - smoothstep(1.0, 1.15, front)) * level;
         return mix(body, holo, shown) + mix(rez_gradient(0.0), vec3<f32>(1.0), 0.5) * edge * 3.0;
+    }
+    if (style == REZ_STYLE_GRID && (mode == REZ_SWEEP || mode == REZ_DEREZ)) {
+        let progress = rez_progress(rec, elapsed);
+        let holo = matrix_surface_color(in.world_pos, n, rez_fw);
+        if (mode == REZ_DEREZ) {
+            if (progress >= REZ_DEREZ_LINE) {
+                // The second top-to-bottom sweep removes the code itself.
+                let front = rez_fade_front(rec, elapsed);
+                return holo + rez_gradient(0.0) * matrix_sweep_edge(h, front, n);
+            }
+            // The first descending front leaves Matrix in place above it.
+            let front = matrix_sweep_front(progress / REZ_DEREZ_LINE);
+            let covered = smoothstep(front - 0.025, front + 0.025, h);
+            return mix(col, holo, covered) + rez_gradient(0.0) * matrix_sweep_edge(h, front, n);
+        }
+        // Creation's second sweep leaves the real surface above the line.
+        let front = matrix_sweep_front(progress);
+        let revealed = smoothstep(front - 0.025, front + 0.025, h);
+        return mix(holo, col, revealed) + rez_gradient(0.0) * matrix_sweep_edge(h, front, n);
     }
     if (mode == REZ_FADE) {
         // loaded with no line for it: the grid gives way to the textures
@@ -3276,6 +3317,22 @@ fn rez_glow(rec: DrawRecord, in: VsOut) -> f32 {
     }
     let elapsed = f32(bitcast<i32>(frame.anim_clock.x - rec.rez.x)) * 0.001;
     let n = normalize(in.normal);
+    if (matrix_rez_style(rec) && (mode == REZ_HOLOGRAM || mode == REZ_SWEEP || mode == REZ_DEREZ)) {
+        let rain = matrix_rain_sample(in.world_pos, n, rez_fw);
+        let glyph = rain.coverage * rain.head * 0.12;
+        let h = rez_height(rec, in);
+        if (mode == REZ_HOLOGRAM) {
+            let edge = matrix_sweep_edge(h, matrix_sweep_front(elapsed / REZ_INTRO), n) * (1.0 - step(REZ_INTRO, elapsed));
+            return glyph + edge * 0.45;
+        }
+        let progress = rez_progress(rec, elapsed);
+        if (mode == REZ_DEREZ && progress >= REZ_DEREZ_LINE) {
+            return (glyph + matrix_sweep_edge(h, rez_fade_front(rec, elapsed), n) * 0.45) * rez_alpha(rec, in);
+        }
+        let front = matrix_sweep_front(select(progress, progress / REZ_DEREZ_LINE, mode == REZ_DEREZ));
+        let covered = smoothstep(front - 0.025, front + 0.025, h);
+        return glyph * select(1.0 - covered, covered, mode == REZ_DEREZ) + matrix_sweep_edge(h, front, n) * 0.45;
+    }
     let grid = select(rez_lines(in.world_pos, n, 0.25) * 0.25,
         matrix_rain(in.world_pos, n, rez_fw) * 0.045, matrix_rez_style(rec));
     if (mode == REZ_HOLOGRAM) {
@@ -3507,7 +3564,12 @@ fn shade_material(in: VsOut, m_in: Material) -> Shaded {
     if(water_fx_on(256u) && in.world_pos.z<water_level_over(in.world_pos.xy) && (rec.flags.x & FLAG_FULLBRIGHT) == 0u) {
         col = water_scene_lit(col, own, in.world_pos);
     }
-    if (frame.matrix_arrival.w == 0.0) { col = rez_apply(rec, in, m.n, col); }
+    // Revealed objects resume their own material state behind the front.
+    // The arrival cover still replaces it on the far side of the sphere.
+    let arrival_radius = frame.matrix_arrival.w;
+    if (!matrix_world_active() || (arrival_radius > 0.0 && distance(in.world_pos, frame.matrix_arrival.xyz) < arrival_radius + 3.0)) {
+        col = rez_apply(rec, in, m.n, col);
+    }
     let in_water = water_fogs_source(in.world_pos);
     if (!hazed || in_water) {
         col = apply_fog_known(col, in.world_pos, in_water);

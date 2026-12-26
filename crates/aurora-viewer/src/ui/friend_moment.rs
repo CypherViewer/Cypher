@@ -1132,7 +1132,7 @@ mod tests {
             let env = Env {
                 pics: &pics,
                 me: Uuid::from_u128(1),
-                own: "Aurora Demo",
+                own: "Cypher Demo",
                 motion: self.motion,
                 bell: None,
             };

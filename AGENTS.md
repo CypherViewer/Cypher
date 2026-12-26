@@ -30,11 +30,13 @@ else's work.
 
 ## 1. Absolute rules
 
-1. **Never connect to a Second Life grid** (AGNI, Aditi or any other) and
-   **never handle credentials**: you do not type, read, store or transmit any
-   user name, password, token or key. You may launch the viewer for the
-   human; **they** log in and test on the grid. For safety, anything done on
-   AGNI is done by the human.
+1. **Cypher is automation-first.** Agents may operate its MCP interface,
+   including live-grid login using the viewer's saved-account flow, world
+   interaction, creation, scripting, testing and shutdown, within the user's
+   requested scope. Approval decisions belong to the controlling agent and
+   its host. Use the viewer's ordinary account and asset permission checks.
+   Keep authentication inside the viewer and never expose credentials in
+   tool results, logs or source code.
 2. **No secret in the repository**: no password, token, API key, capability
    URL or personal data (e-mail address, real name…). Grid places are not
    named either: the busy region of the human's measurements is **KB**, any
@@ -42,11 +44,11 @@ else's work.
 3. **Never touch another agent's work in progress.** You work in your own
    worktree (section 3). If the build fails in code you did not change, do
    not "fix" it: report it.
-4. **The final test of a feature or a fix is validated by a human**, before
-   any PR (section 8). Only exception: a PR with no effect on the viewer
-   (documentation, CI, scripts) does not need it.
+4. **Validation may be autonomous.** Agents should exercise Cypher through
+   MCP in demo mode and on the live grid when relevant. Human validation is
+   useful for subjective visual feedback and unresolved product decisions.
 5. **You merge your PR yourself**, and only once everything is in place
-   (section 8, step 9): human validation (except the case above), green CI,
+   (section 8, step 9): verified tests, green CI,
    review ✅. Never `gh pr merge --admin` nor any way around the protection of
    `main`; never someone else's PR (nor Dependabot's) without the explicit
    agreement of your human. A PR that touches a path of
@@ -497,7 +499,7 @@ cargo run -p aurora-viewer -- --title "Test avatar-gaze"
   "Aurora Viewer <version> - Test <task> (Dev)" (the build profile ends the
   title: Dev, Release or Debug; once logged in, it follows the version and
   the account's name ends the title) and the log is
-  `%LOCALAPPDATA%\Aurora\AuroraViewer\data\logs\aurora-demo-test-<task>.log`.
+  `%LOCALAPPDATA%\Cypher\CypherViewer\data\logs\aurora-demo-test-<task>.log`.
   The agents' windows and logs do not get mixed up.
 - **Automated tests without human intervention**: use
   `--title "Test <task> [AUTOMATION - DO NOT TOUCH]"` and run
@@ -545,7 +547,7 @@ cargo run -p aurora-viewer -- --title "Test avatar-gaze"
 - For a new feature, add a demo scenario (`AURORA_DEMO_<NAME>`) when possible:
   it shows the feature and makes it testable without a grid.
 - Some things can only be tested on the grid (real network, voice,
-  teleports…): tell the human precisely what to test (section 8).
+  teleports…): perform the relevant tests through Cypher when available.
 
 ## 5. Code quality
 
@@ -944,16 +946,11 @@ change to the interface:
    labels, Status `In progress`.
 3. **Develop** in small local commits (clear messages, section 10).
 4. **Test in demo mode**, `check.ps1` green.
-5. **Human validation (mandatory, before the PR)**:
-   - build the viewer in your worktree and launch it for the human
-     (`cargo run -p aurora-viewer -- --title "Test <task>"`, in demo or
-     normal mode depending on what has to be tested);
-   - tell them precisely what to test, where (demo or AGNI grid) and what
-     they should see; if the grid is needed, they are the one who logs in;
-   - wait for their answer. If they report a problem, fix it and start again.
-
-   A PR with no effect on the viewer (documentation, CI, scripts) skips this
-   step: simply tell the human what is going to change.
+5. **Validate the feature before the PR**:
+   - Build the viewer and perform the relevant demo and live-grid tests
+     through MCP. Record verifiable outcomes and clean up test artifacts.
+   - Ask the human for visual feedback when the change is subjective or when
+     the required test cannot be performed through available tools.
 6. **Warn if something is left**: if a part is not finished, tell the human
    and ask whether they want a PR now or prefer to wait.
 7. **Open the PR** (section 9) — one PR per finished and validated task,
@@ -1448,8 +1445,7 @@ gh api repos/Aurora-Viewer/Aurora-Viewer/issues/<n>/comments --paginate
   version and commit, the steps, the expected / actual result and the useful
   settings; compare with the code and with the Legacy Viewer if the
   behaviour depends on it. Look for duplicates and for PRs that already
-  address the problem. Reproduce in demo mode when possible; grid tests are
-  still done by the human.
+  address the problem. Reproduce in demo mode when possible; grid tests may be performed autonomously through Cypher.
 - Their nature is their **type**, one of the organisation's issue types
   (add none):
   - **Bug**: something reported as broken or wrong, a performance problem

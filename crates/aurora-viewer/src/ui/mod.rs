@@ -39,6 +39,7 @@ pub mod bars;
 pub mod bidi;
 pub mod blacklist;
 pub mod board;
+pub(crate) mod brand_animation;
 pub mod bumps;
 pub mod sound_explorer;
 pub mod voice_controls;

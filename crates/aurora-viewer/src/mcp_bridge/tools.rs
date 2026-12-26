@@ -553,7 +553,7 @@ pub(super) fn item(args: &Value, cx: &Ctx) -> Result<Value, ToolError> {
     let item = inv.items.get(&id).ok_or_else(|| err(ErrorCode::NotFound, "no such item"))?;
     let held = actions::held(inv, item);
     let mut out = item_entry(cx, item);
-    let calling_card = item.asset_type == AT_CALLING_CARD;
+    let calling_card = calling_card(inv, item);
     out["description"] = json!(if calling_card { "" } else { item.desc.as_str() });
     // whether the user made it, never who did (folderstorm/plans/mcp.md,
     // "Other residents")

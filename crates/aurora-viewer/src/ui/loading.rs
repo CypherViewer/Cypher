@@ -394,7 +394,7 @@ fn banner(
     painter.text(
         Pos2::new(brand_text, brand.y),
         egui::Align2::LEFT_CENTER,
-        "Aurora Viewer",
+        "Cypher Viewer",
         egui::FontId::proportional(15.0 * k),
         p.violet_pale.gamma_multiply(a),
     );
@@ -535,6 +535,15 @@ pub struct BannerText {
     pub facts: PlaceFacts,
 }
 
+fn paint_brand_animation(painter: &egui::Painter, p: &Palette, screen: Rect, elapsed: f32, alpha: f32, reduced_motion: bool) {
+    let Some(frame) = super::brand_animation::texture(painter.ctx(), elapsed, false, reduced_motion) else {
+        return;
+    };
+    painter.rect_filled(screen, 0.0, p.navy.gamma_multiply(0.82 * alpha));
+    let centered = Rect::from_center_size(screen.center(), screen.size() * 0.82);
+    super::brand_animation::paint(painter, centered, &frame, alpha);
+}
+
 /// Loading screen between login and the first rendered frames.
 pub fn show(
     ui: &mut egui::Ui,
@@ -543,12 +552,14 @@ pub fn show(
     backdrop: Option<&super::backdrop::Backdrop>,
     info: &LoadingInfo,
     place: &Place,
+    reduced_motion: bool,
 ) -> bool {
     draw_backdrop(ui, p, backdrop);
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("loading_splash")));
     let t = ctx.input(|i| i.time) as f32;
+    paint_brand_animation(&painter, p, screen, info.elapsed, 1.0, reduced_motion);
     let detail = stage_line(info.stage, info.region, info.terrain, info.objects, info.textures);
     let corner = banner(
         &ctx,
@@ -598,6 +609,8 @@ pub fn teleport_overlay(
     alpha: f32,
     place: &Place,
     cancel: bool,
+    elapsed: f32,
+    reduced_motion: bool,
 ) -> bool {
     let a = alpha.clamp(0.0, 1.0);
     let rect = ctx.content_rect();
@@ -619,6 +632,7 @@ pub fn teleport_overlay(
     if !backdrop.is_some_and(|b| b.paint(&painter, p, rect, a)) {
         super::aurora_bg::paint(&painter, p, rect, t, a, super::aurora_bg::snow::amount(ctx));
     }
+    paint_brand_animation(&painter, p, rect, elapsed, a, reduced_motion);
     let corner = banner(ctx, &painter, p, rect, logo, title, dest, detail, fraction, place, t, a);
     ctx.request_repaint();
     let mut pressed = false;
@@ -717,6 +731,8 @@ mod tests {
                     1.0,
                     &Place::default(),
                     false,
+                    0.0,
+                    false,
                 );
             },
         );
@@ -756,6 +772,8 @@ mod tests {
                         1.0,
                         &Place::default(),
                         true,
+                        0.0,
+                        false,
                     )
                 },
             );

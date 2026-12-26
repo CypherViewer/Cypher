@@ -46,7 +46,7 @@ fn plaza() -> (World, RegionHandle) {
 fn flyable(world: &mut World) {
     world.parcel = Some(Arc::new(ParcelInfo {
         local_id: 7,
-        name: "Aurora Plaza".into(),
+        name: "Cypher Plaza".into(),
         flags: pf::ALLOW_FLY,
         ..Default::default()
     }));

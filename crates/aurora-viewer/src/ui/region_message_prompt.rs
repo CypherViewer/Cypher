@@ -219,7 +219,7 @@ mod tests {
             text,
             Data::RegionMessage {
                 from,
-                region: "Aurora Demo".into(),
+                region: "Cypher Demo".into(),
             },
         )
     }

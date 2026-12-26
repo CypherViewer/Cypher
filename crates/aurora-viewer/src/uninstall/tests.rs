@@ -115,12 +115,12 @@ fn the_store_entries_are_the_ones_the_viewer_writes() {
     let [password, mfa] = crate::credentials::store_entries(AGNI, "Jane Resident");
     assert_eq!(Secret::Password(jane.clone()).entry(), password);
     assert_eq!(Secret::SecondFactor(jane).entry(), mfa);
-    assert_eq!(password.0, "Aurora Viewer");
-    assert_eq!(mfa.0, "Aurora Viewer MFA");
+    assert_eq!(password.0, "Cypher Viewer");
+    assert_eq!(mfa.0, "Cypher Viewer MFA");
     assert_eq!(password.1, format!("{AGNI}|jane resident"));
-    assert_eq!(Secret::CacheKey.entry(), ("Aurora Viewer cache", "disk cache key v1".to_owned()));
-    assert_eq!(Secret::CrashReports.entry(), ("Aurora Viewer GitHub", "crash-reports".to_owned()));
-    assert_eq!(Secret::Proxy.entry(), ("Aurora Viewer Proxy", "SOCKS5".to_owned()));
+    assert_eq!(Secret::CacheKey.entry(), ("Cypher Viewer cache", "disk cache key v1".to_owned()));
+    assert_eq!(Secret::CrashReports.entry(), ("Cypher Viewer GitHub", "crash-reports".to_owned()));
+    assert_eq!(Secret::Proxy.entry(), ("Cypher Viewer Proxy", "SOCKS5".to_owned()));
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn the_remaining_places_exist_and_nest_once() {
         // macOS: the logs and the media plugins live in the settings folder
         (Kind::Logs, root.join("support/logs")),
         (Kind::MediaPlugins, root.join("support/media-plugins")),
-        (Kind::ChosenCache, PathBuf::from("D:/cache/AuroraViewerCache")),
+        (Kind::ChosenCache, PathBuf::from("D:/cache/CypherViewerCache")),
         (Kind::Transcripts, PathBuf::from("gone")),
         (Kind::Viewer, PathBuf::new()),
     ];
@@ -210,7 +210,7 @@ fn the_remaining_places_exist_and_nest_once() {
             },
             Remaining {
                 kinds: vec![Kind::ChosenCache],
-                path: PathBuf::from("D:/cache/AuroraViewerCache"),
+                path: PathBuf::from("D:/cache/CypherViewerCache"),
             },
         ]
     );
@@ -264,8 +264,8 @@ fn paths_are_shown_without_the_user_name() {
     let sep = std::path::MAIN_SEPARATOR;
     // the longest base wins
     assert_eq!(
-        shown(&local.join("Aurora").join("AuroraViewer"), &bases),
-        format!("%LOCALAPPDATA%{sep}{}", Path::new("Aurora").join("AuroraViewer").display())
+        shown(&local.join("Cypher").join("CypherViewer"), &bases),
+        format!("%LOCALAPPDATA%{sep}{}", Path::new("Cypher").join("CypherViewer").display())
     );
     assert_eq!(shown(&home.join("Desktop"), &bases), format!("%USERPROFILE%{sep}Desktop"));
     assert_eq!(shown(&home, &bases), "%USERPROFILE%");
@@ -506,17 +506,17 @@ fn a_dlss_folder_other_than_the_default_is_never_listed() {
     let custom = root.join("home");
     std::fs::create_dir_all(&custom).expect("custom folder");
     std::fs::write(custom.join("thesis.odt"), b"not the viewer's").expect("unrelated file");
-    let default = root.join("data/aurora-dlss");
+    let default = root.join("data/cypher-dlss");
     // AURORA_DLSS_DIR names another folder of the user's: nothing to delete there
     assert_eq!(dlss_listed(Some(custom.clone()), Some(default.clone())), None);
     assert_eq!(dlss_listed(Some(PathBuf::from("/")), Some(default.clone())), None);
     // the folder the viewer made, while DLSS uses it: with no
     // AURORA_DLSS_DIR, or one that names that same folder
     assert_eq!(dlss_listed(Some(default.clone()), Some(default.clone())), Some(default.clone()));
-    let same = root.join("data/./aurora-dlss/");
+    let same = root.join("data/./cypher-dlss/");
     assert_eq!(dlss_listed(Some(same), Some(default.clone())), Some(default.clone()));
     // spelled another way, through `..`: the same folder once it exists
-    let around = default.join("../aurora-dlss");
+    let around = default.join("../cypher-dlss");
     assert_eq!(dlss_listed(Some(around.clone()), Some(default.clone())), None);
     std::fs::create_dir_all(&default).unwrap();
     assert_eq!(dlss_listed(Some(around), Some(default.clone())), Some(default.clone()));
@@ -618,7 +618,7 @@ fn every_folder_the_viewer_writes_in_its_data_folder_is_listed() {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
     };
-    let default = data.map(|data| data.join("aurora-dlss"));
+    let default = data.map(|data| data.join("cypher-dlss"));
     let in_use = std::env::var_os("AURORA_DLSS_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)

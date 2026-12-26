@@ -15,7 +15,7 @@
 //! Demo group server: what the dataserver answers about the demo groups
 //! (GroupMembersRequest, GroupRoleDataRequest, GroupRoleMembersRequest,
 //! GroupTitlesRequest, GroupNoticesListRequest, JoinGroupRequest), so that
-//! the group profile shows a full group offline. "Aurora Builders" has its
+//! the group profile shows a full group offline. "Cypher Builders" has its
 //! named members (the founder, an officer, a builder…) among 1248; our own
 //! place in it follows `AURORA_DEMO_GROUP_PROFILE`:
 //! - `1` or `member`: a builder (the default);
@@ -137,7 +137,7 @@ pub fn experiences_tab() -> bool {
     std::env::var("AURORA_DEMO_GROUP_PROFILE").is_ok_and(|v| v.split(':').nth(1) == Some("experiences"))
 }
 
-/// The experience "Aurora Builders" owns: the sandbox's doors, land-scope.
+/// The experience "Cypher Builders" owns: the sandbox's doors, land-scope.
 pub const GROUP_EXPERIENCE: Uuid = Uuid::from_u128(0x6E60_0000_0000_4000_8000_0000_0000_0001);
 
 /// The agent's permission for the group's experience during the run.
@@ -174,7 +174,7 @@ pub fn invitees() -> Option<Vec<Uuid>> {
 /// `:second`: another group's window opens beside the first one
 /// (FSFloaterGroup, one window per group), which keeps its tab and draft:
 /// Northern Wolves, where we have the same abilities as in the first group
-/// (a notice can be written in both), or Aurora Builders for a guest.
+/// (a notice can be written in both), or Cypher Builders for a guest.
 pub fn second_group() -> Option<Uuid> {
     let v = std::env::var("AURORA_DEMO_GROUP_PROFILE").ok()?;
     v.split(':').skip(1).any(|p| p == "second").then(|| match shown_group() {
@@ -209,7 +209,7 @@ const MEMBER: u128 = 0x6E6E_0000_0000_0000_0000_0000_0000_0000;
 const LUNE: u128 = MEMBER | 1;
 const PIXEL: u128 = MEMBER | 2;
 const IRIS: u128 = MEMBER | 3;
-/// The roles of "Aurora Builders" (the "everyone" role is nil).
+/// The roles of "Cypher Builders" (the "everyone" role is nil).
 const OWNERS: Uuid = Uuid::from_u128(0x6E40_0000_0000_0000_0000_0000_0000_0001);
 const OFFICERS: Uuid = Uuid::from_u128(0x6E40_0000_0000_0000_0000_0000_0000_0002);
 const BUILDERS: Uuid = Uuid::from_u128(0x6E40_0000_0000_0000_0000_0000_0000_0003);
@@ -254,7 +254,7 @@ pub fn simulator_features() -> Option<NetEvent> {
     })
 }
 
-/// Our powers in "Aurora Builders" (AgentGroupDataUpdate).
+/// Our powers in "Cypher Builders" (AgentGroupDataUpdate).
 pub fn my_powers() -> u64 {
     match scenario() {
         Scenario::Owner => u64::MAX,
@@ -480,7 +480,7 @@ fn spec(group: &Uuid) -> Option<Spec> {
     Some(Spec { members, roles, pairs })
 }
 
-/// The titles we can wear in "Aurora Builders": those of our roles.
+/// The titles we can wear in "Cypher Builders": those of our roles.
 fn titles() -> Vec<GroupTitle> {
     let t = |title: &str, role: Uuid, selected: bool| GroupTitle {
         title: title.into(),
@@ -502,7 +502,7 @@ fn titles() -> Vec<GroupTitle> {
     v
 }
 
-/// The notices of "Aurora Builders", newest first.
+/// The notices of "Cypher Builders", newest first.
 fn notices() -> Vec<NoticeSummary> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -604,14 +604,14 @@ pub fn read_but_two() -> Vec<Uuid> {
     notices().iter().skip(2).map(|n| n.id).collect()
 }
 
-/// Our land given to "Aurora Builders" (AgentGroupDataUpdate), in m².
+/// Our land given to "Cypher Builders" (AgentGroupDataUpdate), in m².
 pub const MY_CONTRIBUTION: i32 = 512;
 /// The land the demo account may hold and holds (MoneyBalanceReply): 512
 /// m² left, so 1 024 m² we may give to the group.
 pub const LAND_CREDIT: i32 = 4096;
 pub const LAND_COMMITTED: i32 = 3584;
 
-/// PlacesReply of "Aurora Builders": the totals block, then the sandbox of
+/// PlacesReply of "Cypher Builders": the totals block, then the sandbox of
 /// the plaza and a workshop in the sandbox region (sent in two packets, as
 /// a long list is).
 fn group_land(group: Uuid, transaction: Uuid) -> Vec<NetEvent> {
@@ -699,7 +699,7 @@ fn date(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The accounts of "Aurora Builders", by week: the plaza's sales and the
+/// The accounts of "Cypher Builders", by week: the plaza's sales and the
 /// members' gifts, less the land fees; nothing older than six weeks.
 fn group_account(r: &AccountRequest) -> Vec<NetEvent> {
     let weeks = if r.ledger == Ledger::Planning { 0 } else { r.interval };
@@ -787,7 +787,7 @@ fn group_account(r: &AccountRequest) -> Vec<NetEvent> {
     }
 }
 
-/// The charter of "Aurora Builders", with a place link.
+/// The charter of "Cypher Builders", with a place link.
 fn charter() -> String {
     format!(
         "{}\n{} http://maps.secondlife.com/secondlife/Aurora%20D%C3%A9mo/64/200/24",
@@ -855,7 +855,7 @@ pub fn login_benefits() -> Option<Vec<(&'static str, aurora_llsd::Llsd)>> {
 /// The name the scenarios type: a new one, or a demo group's (`refused`).
 pub fn create_name(scenario: CreateScenario) -> &'static str {
     match scenario {
-        CreateScenario::Refused => "Aurora Builders",
+        CreateScenario::Refused => "Cypher Builders",
         _ => "Lagoon Painters",
     }
 }
@@ -873,7 +873,7 @@ fn created(group: &Uuid) -> Option<aurora_net::search::GroupProfile> {
 pub fn create(name: &str, info: &aurora_net::groups::GroupInfo, balance: i32, fee: i32, can_join: bool) -> Vec<NetEvent> {
     let taken = super::search::group_named(name)
         || [
-            "Aurora Builders",
+            "Cypher Builders",
             aurora_i18n::tr!("demo-northern-wolves"),
             aurora_i18n::tr!("common-plaza-market"),
         ]
@@ -1096,7 +1096,7 @@ pub fn reply(cmd: &NetCommand) -> Option<Vec<NetEvent>> {
             );
             vec![NetEvent::InstantMessage(aurora_net::InstantMessage {
                 from_agent_id: *to,
-                from_name: "Aurora Demo".into(),
+                from_name: "Cypher Demo".into(),
                 to_agent_id: DEMO_AGENT,
                 dialog: 32,
                 session_id: Uuid::new_v4(),
@@ -1113,7 +1113,7 @@ pub fn reply(cmd: &NetCommand) -> Option<Vec<NetEvent>> {
             Vec::new()
         }
         NetCommand::GroupLandQuery { group, transaction } => group_land(*group, *transaction),
-        // getGroupExperiencesCoro: "Aurora Builders" owns one
+        // getGroupExperiencesCoro: "Cypher Builders" owns one
         NetCommand::GroupExperiences(group) => vec![NetEvent::GroupExperiences {
             group: *group,
             ids: if *group == DEMO_GROUP1 {

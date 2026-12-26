@@ -31,7 +31,7 @@ fn world(member: bool, powers: u64) -> World {
     if member {
         world.apply(NetEvent::Groups(vec![aurora_net::GroupMembership {
             id: DEMO_GROUP1,
-            name: "Aurora Builders".into(),
+            name: "Cypher Builders".into(),
             insignia: Uuid::nil(),
             powers,
             accept_notices: true,
@@ -41,7 +41,7 @@ fn world(member: bool, powers: u64) -> World {
     }
     world.apply(NetEvent::GroupProfile(Box::new(GroupProfile {
         id: DEMO_GROUP1,
-        name: "Aurora Builders".into(),
+        name: "Cypher Builders".into(),
         charter: "Hello".into(),
         founder: crate::demo::DEMO_LOUP,
         open_enrollment: true,
@@ -162,7 +162,7 @@ fn a_member_gets_chat_leave_and_their_settings() {
     let mut world = world(true, MEMBER);
     let mut st = opened(&mut world);
     let (texts, actions) = texts(&mut st, &world, false);
-    assert!(texts.iter().any(|t| t == "Aurora Builders"));
+    assert!(texts.iter().any(|t| t == "Cypher Builders"));
     for key in [
         "common-chat",
         "ui-group-profile-leave",
@@ -890,8 +890,8 @@ fn ejects_bans_and_role_ticks_follow_firestorm() {
     assert!(staged.is_empty());
 
     // the export: a title line, then one line per member
-    let csv = admin_members::export_csv("Aurora Builders", d, &|_| "Name".into());
-    assert!(csv.starts_with("Group membership record for Aurora Builders"));
+    let csv = admin_members::export_csv("Cypher Builders", d, &|_| "Name".into());
+    assert!(csv.starts_with("Group membership record for Cypher Builders"));
     assert_eq!(csv.trim_end().lines().count(), 1 + d.members.len());
 }
 
@@ -1486,7 +1486,7 @@ fn the_classic_title_names_the_group() {
     let mut world = world(true, MEMBER);
     let mut st = opened(&mut world);
     let _ = texts(&mut st, &world, true);
-    let want = aurora_i18n::tr!("ui-group-profile-title-named", name = "Aurora Builders".to_owned());
+    let want = aurora_i18n::tr!("ui-group-profile-title-named", name = "Cypher Builders".to_owned());
     assert_eq!(win(&mut st).title.1, want);
 }
 
@@ -1518,7 +1518,7 @@ fn a_notice_copies_to_the_other_groups_we_may_send_notices_to() {
     memberships(
         &mut world,
         &[
-            (DEMO_GROUP1, "Aurora Builders", send),
+            (DEMO_GROUP1, "Cypher Builders", send),
             (zebra, "zebra club", send),
             (readers, "Readers", MEMBER),
             (DEMO_GROUP2, "Northern Wolves", send),
@@ -1547,7 +1547,7 @@ fn copying_a_draft_opens_each_group_on_it_and_replaces_a_draft_there() {
     memberships(
         &mut world,
         &[
-            (DEMO_GROUP1, "Aurora Builders", send),
+            (DEMO_GROUP1, "Cypher Builders", send),
             (DEMO_GROUP2, "Northern Wolves", send),
             (third, "Third", send),
             (readers, "Readers", MEMBER),
@@ -1621,7 +1621,7 @@ fn a_copy_opens_ten_groups_at_most_once_each() {
     let send = MEMBER | powers::NOTICES_SEND;
     let mut world = world(true, send);
     // 150 groups, the most a resident can join
-    let mut groups: Vec<(Uuid, String, u64)> = vec![(DEMO_GROUP1, "Aurora Builders".into(), send)];
+    let mut groups: Vec<(Uuid, String, u64)> = vec![(DEMO_GROUP1, "Cypher Builders".into(), send)];
     for i in 0..149u128 {
         let powers = if i % 3 == 0 { MEMBER } else { send };
         groups.push((Uuid::from_u128(0x4788_2000 + i), format!("Group {i:03}"), powers));
@@ -1647,13 +1647,13 @@ fn a_group_whose_ability_is_lost_takes_no_copy() {
     let mut world = world(true, send);
     memberships(
         &mut world,
-        &[(DEMO_GROUP1, "Aurora Builders", send), (DEMO_GROUP2, "Northern Wolves", send)],
+        &[(DEMO_GROUP1, "Cypher Builders", send), (DEMO_GROUP2, "Northern Wolves", send)],
     );
     assert!(notices::may_send(&world, DEMO_GROUP2));
     // AgentGroupDataUpdate after a role change: the ability is gone
     memberships(
         &mut world,
-        &[(DEMO_GROUP1, "Aurora Builders", send), (DEMO_GROUP2, "Northern Wolves", MEMBER)],
+        &[(DEMO_GROUP1, "Cypher Builders", send), (DEMO_GROUP2, "Northern Wolves", MEMBER)],
     );
     assert!(!notices::may_send(&world, DEMO_GROUP2));
     assert!(!notices::has_copy_target(&world, DEMO_GROUP1), "the button hides");
@@ -1667,7 +1667,7 @@ fn a_group_whose_ability_is_lost_takes_no_copy() {
 fn pinned_groups_come_first_in_the_copy_menu_and_tick_at_once() {
     let send = MEMBER | powers::NOTICES_SEND;
     let mut world = world(true, send);
-    let mut groups: Vec<(Uuid, String, u64)> = vec![(DEMO_GROUP1, "Aurora Builders".into(), send)];
+    let mut groups: Vec<(Uuid, String, u64)> = vec![(DEMO_GROUP1, "Cypher Builders".into(), send)];
     for i in 0..30u128 {
         groups.push((Uuid::from_u128(0x4788_3000 + i), format!("Group {i:02}"), send));
     }

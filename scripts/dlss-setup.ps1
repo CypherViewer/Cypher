@@ -13,7 +13,7 @@ Run it with: powershell -ExecutionPolicy Bypass -File dlss-setup.ps1
   -Zip <file>    install from the Streamline zip you downloaded
   -Remove        remove the installed files
 
-The files go to $env:AURORA_DLSS_DIR, else %LOCALAPPDATA%\aurora-dlss: the
+The files go to $env:AURORA_DLSS_DIR, else %LOCALAPPDATA%\cypher-dlss: the
 folder the viewer looks in at start. From the release's bin\x64, each
 signed by NVIDIA:
   sl.interposer.dll, sl.common.dll, sl.dlss.dll   NVIDIA Streamline
@@ -94,7 +94,7 @@ if ($Help) {
 $dest = $env:AURORA_DLSS_DIR
 if (-not $dest) {
     if (-not $env:LOCALAPPDATA) { Fail 'LOCALAPPDATA is not set: set AURORA_DLSS_DIR to the folder to install in' }
-    $dest = Join-Path $env:LOCALAPPDATA 'aurora-dlss'
+    $dest = Join-Path $env:LOCALAPPDATA 'cypher-dlss'
 }
 # (resolved once: the checks and every file operation below use this path)
 $dest = Get-FullPath $dest

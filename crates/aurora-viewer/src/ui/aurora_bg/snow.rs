@@ -254,6 +254,7 @@ pub(super) fn flakes(p: &Palette, rect: Rect, visible: Rect, t: f32, amount: f32
 
 /// Strength of the frosting on a crest: only the parts of the ridgeline that
 /// stand high (`height` 0–1 of its amplitude) keep snow.
+#[cfg(test)]
 pub(super) fn cap(height: f32) -> f32 {
     let x = ((height - 0.35) / 0.5).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)

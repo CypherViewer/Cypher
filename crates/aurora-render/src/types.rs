@@ -2613,7 +2613,8 @@ pub struct FrameParams {
     pub rlva_overlays: Vec<OverlayEffect>,
     /// Linear RGBA from the UI palette for selected-face overlays.
     pub selection_color: [f32; 4],
-    /// Arrival center in region coordinates, plus radius (negative holds, zero disables).
+    /// Arrival center in region coordinates. Positive radius reveals the world, -1 holds it,
+    /// -2 through -3 reveals the sky, and zero disables the effect.
     pub matrix_arrival: [f32; 4],
     /// The rez effect's colors (`rez_apply` in object.wgsl): the brand
     /// gradient of the UI palette, linear, from the line's leading edge to

@@ -14,7 +14,7 @@
 //! RemoteParcelRequest, ParcelInfoRequest and RegionHandleRequest answers
 //! for the regions of the demo map, the landmarks of the Landmarks and
 //! Favorites folders with their assets, and a teleport history over several
-//! days, so the "Places" window can be tried offline. Aurora Demo answers
+//! days, so the "Places" window can be tried offline. Cypher Demo answers
 //! with the parcel of "About Land"; Flaw answers HTTP 404
 //! (LLPanelPlaceInfo::setErrorStatus).
 

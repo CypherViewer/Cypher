@@ -1595,14 +1595,14 @@ mod tests {
             most_recent: recent,
         };
         let mut rows = vec![
-            (o(1, 47, 30, false), "Aurora Demo".to_owned()),
-            (o(2, 12, 20, true), "Aurora Builders".to_owned()),
+            (o(1, 47, 30, false), "Cypher Demo".to_owned()),
+            (o(2, 12, 20, true), "Cypher Builders".to_owned()),
             (o(3, 2, 10, false), "Orion".to_owned()),
         ];
         sort_owners(&mut rows, DEFAULT_SORT);
         assert_eq!(rows.iter().map(|r| r.0.count).collect::<Vec<_>>(), [47, 12, 2]);
         sort_owners(&mut rows, (1, true));
-        assert_eq!(rows[0].1, "Aurora Builders");
+        assert_eq!(rows[0].1, "Cypher Builders");
         sort_owners(&mut rows, (3, true));
         assert_eq!(rows[0].1, "Orion");
         assert!(return_selection(Vec::new()).is_none());

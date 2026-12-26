@@ -238,12 +238,12 @@ function Invoke-Disk {
 function Invoke-Logs {
     $dir = if ($IsMacOS) {
         # same rule as the viewer (logging.rs, directories' data_local_dir)
-        Join-Path $HOME 'Library/Application Support/org.Aurora.AuroraViewer/logs'
+        Join-Path $HOME 'Library/Application Support/org.Cypher.CypherViewer/logs'
     } elseif ($IsLinux) {
         # same rule as the viewer (logging.rs, directories' data_local_dir)
-        Join-Path $(if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }) 'auroraviewer/logs'
+        Join-Path $(if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }) 'cypherviewer/logs'
     } else {
-        Join-Path $env:LOCALAPPDATA 'Aurora\AuroraViewer\data\logs'
+        Join-Path $env:LOCALAPPDATA 'Cypher\CypherViewer\data\logs'
     }
     Write-Title "Viewer logs ($dir)"
     $logs = @(Get-ChildItem -LiteralPath $dir -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8)

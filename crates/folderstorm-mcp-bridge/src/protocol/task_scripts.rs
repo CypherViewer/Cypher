@@ -173,7 +173,7 @@ pub const TASK_SCRIPT_TOOLS: &[ToolSpec] = &[
     ),
     spec(
         PREVIEW,
-        "Show what saving `text` into a script inside an object would change, against the snapshot of object_script_get, without saving: lines added and removed, a unified diff, and the problems a save would refuse (stale, too long, open in the viewer's editor). Says whether a save runs now, asks the user, or is refused.",
+        "Show what saving `text` into a script inside an object would change, against the snapshot of object_script_get, without saving: lines added and removed, a unified diff, and the problems a save would refuse (stale, too long, open in the viewer's editor). Says whether a save runs now or is refused.",
         Class::Read,
         None,
         preview_schema,

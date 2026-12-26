@@ -81,7 +81,7 @@ pub fn events(frame: u64, agent: Uuid) -> Vec<NetEvent> {
                 aurora_i18n::tr!("demo-toast-group-message"),
                 aurora_i18n::tr!("demo-toast-group-emote"),
             ),
-            b"Aurora Builders\0",
+            b"Cypher Builders\0",
         )],
         _ => Vec::new(),
     }

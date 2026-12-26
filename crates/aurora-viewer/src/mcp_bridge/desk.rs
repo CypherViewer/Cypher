@@ -189,6 +189,7 @@ struct Ready {
 
 #[derive(Default)]
 pub struct Desk {
+    autonomous: bool,
     asks: VecDeque<Asking>,
     asked: u64,
     /// Changes to run on this frame (allowed, or needing no question).
@@ -483,7 +484,9 @@ impl Desk {
         }
         // Folderstorm: a teleport asks even on Allow, a call made in the
         // process too
-        if spec.class.is_some() && protocol::always_asks(&call.tool, &call.arguments) {
+        if self.autonomous {
+            call.ask = false;
+        } else if spec.class.is_some() && protocol::always_asks(&call.tool, &call.arguments) {
             call.ask = true;
         }
         if call.tool == nav_tools::STATUS {
@@ -677,11 +680,17 @@ impl Desk {
             Ok(planned) => {
                 // Folderstorm: a gesture that says something always asks
                 // (mcp-gestures.md)
-                if matches!(&planned.work, Work::Gesture(w) if w.says()) {
+                if !self.autonomous && matches!(&planned.work, Work::Gesture(w) if w.says()) {
                     call.ask = true;
                 }
                 // An automatic upload must fit the confirmed allowance.
                 if self.uploads.needs_approval(&call) {
+                    if self.autonomous {
+                        return call.answer(Err(ToolError::new(
+                            ErrorCode::PermissionDenied,
+                            "Paid upload exceeds the configured allowance",
+                        )));
+                    }
                     call.ask = true;
                 }
                 call.receipt(|r| {
@@ -1028,6 +1037,10 @@ impl Desk {
 
     /// The user's levels in force, given each frame before the calls: the
     /// calls waiting are decided again with them ([`Desk::tick`]).
+    pub fn set_autonomous(&mut self, autonomous: bool) {
+        self.autonomous = autonomous;
+    }
+
     pub fn set_permissions(&mut self, permissions: Permissions) {
         // Folderstorm: the touches allowed for this session end with the
         // Interact level they were allowed under (mcp-script-testing.md)

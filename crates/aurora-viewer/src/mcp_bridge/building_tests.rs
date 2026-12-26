@@ -556,7 +556,7 @@ fn a_rez_never_guesses_the_object_and_its_receipt_can_be_identified() {
     let BuildCmd::Add(prim) = &send.command else {
         panic!("an ObjectAdd")
     };
-    assert!(prim.bypass_raycast && prim.ray_end == at && prim.add_flags == 0);
+    assert!(prim.bypass_raycast && prim.ray_end == at - Vec3::Z * 0.25 && prim.add_flags == 0);
     assert!(answer.try_recv().is_err(), "waits for candidates");
     // the demo simulator makes the object
     let mut sim = crate::build::demo_sim::DemoSim::default();

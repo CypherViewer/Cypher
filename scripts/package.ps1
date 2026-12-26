@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Puts the built viewer and its files in a folder ready to launch (or to
     zip): exe, assets, licences. The GitHub release and build-release.ps1
@@ -55,15 +55,15 @@ Copy-Item -LiteralPath $docs -Destination $Out -ErrorAction Stop
 # (macOS has its own bundle: package-macos.ps1; $IsMacOS is unset, so
 # false, in Windows PowerShell 5.1.)
 if (-not [IO.Path]::GetExtension($Exe) -and -not $IsMacOS) {
-    Copy-Item -LiteralPath (Join-Path $Source 'packaging/linux/aurora-viewer.desktop') -Destination $Out -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $Source 'assets/branding/aurora-logo.svg') -Destination (Join-Path $Out 'aurora-viewer.svg') -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $Source 'packaging/linux/aurora-viewer.desktop') -Destination (Join-Path $Out 'cypher-viewer.desktop') -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $Source 'assets/branding/cypher-icon-white.svg') -Destination (Join-Path $Out 'cypher-viewer.svg') -ErrorAction Stop
 }
 if ($Dlss) {
     $setup = if ([IO.Path]::GetExtension($Exe) -eq '.exe') { 'dlss-setup.ps1' } else { 'dlss-setup.sh' }
     Copy-Item -LiteralPath (Join-Path $Source "scripts/$setup") -Destination $Out -ErrorAction Stop
 }
 $taskExePath = (Resolve-Path -LiteralPath $Exe).Path
-$taskVersion = (& $taskExePath --version --language=en | Out-String).Trim() -replace '^Aurora Viewer ', ''
+$taskVersion = (& $taskExePath --version --language=en | Out-String).Trim() -replace '^(?:Aurora|Cypher) Viewer ', ''
 if ($LASTEXITCODE -ne 0 -or $taskVersion -notmatch '^\d+\.\d+\.\d+([+-][0-9A-Za-z.+-]+)?$') { throw 'Invalid package version.' }
 $taskJson = @{ schema = 1; version = $taskVersion } | ConvertTo-Json
 $taskMetadataPath = Join-Path (Resolve-Path -LiteralPath $Out -ErrorAction Stop).Path 'aurora-install.json'

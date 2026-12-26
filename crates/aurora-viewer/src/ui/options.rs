@@ -2381,6 +2381,10 @@ pub fn show(ctx: &egui::Context, p: &Palette, icons: &Icons, s: &mut Settings, s
     floater.min_size = vec2(640.0, 420.0);
     let mut close = false;
     floater.show(ctx, p, open, |ui| {
+        super::aurora_bg::paint_rain(ui.painter(), p, ui.max_rect().intersect(ui.clip_rect()), now as f32 * 0.32, 0.085);
+        if !s.reduce_motion {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
         body(ui, p, s, &d, st, &mut r, &mut close);
     });
     let _modals = crate::frame_profile::Scope::new("options_modals");

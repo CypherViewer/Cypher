@@ -659,6 +659,15 @@ pub const TOOLS: &[ToolSpec] = &[
         wait: NO_WAIT,
     },
     ToolSpec {
+        name: "viewer_shutdown",
+        description: "Gracefully log out, save viewer state, and close the viewer without a confirmation dialog.",
+        class: Some(Class::Edit),
+        also: None,
+        schema: no_arguments,
+        group: binding::INVENTORY,
+        wait: NO_WAIT,
+    },
+    ToolSpec {
         name: "inventory_search",
         description: "Find inventory items and folders by name, optionally inside one folder or path, or of one type. Results are capped (see `truncated`). Names are not unique: use the returned ids.",
         class: Some(Class::Read),

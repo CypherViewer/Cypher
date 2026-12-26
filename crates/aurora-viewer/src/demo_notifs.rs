@@ -9,7 +9,7 @@
 //! all" (#6326): the information gone to the history, the offers kept. `group-notice` (and
 //! `legacy-group-notice`) sends two group notices, one with its group's
 //! insignia and an attachment; `group-notice-saved` saves that attachment,
-//! `group-notice-chat` closes both cards and shows the Aurora Builders
+//! `group-notice-chat` closes both cards and shows the Cypher Builders
 //! chat, where its notice left a line.
 //! `purchase` delivers a Marketplace purchase: the grid's notice in the
 //! nearby chat; `purchase-open` then clicks its Received Items link.
@@ -135,7 +135,7 @@ fn group_notice(agent: Uuid, group: Uuid, from: (Uuid, &str), subject: &str, bod
 pub const SAVE_AT: u64 = 850;
 
 /// Frame at which `group-notice-chat` closes the cards and shows the
-/// Aurora Builders chat, with its notice's line.
+/// Cypher Builders chat, with its notice's line.
 pub const CHAT_AT: u64 = 760;
 
 /// Frame at which `fees-answered` and `fees-short` answer the cards.
@@ -177,7 +177,7 @@ fn fee_samples(agent: Uuid, short: bool) -> Vec<NetEvent> {
 /// The events of `frame`.
 pub fn events(frame: u64, agent: Uuid) -> Vec<NetEvent> {
     use super::{DEMO_NOVA, DEMO_TESS};
-    // two group notices at frame 700: Aurora Builders (no insignia) without
+    // two group notices at frame 700: Cypher Builders (no insignia) without
     // an attachment, Northern Wolves (an insignia) with one
     if mode().is_some_and(|m| m.ends_with("group-notice") || m == "group-notice-saved" || m == "group-notice-chat") {
         return if frame == 700 {

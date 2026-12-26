@@ -1405,7 +1405,7 @@ mod tests {
     fn member(group: Uuid, powers: u64) -> GroupMembership {
         GroupMembership {
             id: group,
-            name: "Aurora Builders".into(),
+            name: "Cypher Builders".into(),
             insignia: Uuid::nil(),
             powers,
             accept_notices: true,

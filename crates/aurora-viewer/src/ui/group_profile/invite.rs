@@ -725,10 +725,10 @@ mod tests {
         let list = [
             group(1, "zebra club", invite),
             group(2, "No rights", groups::powers::NOTICES_RECEIVE),
-            group(3, "Aurora Builders", invite | groups::powers::MEMBER_EJECT),
+            group(3, "Cypher Builders", invite | groups::powers::MEMBER_EJECT),
         ];
         let names: Vec<&str> = invite_groups(&list).iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, ["Aurora Builders", "zebra club"]);
+        assert_eq!(names, ["Cypher Builders", "zebra club"]);
     }
 
     #[test]
@@ -760,7 +760,7 @@ mod tests {
         let club = Uuid::from_u128(2);
         let resident = Uuid::from_u128(42);
         let world = world_with_groups(vec![
-            group(1, "Aurora Builders", invite),
+            group(1, "Cypher Builders", invite),
             group(2, "Fireflies Club", invite),
             group(3, "No Invite Rights", groups::powers::NOTICES_RECEIVE),
         ]);
@@ -784,7 +784,7 @@ mod tests {
         run_picker(&mut ui, &ctx, &p, &world, &mut time, vec![egui::Event::Text("club".into())]);
         let (texts, _) = settle_picker(&mut ui, &ctx, &p, &world, &mut time);
         assert!(texts.iter().any(|(t, _)| t == "Fireflies Club"));
-        assert!(!texts.iter().any(|(t, _)| t == "Aurora Builders"));
+        assert!(!texts.iter().any(|(t, _)| t == "Cypher Builders"));
         let club_rect = find(&texts, "Fireflies Club");
         click_at(&mut ui, &ctx, &p, &world, &mut time, club_rect.center());
         assert_eq!(ui.choice.as_ref().expect("choice").selected, Some(club));
@@ -799,13 +799,13 @@ mod tests {
         let (texts, _) = settle_picker(&mut ui, &ctx, &p, &world, &mut time);
         assert!(!texts.iter().any(|(t, _)| t == "No Invite Rights"));
         let search_rect = find(&texts, aurora_i18n::tr!("people-groups-filter"));
-        let builders_rect = find(&texts, "Aurora Builders");
+        let builders_rect = find(&texts, "Cypher Builders");
         click_at(&mut ui, &ctx, &p, &world, &mut time, builders_rect.center());
         assert_eq!(ui.choice.as_ref().expect("choice").selected, Some(builders));
         click_at(&mut ui, &ctx, &p, &world, &mut time, search_rect.center());
         run_picker(&mut ui, &ctx, &p, &world, &mut time, vec![egui::Event::Text("zzz".into())]);
         let (texts, clear_rect) = settle_picker(&mut ui, &ctx, &p, &world, &mut time);
-        assert!(!texts.iter().any(|(t, _)| t == "Aurora Builders"));
+        assert!(!texts.iter().any(|(t, _)| t == "Cypher Builders"));
         assert!(
             texts
                 .iter()
@@ -819,7 +819,7 @@ mod tests {
         let clear = clear_rect.expect("clear button");
         click_at(&mut ui, &ctx, &p, &world, &mut time, clear.center());
         let (texts, _) = settle_picker(&mut ui, &ctx, &p, &world, &mut time);
-        assert!(texts.iter().any(|(t, _)| t == "Aurora Builders"));
+        assert!(texts.iter().any(|(t, _)| t == "Cypher Builders"));
         let ok_rect = find(&texts, aurora_i18n::tr!("common-ok"));
         click_at(&mut ui, &ctx, &p, &world, &mut time, ok_rect.center());
         assert_eq!(ui.invitation(builders).expect("builders window").invitees, [resident]);

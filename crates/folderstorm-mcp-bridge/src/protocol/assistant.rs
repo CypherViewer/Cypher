@@ -157,7 +157,7 @@ pub const ASSISTANT_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: PREVIEW_RENAME,
-        description: "Plan renaming 1 to 50 entries, without changing anything: explicit names (`items`) or one pattern ({name}, {n}). Answers every row, its name before and after or why it is left out (system folders, links, no Modify…), and a plan_id to run it with inventory_execute_plan within 5 minutes, plus whether running it is allowed, asks the user, or is refused (`execution`).",
+        description: "Plan renaming 1 to 50 entries, without changing anything: explicit names (`items`) or one pattern ({name}, {n}). Answers every row, its name before and after or why it is left out (system folders, links, no Modify…), and a plan_id to run it with inventory_execute_plan within 5 minutes, plus whether running it is allowed or refused (`execution`).",
         class: Some(Class::Read),
         also: None,
         schema: preview_rename_schema,

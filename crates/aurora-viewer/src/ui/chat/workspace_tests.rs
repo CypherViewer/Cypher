@@ -462,7 +462,7 @@ fn option_left_right_stay_in_the_composer_on_mac() {
     }
     let mut h = Harness::new(ChatStyle::Legacy);
     h.st.conv_focus_request = true;
-    h.st.draft_mut(None).push_str("Aurora Viewer");
+    h.st.draft_mut(None).push_str("Cypher Viewer");
     h.settle();
     let field = egui::Id::unique(("conv_input", None::<Uuid>));
     let ctx = h.frames.ctx.clone();

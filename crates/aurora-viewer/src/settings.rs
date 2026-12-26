@@ -3782,7 +3782,7 @@ fn finish_owed(owed: &crate::save_retry::OwedFiles, timeout: std::time::Duration
 
 /// The settings folder before the demo's subfolder.
 pub(crate) fn default_config_root() -> PathBuf {
-    directories::ProjectDirs::from("org", "Aurora", "AuroraViewer")
+    folderstorm_brand::project_dirs()
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -3824,7 +3824,7 @@ pub fn asset_cache_dir() -> PathBuf {
 }
 
 pub(crate) fn default_cache_root() -> PathBuf {
-    directories::ProjectDirs::from("org", "Aurora", "AuroraViewer")
+    folderstorm_brand::project_dirs()
         .map(|d| d.cache_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("cache"))
 }
@@ -3846,7 +3846,7 @@ pub fn media_plugins_dir() -> PathBuf {
     if let Some(test) = aurora_updater::test_environment() {
         return test.root.join("media-plugins");
     }
-    directories::ProjectDirs::from("org", "Aurora", "AuroraViewer")
+    folderstorm_brand::project_dirs()
         .map(|d| d.data_local_dir().join("media-plugins"))
         .unwrap_or_else(|| PathBuf::from("media-plugins"))
 }
@@ -8976,5 +8976,23 @@ mod tests {
         let loaded = file.sanitized();
         assert!(!loaded.render_scale_auto);
         assert_eq!(loaded.render_scale_percent, 67);
+    }
+}
+
+#[cfg(test)]
+mod cypher_storage_tests {
+    #[test]
+    fn cypher_storage_is_distinct_from_aurora() {
+        let Some(aurora) = directories::ProjectDirs::from("org", "Aurora", "AuroraViewer") else {
+            return;
+        };
+        let Some(cypher) = folderstorm_brand::project_dirs() else {
+            return;
+        };
+        assert_ne!(cypher.config_dir(), aurora.config_dir());
+        assert_ne!(cypher.cache_dir(), aurora.cache_dir());
+        assert_ne!(cypher.data_local_dir(), aurora.data_local_dir());
+        assert_eq!(super::default_config_root(), cypher.config_dir());
+        assert_eq!(super::default_cache_root(), cypher.cache_dir());
     }
 }

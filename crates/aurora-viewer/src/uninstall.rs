@@ -375,8 +375,8 @@ pub fn folder_candidates(chosen_cache: &[PathBuf], transcripts: &[PathBuf], blen
         && let Some(base) = directories::BaseDirs::new()
     {
         let data = base.data_dir();
-        out.push((Kind::MenuEntry, data.join("applications").join("aurora-viewer.desktop")));
-        out.push((Kind::MenuEntry, data.join("icons/hicolor/scalable/apps/aurora-viewer.svg")));
+        out.push((Kind::MenuEntry, data.join("applications").join("cypher-viewer.desktop")));
+        out.push((Kind::MenuEntry, data.join("icons/hicolor/scalable/apps/cypher-viewer.svg")));
     }
     if let Ok(exe) = std::env::current_exe() {
         out.push((Kind::Viewer, viewer_location(&exe)));

@@ -165,6 +165,15 @@ impl LibraryUi {
             ));
         }
     }
+    pub(crate) fn exit_blocked(&self) -> bool {
+        self.windows.iter().any(|window| {
+            window
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.dirty() || editor.saving.is_some())
+        })
+    }
+
     pub(crate) fn prepare_exit(&mut self, ctx: &egui::Context) -> bool {
         let Some(window) = self.windows.iter_mut().find(|window| {
             window

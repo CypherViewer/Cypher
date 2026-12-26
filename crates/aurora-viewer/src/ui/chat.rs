@@ -7482,12 +7482,12 @@ mod tests {
         assert!(mentions(&t, &me));
         assert!(!mentions(&t, &jane), "an about link is not a mention");
         assert!(!mentions(&format!("secondlife:///app/agent/{me}/about"), &me));
-        let name = |id: &uuid::Uuid, _: bool| (*id == me).then(|| "Aurora Demo".to_owned());
+        let name = |id: &uuid::Uuid, _: bool| (*id == me).then(|| "Cypher Demo".to_owned());
         let app = |_: &str, _: &crate::slapp::AppLink| "Demo Group".to_owned();
         let anonym = |_: uuid::Uuid| "A resident".to_owned();
         assert_eq!(
             plain_text(&t, name, anonym, app),
-            format!("@Aurora Demo see {jane} at https://example.org"),
+            format!("@Cypher Demo see {jane} at https://example.org"),
             "an unknown name keeps its id, a web link its address"
         );
         assert_eq!(plain_text("[https://example.org the site] now", name, anonym, app), "the site now");

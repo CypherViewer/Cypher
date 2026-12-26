@@ -107,7 +107,28 @@ impl App {
         }
         let runs = mcp_bridge::frame(&self.settings.local_assistant, &self.local_assistant_view());
         for call in runs {
-            self.local_assistant_run(call);
+            if call.tool == "viewer_shutdown" {
+                if self.wearable_ui.suspended_for_shape
+                    || self
+                        .wearable_ui
+                        .draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.pending.is_some() || draft.dirty())
+                    || self.script_editors.exit_blocked()
+                    || self.texture_library.exit_blocked()
+                {
+                    call.answer(Err(ToolError::new(ErrorCode::Busy, "Unsaved editor changes prevent shutdown")));
+                    continue;
+                }
+                self.confirm_exit(ui::exit::Action::Quit);
+                if self.exit_prompt.quitting() {
+                    call.answer(Ok(serde_json::json!({"state": "shutting_down"})));
+                } else {
+                    call.answer(Err(ToolError::new(ErrorCode::Busy, "Unsaved editor changes prevent shutdown")));
+                }
+            } else {
+                self.local_assistant_run(call);
+            }
         }
         // Folderstorm: the upload run's folders, files and picture (mcp-uploads.md)
         for act in mcp_bridge::upload_acts() {

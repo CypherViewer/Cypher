@@ -1180,12 +1180,12 @@ for them.
 
 ### Where your files are
 
-Logs are in `%LOCALAPPDATA%\Aurora\AuroraViewer\data\logs\`; each
+Logs are in `%LOCALAPPDATA%\Cypher\CypherViewer\data\logs\`; each
 viewer writes its own (`aurora-<pid>.log`), so several viewers open at once
 do not overwrite each other's.
 
 Conversation history (plain text, one file per conversation) is in
-`%APPDATA%\Aurora\AuroraViewer\config\accounts\<account id>\chat_logs\<grid>\`;
+`%APPDATA%\Cypher\CypherViewer\config\accounts\<account id>\chat_logs\<grid>\`;
 Preferences › Chat shows the folder, turns logging off and erases it. These
 files never leave the machine and are never attached to a bug report.
 
@@ -1534,3 +1534,20 @@ check. `CYPHER_MCP_DISCOVERY` can select a separate discovery directory.
 
 For offline viewer integration testing, set `AURORA_DEMO=1` and
 `AURORA_DEMO_MCP=ask`. These are demo fixtures, independent of a grid login.
+
+### Windows installer
+
+Build the native viewer and sidecar, then run `./scripts/build-cypher-installer.ps1`.
+The output is `dist/Cypher-Setup.exe`. It installs the viewer and MCP sidecar
+side by side under the user's Programs folder, creates a Cypher Viewer Start
+menu shortcut, and writes the MCP client configuration as `mcp.json` and
+`codex-mcp.toml` in the installation folder. The shortcut enables local
+assistant access for that session; permissions are still set in Privacy.
+The underlying session host's multi-avatar tools require a running session
+host. The standalone viewer remains launchable from its shortcut or binary.
+
+### Autonomous sessions
+
+Launch with `--mcp-api` for full MCP access for that session. Add `--login-saved` to request login using the currently selected remembered account. The viewer retains its normal credential handling. The `viewer_shutdown` tool requests a graceful logout and exit without the ordinary quit confirmation. Paid uploads require an available configured allowance.
+
+Cypher stores its settings, saved login profiles, native credential entries, cache, logs and media plugins under its own Cypher identity. Existing Aurora data is left in place. Sign in once in Cypher to save an account for future autonomous sessions.

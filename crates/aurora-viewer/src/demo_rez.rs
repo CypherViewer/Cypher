@@ -1,4 +1,4 @@
-//! AURORA_DEMO_REZ_EFFECT=1|loop|styles: the rez effect (scene/rez.rs) in front of the
+//! AURORA_DEMO_REZ_EFFECT=1|loop|styles|cold|material: the rez effect (scene/rez.rs) in front of the
 //! camera (with AURORA_DEMO_POS=129,134, looking east). Frame-numbered
 //! steps, for captures at AURORA_FPS_LIMIT=60:
 //!
@@ -68,6 +68,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const LOADING: u64 = 300;
+const MATERIAL_LOCAL_ID: u32 = 149_900;
+const MATERIAL_HEIGHT: f32 = 2.4;
 /// The loading prims' textures come this many frames later.
 const LOADING_TEXTURES: u64 = 150;
 const TABLE: u64 = 840;
@@ -132,6 +134,9 @@ fn cold_delay(i: u32) -> u64 {
 pub struct RezDemo {
     /// `styles`: the three looks side by side, again and again.
     styles: bool,
+    /// A stationary prim with a permanently displayed Matrix material.
+    material: bool,
+    material_bottom: Option<f32>,
     /// `cold`: a cold arrival, again and again.
     cold: bool,
     /// `cold`: textures to decode, at their frame.
@@ -147,6 +152,8 @@ impl RezDemo {
         log::info!("demo rez: scenario armed");
         Some(RezDemo {
             styles: value.trim() == "styles",
+            material: value.trim() == "material",
+            material_bottom: None,
             cold: value.trim() == "cold",
             due: Vec::new(),
             looping: value.trim() == "loop",
@@ -430,7 +437,44 @@ impl RezDemo {
         }
     }
 
+    fn tick_material(&mut self, frame: u64, world: &mut crate::world::World) {
+        if frame < LOADING || self.material_bottom.is_some() {
+            return;
+        }
+        let ahead = Vec3::new(0.8, 0.4, 0.0).normalize() * 4.5;
+        let at = world.agent.position + ahead;
+        let bottom = floor_at(at.x, at.y);
+        let cube = prim(
+            MATERIAL_LOCAL_ID,
+            Vec3::new(at.x, at.y, bottom + MATERIAL_HEIGHT * 0.5),
+            Quat::from_rotation_z(0.20),
+            Vec3::splat(MATERIAL_HEIGHT),
+            shape(LL_PCODE_PATH_LINE, LL_PCODE_PROFILE_SQUARE, 100, 0, 0),
+            super::te([0.1, 0.1, 0.1, 1.0], 0, false, 0.0),
+            ExtraParams::default(),
+            "",
+        );
+        self.material_bottom = Some(bottom);
+        world.apply(NetEvent::ObjectUpdates {
+            handle: HANDLE,
+            objects: vec![cube],
+        });
+        log::info!("demo rez: permanent Matrix material cube");
+    }
+
+    /// Runs after the ordinary rez state machine, including when it clears a completed effect.
+    pub fn hold_material(&self, world: &crate::world::World, scene: &mut Scene, renderer: &mut Renderer) {
+        let id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0000_0000 | MATERIAL_LOCAL_ID as u128);
+        if let (Some(bottom), Some(index)) = (self.material_bottom, world.objects.index_of_uuid(&id)) {
+            scene.demo_hold_matrix_material(renderer, index, bottom, MATERIAL_HEIGHT);
+        }
+    }
+
     pub fn tick(&mut self, frame: u64, world: &mut crate::world::World, scene: &mut Scene, renderer: &mut Renderer) {
+        if self.material {
+            self.tick_material(frame, world);
+            return;
+        }
         if self.cold {
             self.tick_cold(frame, world, scene, renderer);
             return;

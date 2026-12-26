@@ -738,6 +738,24 @@ pub fn steps(spec: &str, frame: u64, tool: &BuildTool, world: &World, s: &BuildS
             _ => Vec::new(),
         };
     }
+    if parts[0] == "matrix-create" {
+        return match frame {
+            215 => vec![Step::Open(Tool::Create, EditMode::Move, 6)],
+            220 => vec![Step::CreationPreview(0)],
+            340 => vec![Step::Press],
+            342 => vec![Step::Release],
+            480 => vec![Step::Delete],
+            225..=339 => {
+                let point = world.agent.position + Vec3::new(5.0, 3.0, 0.0);
+                let point = Vec3::new(point.x, point.y, crate::demo::floor_at(point.x, point.y));
+                tool.cam
+                    .project_px(point)
+                    .map(|(x, y)| vec![Step::Cursor(x, y)])
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+    }
     if parts[0] == "create-preview" {
         return match frame {
             215 => vec![Step::Open(Tool::Create, EditMode::Move, 6)],

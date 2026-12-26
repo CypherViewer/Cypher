@@ -25,8 +25,8 @@
 //! Second Life viewer, Firestorm and Alchemy read bin_conf.dat, which has no
 //! lock to wait for.
 
-const SERVICE: &str = "Aurora Viewer";
-const MFA_SERVICE: &str = "Aurora Viewer MFA";
+const SERVICE: &str = "Cypher Viewer";
+const MFA_SERVICE: &str = "Cypher Viewer MFA";
 const MFA_LIFETIME: u64 = 30 * 24 * 60 * 60;
 
 /// Firestorm LLLoginInstance::saveMFAHash: separate protected map per user/grid.
@@ -1828,7 +1828,7 @@ fn run(backend: &impl Backend, job: Job, now: u64) -> Option<Done> {
 /// (LLFloaterPreferenceProxy::onBtnOk): one entry of the credential store,
 /// never the settings file, the log or a report. With no store at hand
 /// nothing is kept, and the login says the credentials are missing.
-const PROXY_SERVICE: &str = "Aurora Viewer Proxy";
+const PROXY_SERVICE: &str = "Cypher Viewer Proxy";
 const PROXY_ACCOUNT: &str = "SOCKS5";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -2049,7 +2049,7 @@ mod tests {
         assert_eq!(read.password, Some(Read::Refused));
         assert!(read.mfa.is_none());
         // one unlock dialog, not two
-        assert_eq!(*locked.calls.borrow(), ["get Aurora Viewer"]);
+        assert_eq!(*locked.calls.borrow(), ["get Cypher Viewer"]);
         // the authorization alone (Remember password off) still asks once
         let read = login_read(&locked, false, true);
         assert_eq!((read.password, read.mfa), (None, Some(Read::Refused)));
@@ -2135,7 +2135,7 @@ mod tests {
         );
         store.calls.borrow_mut().clear();
         let read = login_read(&store, true, true);
-        assert_eq!(*store.calls.borrow(), ["get Aurora Viewer", "get Aurora Viewer MFA"]);
+        assert_eq!(*store.calls.borrow(), ["get Cypher Viewer", "get Cypher Viewer MFA"]);
         assert_eq!(read.password, Some(Read::Missing));
         assert!(matches!(read.mfa, Some(Read::Found(ref found)) if found.hash == "synthetic-mfa"));
         // something kept that is not a login hash is not used
@@ -2201,7 +2201,7 @@ mod tests {
                 Job::Store { .. } | Job::Write { .. } | Job::Resume => unreachable!(),
             })
             .collect();
-        assert_eq!(kept, ["remove Aurora Viewer", "remove Aurora Viewer MFA", "read 3"]);
+        assert_eq!(kept, ["remove Cypher Viewer", "remove Cypher Viewer MFA", "read 3"]);
         assert!(coalesce(Vec::new()).is_empty());
     }
 
@@ -2997,7 +2997,7 @@ mod tests {
 
     #[test]
     fn the_first_versions_file_is_read_with_its_removals_older_than_any_save() {
-        let first = br#"[{"service":"Aurora Viewer","grid":"test-grid","username":"synthetic.resident"}]"#;
+        let first = br#"[{"service":"Cypher Viewer","grid":"test-grid","username":"synthetic.resident"}]"#;
         let mut journal = parse_journal(first).expect("parsed");
         assert_eq!(journal.removals, [removal(SERVICE, "synthetic.resident", 0)]);
         assert!(journal.last.is_empty());

@@ -47,10 +47,10 @@ fn showloc_names_a_photo_after_the_hidden_place() {
 fn showloc_about_names_the_hidden_region_without_a_position() {
     use crate::ui::about::{Row, Value};
     let at = glam::Vec3::new(1.0, 2.0, 3.0);
-    let rows = super::about::place_rows(true, "Aurora Demo", at);
+    let rows = super::about::place_rows(true, "Cypher Demo", at);
     assert_eq!(rows, vec![Row::key("about-region", "rlva-hidden-region")]);
-    let rows = super::about::place_rows(false, "Aurora Demo", at);
-    assert_eq!(rows[0].value, Value::Text("Aurora Demo".into()));
+    let rows = super::about::place_rows(false, "Cypher Demo", at);
+    assert_eq!(rows[0].value, Value::Text("Cypher Demo".into()));
     assert_eq!(rows.len(), 2);
 }
 

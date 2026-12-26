@@ -26,7 +26,7 @@ pub fn release() {
     discovery::release();
 }
 
-/// `\\.\pipe\aurora-viewer-slurl-<session>[-demo][-<title>]`.
+/// `\\.\pipe\cypher-viewer-slurl-<session>[-demo][-<title>]`.
 fn pipe_name() -> String {
     legacy_name(&Scope::current())
 }
@@ -39,7 +39,7 @@ fn legacy_name(scope: &Scope) -> String {
     unsafe {
         ProcessIdToSessionId(GetCurrentProcessId(), &mut session);
     }
-    let mut name = format!(r"\\.\pipe\aurora-viewer-slurl-{session}");
+    let mut name = format!(r"\\.\pipe\cypher-viewer-slurl-{session}");
     if scope.demo {
         name.push_str("-demo");
     }
@@ -142,7 +142,7 @@ fn listen_on(name: String) -> Option<Receiver<String>> {
 fn start_receiver(name: String, tx: crossbeam_channel::Sender<String>, relay: Option<Scope>) -> bool {
     let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);
     let spawned = std::thread::Builder::new()
-        .name("aurora-slurl-pipe".into())
+        .name("cypher-slurl-pipe".into())
         .spawn(move || serve(&name, &ready_tx, &tx, relay.as_ref()));
     if let Err(e) = spawned {
         log::warn!("startup links: no pipe thread ({e})");

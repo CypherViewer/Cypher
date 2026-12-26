@@ -654,6 +654,27 @@ fn sky_pixel(in: SkyOut) -> vec4<f32> {
         let wf = water_fog_view(dir * 512.0, frame.water_normal.w);
         col = col * wf.transmission + wf.color;
     }
+    // Sky code remains in place throughout the expanding world sphere, then
+    // a narrow latitude front sweeps from the horizon to the zenith.
+    let arrival = frame.matrix_arrival.w;
+    if (arrival != 0.0) {
+        let az = atan2(dir.y, select(dir.x, 0.00001, abs(dir.x) + abs(dir.y) < 0.00001));
+        let elevation = asin(clamp(dir.z, -1.0, 1.0));
+        let sky_scale = 10.0;
+        let point = vec3<f32>(az * sky_scale, elevation * sky_scale, 0.0);
+        let angular = sky_footprint(in.ndc, dir);
+        let span = max(length(angular.across), length(angular.down)) * sky_scale;
+        let rain = matrix_rain(point, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(span));
+        let code = vec3<f32>(0.0013, 0.0018, 0.0014) + frame.rez_gradient[2].rgb * 0.012 + matrix_rain_color(rain);
+        if (arrival >= -1.0) { return vec4<f32>(code, 1.0); }
+        let progress = clamp(-arrival - 2.0, 0.0, 1.0);
+        let front = mix(-0.10, 1.10, progress);
+        let latitude = max(elevation / (0.5 * PI), 0.0);
+        let delta = latitude - front;
+        let covered = smoothstep(-0.04, 0.04, delta);
+        let edge = exp(-pow(delta / 0.022, 2.0)) * smoothstep(0.0, 0.15, progress) * (1.0 - smoothstep(0.85, 1.0, progress));
+        col = mix(col, code, covered) + frame.rez_gradient[0].rgb * edge * 0.42;
+    }
     return vec4<f32>(col, 1.0);
 }
 

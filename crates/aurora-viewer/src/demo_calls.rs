@@ -5,13 +5,13 @@
 //!
 //! - `p2p`: we call Tess; she answers after 3 s, then the two talk in turn;
 //! - `hangup`: the same, and Tess hangs up after 12 s;
-//! - `group`: a call in the group Aurora Builders (Nova, Tess, Orion);
+//! - `group`: a call in the group Cypher Builders (Nova, Tess, Orion);
 //! - `conference`: a voice conference with Tess and Nova ("start
 //!   conference", then the call once the session has its id);
 //! - `conference-focus`: start a conference by hand; its real id arrives 20 s later.
 //! - `incoming`: Tess calls us (the card with Accept / Decline / Reply by
 //!   text);
-//! - `incoming-group`: Nova starts a call in Aurora Builders;
+//! - `incoming-group`: Nova starts a call in Cypher Builders;
 //! - `conference-legacy`: the conference of `conference`, refused by the
 //!   capability (400): it starts by message (IM_SESSION_CONFERENCE_START).
 //!
@@ -183,7 +183,7 @@ pub fn reply(method: CallMethod, session: Uuid) -> Vec<NetEvent> {
 
 fn invite(group: bool) -> VoiceInvite {
     let (session, from, from_name, session_name) = if group {
-        (DEMO_GROUP1, DEMO_TESS, "Nova Example", "Aurora Builders")
+        (DEMO_GROUP1, DEMO_TESS, "Nova Example", "Cypher Builders")
     } else {
         // (the demo's names call DEMO_NOVA "Tess" and DEMO_TESS "Nova")
         (

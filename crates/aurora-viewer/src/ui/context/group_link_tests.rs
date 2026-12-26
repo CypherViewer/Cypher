@@ -21,7 +21,7 @@ use aurora_net::search::GroupProfile;
 fn membership(id: Uuid) -> aurora_net::GroupMembership {
     aurora_net::GroupMembership {
         id,
-        name: "Aurora Builders".into(),
+        name: "Cypher Builders".into(),
         insignia: Uuid::nil(),
         powers: 0,
         accept_notices: true,
@@ -33,7 +33,7 @@ fn membership(id: Uuid) -> aurora_net::GroupMembership {
 fn profile(id: Uuid, open_enrollment: bool) -> NetEvent {
     NetEvent::GroupProfile(Box::new(GroupProfile {
         id,
-        name: "Aurora Builders".into(),
+        name: "Cypher Builders".into(),
         open_enrollment,
         ..Default::default()
     }))
@@ -151,11 +151,11 @@ fn group_link_menu_asks_for_missing_group_data_when_it_opens() {
         let world = world(&[], data);
         let mut frames = Frames::new();
         let body = |ui: &mut egui::Ui| {
-            let resp = ui.add(egui::Label::new("Aurora Builders").sense(egui::Sense::click()));
-            group_link_menu(&resp, &p, &world, DEMO_GROUP1, Some("Aurora Builders"));
+            let resp = ui.add(egui::Label::new("Cypher Builders").sense(egui::Sense::click()));
+            group_link_menu(&resp, &p, &world, DEMO_GROUP1, Some("Cypher Builders"));
         };
         let texts = frames.run(Vec::new(), body);
-        let point = painted(&texts, "Aurora Builders").rect.center();
+        let point = painted(&texts, "Cypher Builders").rect.center();
         for pressed in [true, false] {
             frames.run(
                 vec![

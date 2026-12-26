@@ -425,7 +425,7 @@ mod tests {
     fn notice(seconds: i32) -> Notice {
         Notice {
             seconds,
-            region: Some("Aurora Demo".into()),
+            region: Some("Cypher Demo".into()),
             opensim: false,
         }
     }
@@ -520,7 +520,7 @@ mod tests {
         assert!(t.alert.is_none());
 
         t.notice(&notice(120), "", Some(1), false);
-        t.region_changed(1, "Aurora Demo");
+        t.region_changed(1, "Cypher Demo");
         assert_eq!(t.alert.as_ref().map(|a| a.phase.clone()), Some(Phase::Live), "same region");
         t.region_changed(2, "Iris");
         assert_eq!(

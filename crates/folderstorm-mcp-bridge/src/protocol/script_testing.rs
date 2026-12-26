@@ -221,14 +221,14 @@ pub const SCRIPT_TESTING_TOOLS: &[ToolSpec] = &[
     ),
     spec(
         CHANNEL_SEND,
-        "Say a literal line on a script channel (not 0) from your avatar, for a prim you own within 20 m. A broadcast: every script listening on that channel nearby hears it, someone else's too; it does not impersonate a script. Always asks the user, needs the user's \"Touch and talk to my objects\" permission and a client_request_id; at most one a second and six a minute. Gives no access to what others say on that channel.",
+        "Say a literal line on a script channel (not 0) from your avatar, for a prim you own within 20 m. A broadcast: every script listening on that channel nearby hears it, someone else's too; it does not impersonate a script. Needs the user's \"Touch and talk to my objects\" permission and a client_request_id; at most one a second and six a minute. Gives no access to what others say on that channel.",
         Some(Class::Interact),
         channel_schema,
         CHANGE_WAIT,
     ),
     spec(
         BEGIN,
-        "Start a frozen test recipe on prims you own (1 to 32), of 1 to 64 steps, for at most 600 s: touch, send_channel, reset, running, wait_output, wait_dialog, assert_running, delay. The user approves the whole recipe once (always asked); its steps then run without another dialog. Needs \"Run my objects' scripts\", reads, and \"Touch and talk to my objects\" when it touches or speaks; a client_request_id. Answers run_id at once: poll script_test_status. One run at a time. A script error of a scope prim fails the run unless fail_on_runtime_errors is false. Edits and saves use the other tools.",
+        "Start a frozen test recipe on prims you own (1 to 32), of 1 to 64 steps, for at most 600 s: touch, send_channel, reset, running, wait_output, wait_dialog, assert_running, delay. Steps execute autonomously once the tool classes are allowed. Needs \"Run my objects' scripts\", reads, and \"Touch and talk to my objects\" when it touches or speaks; a client_request_id. Answers run_id at once: poll script_test_status. One run at a time. A script error of a scope prim fails the run unless fail_on_runtime_errors is false. Edits and saves use the other tools.",
         Some(Class::Scripts),
         begin_schema,
         CHANGE_WAIT,

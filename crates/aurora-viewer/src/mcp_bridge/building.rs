@@ -1077,6 +1077,8 @@ impl Building {
         let rotation = rotation(args)?.ok_or_else(|| invalid("`rotation` is required"))?;
         let scale = size(world, args)?.ok_or_else(|| invalid("`scale` is required"))?;
         let (handle, position) = Self::rez_place(world, args)?;
+        // The simulator places the center half a prim height above the bypass-raycast endpoint.
+        let placement = position - Vec3::Z * (scale.z * 0.5);
         let shapes = crate::build::shapes::shapes();
         let summary = aurora_i18n::tr!(
             "fs-mcp-ask-build-rez-primitive",
@@ -1094,8 +1096,8 @@ impl Building {
                     material: MCODE_WOOD,
                     add_flags: 0,
                     shape: shapes[index].raw(),
-                    ray_start: position,
-                    ray_end: position,
+                    ray_start: placement,
+                    ray_end: placement,
                     ray_target: Uuid::nil(),
                     ray_end_is_intersection: false,
                     bypass_raycast: true,

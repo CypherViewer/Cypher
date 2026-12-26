@@ -40,7 +40,7 @@
 # - Put this script in a folder of its own (for example ~/Aurora-DLSS), not
 #   in a copy of the repository.
 # - NVIDIA's DLSS files are installed from the viewer, into
-#   ~/.local/share/aurora-dlss: this script never touches them.
+#   ~/.local/share/cypher-dlss: this script never touches them.
 # - Share this script, never the built viewer: the licence permission needed
 #   to distribute a viewer with DLSS is not in place yet (docs/DLSS.md in
 #   the repository).
@@ -565,7 +565,7 @@ set_menu_entry() {
     row ok Menu 'Aurora Viewer (DLSS)'
 }
 dlss_installed() {
-    local dir=${AURORA_DLSS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/aurora-dlss}
+    local dir=${AURORA_DLSS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/cypher-dlss}
     compgen -G "$dir/libnvidia-ngx-dlss.so.*" >/dev/null && compgen -G "$dir/libsl_ngx*.so" >/dev/null
 }
 show_done() {

@@ -128,7 +128,7 @@ pub const GESTURE_TOOLS: &[ToolSpec] = &[
     ),
     change(
         PLAY,
-        "Play one gesture on your avatar, once, at the revision gesture_status gave, without activating it. Its animations and sounds reach everyone nearby and its lines are said in your name: a gesture with a chat line always asks the user, and a line the chat bar would run as a viewer command is refused. At most 64 steps, one assistant playback at a time, stopped after 120 seconds. Needs a client_request_id; done means started, not seen or heard: never play again after an unclear answer. Answers a playback_id.",
+        "Play one gesture on your avatar, once, at the revision gesture_status gave, without activating it. Its animations and sounds reach everyone nearby and its lines are said in your name: a line the chat bar would run as a viewer command is refused. At most 64 steps, one assistant playback at a time, stopped after 120 seconds. Needs a client_request_id; done means started, not seen or heard: never play again after an unclear answer. Answers a playback_id.",
         play_schema,
     ),
     change(

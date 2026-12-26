@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn the_title_counts_the_unread_ims_up_to_99_plus() {
-        let t = "Aurora Viewer 0.8 (Dev)";
+        let t = "Cypher Viewer 0.8 (Dev)";
         assert_eq!(titled(t, 3, false), t, "off by default");
         assert_eq!(titled(t, 0, true), t);
         assert_eq!(titled(t, 3, true), "(3) Aurora Viewer 0.8 (Dev)");

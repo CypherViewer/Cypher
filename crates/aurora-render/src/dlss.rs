@@ -30,7 +30,7 @@
 //! The viewer speaks only NVIDIA Streamline's public interface (`sl`:
 //! the names, values and layouts of Streamline's MIT-licensed headers),
 //! loaded at run time from a folder of the user's (`AURORA_DLSS_DIR`, else
-//! `$XDG_DATA_HOME/aurora-dlss` on Linux, `%LOCALAPPDATA%\aurora-dlss` on
+//! `$XDG_DATA_HOME/cypher-dlss` on Linux, `%LOCALAPPDATA%\cypher-dlss` on
 //! Windows). Nothing of NVIDIA's is linked into the viewer or shipped with
 //! it:
 //!
@@ -2736,8 +2736,8 @@ mod imp {
     }
 
     /// The folder the viewer creates for them when `AURORA_DLSS_DIR` names
-    /// none: `$XDG_DATA_HOME/aurora-dlss` (Linux) or
-    /// `%LOCALAPPDATA%\aurora-dlss` (Windows).
+    /// none: `$XDG_DATA_HOME/cypher-dlss` (Linux) or
+    /// `%LOCALAPPDATA%\cypher-dlss` (Windows).
     pub(crate) fn default_folder() -> Option<String> {
         #[cfg(target_os = "linux")]
         let data = std::env::var("XDG_DATA_HOME")
@@ -2746,7 +2746,7 @@ mod imp {
             .or_else(|| Some(format!("{}/.local/share", std::env::var("HOME").ok()?)))?;
         #[cfg(windows)]
         let data = std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty())?;
-        Some(std::path::Path::new(&data).join("aurora-dlss").to_string_lossy().into_owned())
+        Some(std::path::Path::new(&data).join("cypher-dlss").to_string_lossy().into_owned())
     }
 
     /// The jitter's sign given to DLSS: where the image moved, as FSR takes

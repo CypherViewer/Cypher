@@ -809,7 +809,7 @@ mod tests {
         let group = Uuid::from_u128(9);
         world.groups.groups.push(GroupMembership {
             id: group,
-            name: "Aurora Builders".into(),
+            name: "Cypher Builders".into(),
             insignia: Uuid::nil(),
             powers: GP_SESSION_JOIN,
             accept_notices: true,
@@ -962,7 +962,7 @@ mod tests {
     #[test]
     fn the_hover_button_activates_and_deactivates_a_group() {
         let mut world = crate::world::World::new(std::sync::Arc::new(crate::scene::avatar::AvatarLibrary::load()));
-        world.groups.groups.push(membership(G1, "Aurora Builders"));
+        world.groups.groups.push(membership(G1, "Cypher Builders"));
         world.groups.groups.push(membership(G2, "Night Owls"));
         world.groups.favorites.insert(G1);
         world.groups.active = G2;

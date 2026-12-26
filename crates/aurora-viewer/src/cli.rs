@@ -49,6 +49,8 @@ pub struct Cli {
     pub uninstall: bool,
     /// Enable MCP for this viewer session.
     pub mcp_api: bool,
+    /// Log in with the currently saved account, using the native credential store.
+    pub login_saved: bool,
     /// `--packaged`: what `AURORA_PACKAGED=1` says (`updater::packaged`),
     /// for the link entry a packaged viewer registers (`url_scheme.rs`): a
     /// link opened while Aurora is closed starts the executable, not the
@@ -126,6 +128,8 @@ fn parse(args: impl Iterator<Item = String>) -> Cli {
             cli.version = true;
         } else if a == "--mcp-api" {
             cli.mcp_api = true;
+        } else if a == "--login-saved" {
+            cli.login_saved = true;
         } else if a == "--uninstall" {
             cli.uninstall = true;
         } else if let Some(value) = a.strip_prefix("--language=") {
@@ -300,7 +304,7 @@ impl TitleParts<'_> {
 /// Viewer's `com.secondlife.indra.viewer` is shared by every viewer of its
 /// family, so Aurora does not take it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const DESKTOP_ID: &str = "aurora-viewer";
+pub const DESKTOP_ID: &str = "cypher-viewer";
 
 /// Window attributes with the [`DESKTOP_ID`] on Linux; elsewhere unchanged.
 pub fn with_desktop_id(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
