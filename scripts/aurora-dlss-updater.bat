@@ -1,7 +1,7 @@
-<# : Aurora-Viewer DLSS Compiler/Updater - batch part, the PowerShell script is below
+<# : Cypher DLSS Compiler/Updater - batch part, the PowerShell script is below
 @echo off
 setlocal
-title Aurora-Viewer DLSS Compiler/Updater
+title Cypher DLSS Compiler/Updater
 set "AURORA_SELF=%~f0"
 set "AURORA_ARGS=%*"
 set "PS=pwsh"
@@ -13,8 +13,8 @@ exit /b
 #>
 
 <#
-  Aurora-Viewer DLSS Compiler/Updater: installs and updates, in this .bat's
-  folder, Aurora Viewer built with NVIDIA DLSS. Published releases have no
+  Cypher DLSS Compiler/Updater: installs and updates, in this .bat's
+  folder, Cypher Viewer built with NVIDIA DLSS. Published releases have no
   DLSS: everyone builds their own. At launch it asks which version:
     Stable   the latest release (the newest vX.Y.Z tag on GitHub)
     Dev      the latest development version (main on GitHub): the newest
@@ -38,7 +38,7 @@ exit /b
 
   The folder, once installed:
     (this .bat)
-    Aurora Viewer (DLSS).lnk        starts the viewer
+    Cypher Viewer (DLSS).lnk        starts the viewer
     viewer\                         the installed viewer
     viewer-previous\                the version before, to go back
     build\                          source, cache and logs (15 to 25 GB,
@@ -68,7 +68,7 @@ $Demo = $argsText -match '\s[-/]Demo\s'
 $AskedChannel = if ($argsText -match '\s[-/]Dev\s') { 'dev' } elseif ($argsText -match '\s[-/]Stable\s') { 'stable' } else { $null }
 
 # --- Locations ---------------------------------------------------------------
-$repoUrl = 'https://github.com/Aurora-Viewer/Aurora-Viewer.git'
+$repoUrl = 'https://github.com/CypherViewer/Cypher.git'
 $dest = [IO.Path]::GetDirectoryName($env:AURORA_SELF).TrimEnd('\')
 $exeName = 'aurora-viewer.exe'
 $viewerDir = Join-Path $dest 'viewer'
@@ -77,10 +77,10 @@ $previousDir = Join-Path $dest $previousName
 # The two sides of an install while it swaps them (Complete-Swap).
 $newDir = Join-Path $dest 'viewer-update-new'
 $oldDir = Join-Path $dest 'viewer-update-old'
-$shortcutName = 'Aurora Viewer (DLSS).lnk'
+$shortcutName = 'Cypher Viewer (DLSS).lnk'
 $shortcutPath = Join-Path $dest $shortcutName
 # The shortcut's name before Stable and Dev, replaced at the next install.
-$oldShortcutPath = Join-Path $dest 'Aurora Viewer (main DLSS).lnk'
+$oldShortcutPath = Join-Path $dest 'Cypher Viewer (main DLSS).lnk'
 # A folder synced by OneDrive would upload 20 GB of build files to the cloud.
 $inOneDrive = [bool](@($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) | Where-Object {
         $_ -and ($dest + '\').StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
@@ -110,7 +110,7 @@ $ctx = @{
 }
 
 $readmeText = @'
-This folder is where Aurora Viewer gets built: source, cache and logs.
+This folder is where Cypher Viewer gets built: source, cache and logs.
 
 You can delete it to free the space (or run the .bat with -Clean): the
 installed viewer stays as it is, and the next update rebuilds everything,
@@ -305,9 +305,9 @@ function Split-Text([string]$Text, [int]$Width) {
     $lines
 }
 # The window's title follows the step and its percentage, live:
-# "Aurora-Viewer DLSS Compiler/Updater [4/5 Build - 42%]".
+# "Cypher DLSS Compiler/Updater [4/5 Build - 42%]".
 function Set-Title([string]$State) {
-    $title = 'Aurora-Viewer DLSS Compiler/Updater'
+    $title = 'Cypher DLSS Compiler/Updater'
     if ($State) { $title += " [$State]" }
     if ($Demo) { $title += ' - demo' }
     if ($title -eq $ctx.Title) { return }
@@ -921,7 +921,7 @@ function Set-Shortcut {
         $link.TargetPath = $exe
         $link.WorkingDirectory = $viewerDir
         $link.IconLocation = "$exe,0"
-        $link.Description = 'Aurora Viewer with NVIDIA DLSS'
+        $link.Description = 'Cypher Viewer with NVIDIA DLSS'
         $link.Save()
         if (Test-Path -LiteralPath $oldShortcutPath) { Remove-Item -LiteralPath $oldShortcutPath -Force -ErrorAction SilentlyContinue }
         return $true
@@ -983,7 +983,7 @@ function Show-News {
 # The last page: every step ticked.
 function Show-Done([TimeSpan]$Elapsed, [string]$Version, [string]$Ref, [bool]$HadViewer, [bool]$DlssFiles) {
     Enter-Step ($ctx.Steps.Count + 1)
-    $ctx.Summary = @("   $($G.ok) ", 'ok', "Aurora Viewer $Version installed", 'strong',
+    $ctx.Summary = @("   $($G.ok) ", 'ok', "Cypher Viewer $Version installed", 'strong',
         " $($G.mid) $Ref $($G.mid) $(Format-Human $Elapsed)", 'muted')
     Show-Card 'ok' $G.ok 'ok' "  Done in $(Format-Human $Elapsed)" 'strong'
     Show-Card 'ok' "   Aurora $Version $($G.mid) $Ref $($G.mid) DLSS" 'muted'
@@ -1008,7 +1008,7 @@ function Show-Failure([string]$Message) {
     $where = Get-StepTitle
     Set-Title $(if ($where) { "$where - stopped" } else { 'stopped' })
     Show-Header
-    $ctx.Summary = @("   $($G.ko) ", 'err', 'Aurora Viewer: stopped. ', 'strong', $Message, 'ink')
+    $ctx.Summary = @("   $($G.ko) ", 'err', 'Cypher Viewer: stopped. ', 'strong', $Message, 'ink')
     if ($ctx.Log) { $ctx.Summary += @("  Log: $($ctx.Log)", 'dim') }
     $lines = @(Split-Text $Message ((Get-Width) - 12))
     Show-Card 'err' $G.ko 'err' '  Stopped' 'strong'
@@ -1176,7 +1176,7 @@ function Invoke-Update {
         Show-Card 'ok' $G.ok 'ok' '  Build folder deleted' 'strong'
         Show-Card 'ok' '   The viewer is untouched; the next update rebuilds everything.' 'muted'
         Set-Title 'build folder deleted'
-        $ctx.Summary = @("   $($G.ok) ", 'ok', 'Aurora Viewer: build folder deleted.', 'strong')
+        $ctx.Summary = @("   $($G.ok) ", 'ok', 'Cypher Viewer: build folder deleted.', 'strong')
         $ctx.CanLaunch = $true
         return
     }
@@ -1270,7 +1270,7 @@ function Invoke-Update {
     $notesPath = Join-Path $viewerDir 'version.txt'
     if ($installed -and (Test-Path -LiteralPath $notesPath)) {
         $notes = @(Get-Content -LiteralPath $notesPath -Encoding UTF8)
-        $installedVersion = "$($notes | Select-Object -First 1)" -replace '^Aurora Viewer ', ''
+        $installedVersion = "$($notes | Select-Object -First 1)" -replace '^Cypher Viewer ', ''
         foreach ($line in $notes) {
             if ($line -match '^commit: ([0-9a-f]{40})$') { $installedSha = $Matches[1] }
         }
@@ -1325,11 +1325,11 @@ function Invoke-Update {
         if ($upToDate) {
             Show-Card 'ok' $G.ok 'ok' '  Up to date' 'strong' "  $($G.mid)  nothing to do" 'muted'
             Set-Title 'up to date'
-            $ctx.Summary = @("   $($G.ok) ", 'ok', 'Aurora Viewer is up to date', 'strong', " $($G.mid) $github", 'muted')
+            $ctx.Summary = @("   $($G.ok) ", 'ok', 'Cypher Viewer is up to date', 'strong', " $($G.mid) $github", 'muted')
         } else {
             Show-Card 'warn' '!' 'warn' '  An update is available' 'strong' "  $($G.mid)  double-click the .bat" 'muted'
             Set-Title 'update available'
-            $ctx.Summary = @('   ! ', 'warn', 'Aurora Viewer: an update is available', 'strong', " $($G.mid) $github", 'muted')
+            $ctx.Summary = @('   ! ', 'warn', 'Cypher Viewer: an update is available', 'strong', " $($G.mid) $github", 'muted')
         }
         return
     }
@@ -1457,7 +1457,7 @@ function Invoke-Update {
     if (-not $builtExe) { throw 'The build left no viewer: the installed viewer was not touched.' }
     # (in English, whatever the system's language)
     $reported = (& $builtExe --version --language=en | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not ($reported -match '^Aurora Viewer (\S+)$')) {
+    if ($LASTEXITCODE -ne 0 -or -not ($reported -match '^Cypher Viewer (\S+)$')) {
         throw "The built viewer gave no valid version ('$reported'): the installed viewer was not touched."
     }
     $newVersion = $Matches[1]
@@ -1475,7 +1475,7 @@ function Invoke-Update {
     }
     if (-not (Test-Path -LiteralPath (Join-Path $packageDir $exeName))) { throw 'The viewer package could not be prepared.' }
     @(
-        "Aurora Viewer $newVersion"
+        "Cypher Viewer $newVersion"
         "$(if ($ctx.Channel -eq 'dev') { 'main' } else { $ref }): $("$(git -C $srcDir log -1 --format='%h %s (%ci)')".Trim())"
         "channel: $($ctx.Channel)"
         "commit: $sha"
@@ -1665,7 +1665,7 @@ function Invoke-Demo {
     Show-Row 'ok' 'Shortcut' $shortcutName
     Wait-Spin 1500
     Show-Done ([TimeSpan]::FromMinutes(13.5)) $version $ref $true $false
-    $ctx.Summary = @("   $($G.ok) ", 'ok', 'Aurora Viewer demo finished', 'strong', " $($G.mid) nothing was changed", 'muted')
+    $ctx.Summary = @("   $($G.ok) ", 'ok', 'Cypher Viewer demo finished', 'strong', " $($G.mid) nothing was changed", 'muted')
     $ctx.CanLaunch = $true
 }
 

@@ -1,6 +1,6 @@
 # Security policy
 
-Thank you for helping keep Aurora Viewer and its users safe. If you think you
+Thank you for helping keep Cypher Viewer and its users safe. If you think you
 found a security problem, please tell us **privately** first, so that we can
 fix it before it is made public.
 
@@ -9,11 +9,11 @@ fix it before it is made public.
 Please do **not** open a public issue, pull request or feedback post for a
 vulnerability.
 
-- **Preferred:** GitHub's private reporting, on the
-  [Security tab](https://github.com/Aurora-Viewer/Aurora-Viewer/security/advisories/new)
-  of this repository ("Report a vulnerability"). Only the maintainers see it.
-- **By e-mail:** [contact@aurora-viewer.org](mailto:contact@aurora-viewer.org),
-  with "Security" in the subject.
+- Use the [Cypher repository's Security tab](https://github.com/CypherViewer/Cypher/security)
+  to check whether GitHub private vulnerability reporting is available.
+  If it is enabled, use "Report a vulnerability".
+- Otherwise contact a Cypher maintainer privately using their GitHub contact
+  information. Do not disclose sensitive information in a public issue.
 
 Helpful details:
 
@@ -25,19 +25,16 @@ Helpful details:
 
 ## What happens next
 
-- We confirm that we received the report and tell you how we will handle it.
-- We keep you informed while we work on the fix, and may ask you to check it.
-- The fix ships in a release. Once users have had the chance to update, we
-  publish the details (a GitHub security advisory when it fits) and credit you
-  by the name you choose, or not at all if you prefer.
+The maintainers can review a private report, work with the reporter to
+verify it, and coordinate publication of any fix and advisory.
 
 Please give us a reasonable time to release a fix before you publish anything.
 
 ## Supported versions
 
-Only the **latest release** receives security fixes: the viewer updates itself
-from the [releases](https://github.com/Aurora-Viewer/Aurora-Viewer/releases)
-of this repository. Development builds of `main` are fixed through `main`.
+Published Cypher builds are listed in
+[this repository's releases](https://github.com/CypherViewer/Cypher/releases).
+Development builds can use the latest changes from `main`.
 
 ## Scope
 
@@ -52,7 +49,7 @@ Out of scope, please report them to their owners:
 
 - Second Life itself (the grid, its servers, its websites, accounts): Linden
   Lab;
-- other viewers, including the ones Aurora ports code from: their own
+- other viewers, including the upstream projects Cypher incorporates or ports code from: their own
   projects;
 - the third-party services and websites the viewer opens on your request.
 

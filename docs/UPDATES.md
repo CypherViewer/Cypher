@@ -1,5 +1,12 @@
 # Package updates
 
+Cypher uses its own GitHub release channel at
+[CypherViewer/Cypher](https://github.com/CypherViewer/Cypher/releases).
+Cypher verifies release packages using its own Ed25519 public signing
+keys. The Release workflow requires matching secrets before it can
+publish signed packages. The initial release uses the same update channel
+and installation directory as subsequent releases.
+
 The viewer queries the public releases in the background and shows the login
 screen immediately. Its button stays disabled during the initial check
 (eight seconds at most), then if the update is required. The reason is
@@ -16,7 +23,7 @@ a grey veil. A required offer shows only Quit and Update; neither Esc nor a
 click outside can close it. The login button stays disabled as long as this
 update is required.
 
-**Grace period** ([#3014](https://github.com/Aurora-Viewer/Aurora-Viewer/issues/3014)).
+**Grace period** (inherited from [Aurora issue #3014](https://github.com/Aurora-Viewer/Aurora-Viewer/issues/3014)).
 Below a new minimum version, the viewer may still log in for the release's
 grace period: 12 hours unless the policy says otherwise (`grace_hours`).
 It counts from the first time this installation sees that minimum (saved in
@@ -29,7 +36,7 @@ cut. The Legacy Viewer blocks at once, as a release with `grace_hours: 0`
 does.
 
 The modes take up the choices of the Legacy Viewer's `UpdaterServiceSetting`:
-required only, ask, download automatically. Aurora chooses "Ask before
+required only, ask, download automatically. Cypher chooses "Ask before
 downloading" by default, to meet the request for an offer at launch;
 The Legacy Viewer chooses 0. The automatic mode prepares the files and waits for
 the user's agreement before quitting and restarting their session.
@@ -66,9 +73,9 @@ main a few days before a stable version, to catch crashes before everyone.
 - **Retention.** `scripts/nightly-prune.ps1` keeps the ten newest betas and
   deletes the older ones with their tags; stable releases and other
   pre-releases are never touched.
-- **What follows the channel.** The Stable channel, the website and the
-  login news read stable releases only (GitHub's pre-release flag must
-  agree with the version: a stable number marked pre-release is skipped).
+- **What follows the channel.** The Stable channel reads stable releases
+  only (GitHub's pre-release flag must agree with the version: a stable
+  number marked pre-release is skipped).
   A beta build keeps checking for updates; a development build (Git
   distance after the tag) never does.
 - **Back to Stable.** The installed beta stays until a stable version newer
@@ -94,7 +101,10 @@ tried locally with `scripts/test-update.ps1 -Beta` (`--beta` for
 
 The Release workflow publishes together:
 
-- `Aurora-Viewer-vX.Y.Z-windows-x64.zip`, with a single root folder of that name;
+- `Cypher-Setup.exe`, the Windows installer;
+- `Cypher-Viewer-vX.Y.Z-windows-x64.zip`, with a single root folder of that name,
+  containing `cypher-viewer.exe`, `cypher-mcp.exe`, `tailslide.exe`, license notices
+  and the [local help guides](QUICKSTART.md);
 - its `.zip.sha256` file, in the format `hash  zip-name`, and the file's
   signature, `.zip.sha256.sig` ([signed updates](#signed-updates));
 - `aurora-update-policy.json` and its signature,
@@ -102,15 +112,17 @@ The Release workflow publishes together:
   `minimum_supported_version`, `cache_invalidation_before` and
   `settings_reset_before`: `null` or a stable SemVer version ≤ X.Y.Z;
   optionally `grace_hours`, 0 to 72 (absent: 12, above);
-- `Aurora-Viewer-vX.Y.Z-windows-x64-symbols.zip` and its `.zip.sha256`: the
+- `Cypher-Viewer-vX.Y.Z-windows-x64-symbols.zip` and its `.zip.sha256`: the
   exe's crash symbols ([crash reports](BUG_REPORTING.md#crash-symbols)),
   never downloaded by the viewer, which looks for the package's exact name;
-- then `Aurora-Viewer-vX.Y.Z-linux-x64.tar.gz`, its `.tar.gz.sha256` and
+- then `Cypher-Viewer-vX.Y.Z-linux-x64.tar.gz`, its `.tar.gz.sha256` and
   `.tar.gz.sha256.sig`,
   built on Ubuntu 24.04 by a second job and added once the release exists:
   a failed Linux build leaves the Windows release published. The tarball's
   single root folder, of that name, holds the viewer (`aurora-viewer`), its
-  desktop entry and icon, with the executable bit kept.
+  desktop entry and icon, with the executable bit kept;
+- `Cypher-Viewer-vX.Y.Z-macos-arm64.dmg`, containing `Cypher Viewer.app`,
+  its checksum and signature.
 
 The viewer installs the package of its system, named after the release tag:
 the ZIP on Windows, the tar.gz on Linux. The format is read from the asset's
@@ -152,12 +164,12 @@ A tag created by hand without this line uses the thresholds of the versioned
 file. To also keep the choices made earlier in the tools, use an annotated
 tag with this line (or copy the thresholds into the versioned file).
 The interface announces separately what happens to the cache and to the
-settings, both before the download and before "Install and restart Aurora".
+settings, both before the download and before "Install and restart Cypher".
 
 A release without a valid signature is not offered at all (below). macOS
 remains out of scope: its application bundle is signed
 and replaced as a whole. The current ZIP is kept: Velopack was studied, but
-its chain of packages and installers is not that of the Aurora releases.
+its chain of packages and installers is not that of the Cypher releases.
 
 ## Signed updates
 
@@ -197,11 +209,8 @@ and its `.sha256` file. So the viewer trusts neither on their own
   changes the release files tries the script on a key of its own (the
   Linux job's dry run).
 
-The releases published before the signatures carry none; a viewer of an
-earlier version still installs any package whose `.sha256` matches, until
-it has updated once. From the first signed version on, an unsigned release
-is never offered: only the releases above the installed version are looked
-at, and all of them are signed.
+Cypher requires a valid signature before offering a release. With an
+empty set of trusted public keys, release checks are disabled.
 
 ### Setting up the key
 
@@ -245,17 +254,14 @@ the release notes.
 
 ## Code signing
 
-The Windows exe can be signed by [SignPath](https://signpath.io), with the
-certificate of the [SignPath Foundation](https://signpath.org), free for
-open source projects. A signed exe is what antivirus software (Norton,
-Defender) and SmartScreen trust; an unsigned one may be blocked or
-quarantined. The publisher Windows shows is "SignPath Foundation". The
-policy page is <https://aurora-viewer.org/code-signing/> (website
-repository, `code-signing/`).
+The inherited Windows build supports code signing through
+[SignPath](https://signpath.io). A Cypher-specific SignPath project and
+approved signing configuration are needed before enabling this workflow.
+An unsigned executable may be flagged by antivirus software or SmartScreen.
 
 Two workflows sign, both through the composite action
-`.github/actions/signpath-sign` (the SignPath project `Aurora-Viewer`, the
-artifact configuration `initial` of
+`.github/actions/signpath-sign` (the project slug and the artifact
+configuration `initial` of
 [`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml)):
 
 - **Sign test** (`sign-test.yml`), run by hand from the Actions tab on any
@@ -278,9 +284,7 @@ artifact configuration `initial` of
   3. the signed exe replaces the built one: its signature must be one
      Windows trusts, and `scripts/verify-version.ps1` runs again on it;
   4. the package, its `.sha256` and the release are made from the signed
-     exe, and the release notes start with the code signing line and the
-     policy link (the SignPath Foundation's terms ask for it on the
-     download pages).
+     exe, and the release notes include the code signing attribution.
 
   A refused or expired request fails the run before anything is published:
   tag again after fixing it. Betas (tags with a pre-release part, the
@@ -296,14 +300,15 @@ SignPath leaves to their own maintainers.
 
 What only a maintainer can do, never an agent (accounts, tokens):
 
-1. In SignPath (the open source subscription is granted): the project
-   `Aurora-Viewer` linked to the trusted build system **GitHub.com**, the
-   artifact configuration `initial` replaced by the content of
+1. Obtain SignPath approval for Cypher and create a Cypher project linked
+   to the trusted build system **GitHub.com**. Configure the project's slug
+   in `.github/actions/signpath-sign/action.yml` and the artifact
+   configuration `initial` with the content of
    `.signpath/artifact-configuration.xml` (a zip with the exe at its root:
    GitHub hands its artifacts over as zips), and the CI user as a
    submitter of `test-signing` and `release-signing`. Both policies
    require the trusted build system; `release-signing` also uses the
-   approval process, with the approvers of the policy page.
+   approval process, with the configured approvers.
 2. In GitHub, Settings › Secrets and variables › Actions:
    - secret `SIGNPATH_API_TOKEN`: the CI user's API token (Regenerate token
      in SignPath, pasted straight into GitHub);
@@ -328,7 +333,8 @@ exceeding the size limits, in the ZIP as in the tar.gz; the tar.gz accepts
 only regular files and folders, never a link, a device node or a sparse
 file, and keeps the permission bits of the archive without setuid. The
 staging is done next to the installation, on the same volume. Only the
-package's own entries are replaced (the viewer, `assets`, the notices,
+package's own entries are replaced (the viewer, Windows MCP sidecar, offline compiler, help guides,
+`assets`, the notices,
 `aurora-install.json`): whatever else the folder holds, a shortcut or the
 user's notes, stays where it is. A folder without `aurora-install.json`
 (the viewer copied alone, onto the Desktop for example) has only the

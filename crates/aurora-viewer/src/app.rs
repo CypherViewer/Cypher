@@ -1650,6 +1650,7 @@ pub struct App {
     /// The scripts an earlier session left unsaved (app/script_recovery.rs).
     script_recovery: script_recovery::Recovery,
     demo_script_sources: std::collections::HashMap<aurora_net::scripts::ScriptTarget, String>,
+    demo_script_compiles: std::collections::VecDeque<scripts::PendingDemoCompile>,
     demo_script_experiences: std::collections::HashMap<aurora_net::scripts::ScriptTarget, uuid::Uuid>,
     inventory_images: inventory_thumbnail::ImageJobs,
     /// The outfit's auto portrait or square photo mode under way.
@@ -3132,6 +3133,7 @@ impl App {
             script_editors: Default::default(),
             script_recovery: Default::default(),
             demo_script_sources: Default::default(),
+            demo_script_compiles: Default::default(),
             demo_script_experiences: Default::default(),
             inventory_images: Default::default(),
             outfit_portrait: None,
@@ -4614,6 +4616,7 @@ impl App {
         // the editor sync's server ends with the session
         self.editor_sync.stop();
         self.demo_script_sources.clear();
+        self.demo_script_compiles.clear();
         self.hud_drag = None;
         self.media.clear();
         self.media.openid.clear();
@@ -26150,7 +26153,6 @@ impl ApplicationHandler for App {
                 if matches!(
                     mode.as_str(),
                     "cards"
-                        | "news"
                         | "cards1"
                         | "cards2"
                         | "cards8"
@@ -26204,8 +26206,6 @@ impl ApplicationHandler for App {
                         })
                         .collect();
                     self.login_form.accounts_loaded = true;
-                    // `news`: the three cards with "All news" open
-                    self.login_form.show_info = mode == "news";
                     // AURORA_DEMO_LOGIN_FAVORITES: stored favourites for two of them
                     if let Some(favorites) = crate::login_favorites::demo() {
                         let uri = self.settings.login_uri();

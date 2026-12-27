@@ -1,4 +1,4 @@
-"""Install Aurora LiveMesh into the user's Maya scripts folder (run by
+"""Install Cypher LiveMesh into the user's Maya scripts folder (run by
 install.mel). Nothing outside the user's own Maya preferences is written."""
 
 import os
@@ -6,7 +6,7 @@ import shutil
 import sys
 
 PACKAGE = "aurora_live_maya"
-SHELF = "Aurora"
+SHELF = "Cypher"
 COMMAND = "import aurora_live_maya\naurora_live_maya.show()"
 
 
@@ -15,7 +15,7 @@ def install(folder):
 
     source = os.path.join(folder, PACKAGE)
     if not os.path.isfile(os.path.join(source, "__init__.py")):
-        cmds.confirmDialog(title="Aurora LiveMesh", message="Extract the whole ZIP, then drag install.mel again.")
+        cmds.confirmDialog(title="Cypher LiveMesh", message="Extract the whole ZIP, then drag install.mel again.")
         return
     scripts = cmds.internalVar(userScriptDir=True)
     target = os.path.join(scripts, PACKAGE)
@@ -38,7 +38,7 @@ def install(folder):
     _shelf_button(cmds, mel)
     import aurora_live_maya
     aurora_live_maya.show()
-    cmds.inViewMessage(assistMessage="Aurora LiveMesh {} installed".format(aurora_live_maya.VERSION),
+    cmds.inViewMessage(assistMessage="Cypher LiveMesh {} installed".format(aurora_live_maya.VERSION),
                        position="topCenter", fade=True)
 
 
@@ -61,4 +61,4 @@ def _shelf_button(cmds, mel):
         if cmds.shelfButton(button, exists=True) and cmds.shelfButton(button, query=True, label=True) == "LiveMesh":
             cmds.deleteUI(button)
     cmds.shelfButton(parent=top + "|" + SHELF, label="LiveMesh", imageOverlayLabel="Live", image="pythonFamily.png",
-                     annotation="Aurora LiveMesh", sourceType="python", command=COMMAND)
+                     annotation="Cypher LiveMesh", sourceType="python", command=COMMAND)

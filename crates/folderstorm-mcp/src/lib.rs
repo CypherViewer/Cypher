@@ -11,3 +11,5 @@ pub mod diagnose;
 pub mod host;
 pub mod jsonrpc;
 pub mod routing;
+
+pub use folderstorm_mcp_bridge::tailslide;

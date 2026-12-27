@@ -14,11 +14,9 @@ $staging = Join-Path $Out ('cypher-installer-' + [Guid]::NewGuid().ToString('N')
 $payload = Join-Path $staging 'package'
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
-    & (Join-Path $PSScriptRoot 'package.ps1') -Exe $ViewerExe -Out $payload -Source $source
+    & (Join-Path $PSScriptRoot 'package.ps1') -Exe $ViewerExe -Out $payload -Source $source -McpExe $McpExe
     $original = Join-Path $payload ([IO.Path]::GetFileName($ViewerExe))
     if ([IO.Path]::GetFileName($original) -ne 'cypher-viewer.exe') { Rename-Item -LiteralPath $original -NewName 'cypher-viewer.exe' }
-    Copy-Item -LiteralPath $McpExe -Destination (Join-Path $payload 'cypher-mcp.exe')
-    Copy-Item -LiteralPath (Join-Path $source 'THIRD-PARTY-LICENSES.md') -Destination $payload
     $zip = Join-Path $staging 'Cypher-payload.zip'
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -CompressionLevel Optimal
     $installer = Join-Path $Out 'Cypher-Setup.exe'

@@ -1,4 +1,4 @@
-﻿# Aurora Tools: the menu actions — viewers, demo, agents' tasks, disk, logs,
+﻿# Cypher Tools: the menu actions — viewers, demo, agents' tasks, disk, logs,
 # shortcut (dot-sourced by aurora-tools.ps1).
 
 # The viewer's executable in a build folder.
@@ -293,10 +293,10 @@ function Invoke-MacShortcut {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $launcher = Join-Path $repo 'aurora-tools.sh'
     $desktop = Join-Path $HOME 'Desktop'
-    if (-not (Read-YesNo 'Create "Aurora Tools" and "Aurora PR" on the Desktop?')) { return }
+    if (-not (Read-YesNo 'Create "Cypher Tools" and "Cypher PR" on the Desktop?')) { return }
     $links = @(
-        @{ Name = 'Aurora Tools'; Arguments = '' }
-        @{ Name = 'Aurora PR'; Arguments = ' -Action prs' }
+        @{ Name = 'Cypher Tools'; Arguments = '' }
+        @{ Name = 'Cypher PR'; Arguments = ' -Action prs' }
     )
     foreach ($l in $links) {
         $file = Join-Path $desktop "$($l.Name).command"
@@ -315,18 +315,18 @@ function Invoke-MacShortcut {
 function Invoke-LinuxShortcut {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $launcher = Join-Path $repo 'aurora-tools.sh'
-    $icon = Join-Path $repo 'assets/branding/aurora-logo.svg'
+    $icon = Join-Path $repo 'assets/branding/cypher-icon-white.svg'
     $data = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
     $desktop = if (Get-Command xdg-user-dir -ErrorAction SilentlyContinue) { xdg-user-dir DESKTOP } else { Join-Path $HOME 'Desktop' }
-    if (-not (Read-YesNo 'Create "Aurora Tools" and "Aurora PR" on the Desktop and in the applications menu?')) { return }
+    if (-not (Read-YesNo 'Create "Cypher Tools" and "Cypher PR" on the Desktop and in the applications menu?')) { return }
     $places = @(
         @{ Name = 'Applications menu'; Dir = Join-Path $data 'applications' }
         # a desktop-less setup has HOME as its Desktop: no icons to put there
         if ($desktop -and $desktop.TrimEnd('/') -ne $HOME.TrimEnd('/')) { @{ Name = 'Desktop'; Dir = $desktop } }
     )
     $links = @(
-        @{ File = 'aurora-tools.desktop'; Name = 'Aurora Tools'; Arguments = ''; Description = 'Aurora Viewer development tools' }
-        @{ File = 'aurora-pr.desktop'; Name = 'Aurora PR'; Arguments = '-Action prs'; Description = 'Aurora Viewer PR tracking, live' }
+        @{ File = 'aurora-tools.desktop'; Name = 'Cypher Tools'; Arguments = ''; Description = 'Cypher Viewer development tools' }
+        @{ File = 'aurora-pr.desktop'; Name = 'Cypher PR'; Arguments = '-Action prs'; Description = 'Cypher Viewer PR tracking, live' }
     )
     foreach ($pl in $places) {
         New-Item -ItemType Directory -Force -Path $pl.Dir -ErrorAction Stop | Out-Null
@@ -342,21 +342,21 @@ function Invoke-LinuxShortcut {
 }
 
 function Invoke-Shortcut {
-    Write-Title 'Shortcuts to the Aurora tools'
+    Write-Title 'Shortcuts to the Cypher tools'
     if ($IsMacOS) { Invoke-MacShortcut; return }
     if ($IsLinux) { Invoke-LinuxShortcut; return }
     $target = Join-Path $Paths.Repo 'aurora-tools.cmd'
-    $icon = Join-Path $Paths.Repo 'assets\branding\aurora.ico'
+    $icon = Join-Path $Paths.Repo 'assets\branding\cypher.ico'
     $places = @(
         @{ Name = 'Desktop'; Dir = [Environment]::GetFolderPath('Desktop') }
         @{ Name = 'Start menu'; Dir = [Environment]::GetFolderPath('Programs') }
     )
-    # "Aurora PR" opens the PR panel straight away (to keep in a corner)
+    # "Cypher PR" opens the PR panel straight away (to keep in a corner)
     $links = @(
-        @{ Name = 'Aurora Tools'; Arguments = ''; Description = 'Aurora Viewer development tools' }
-        @{ Name = 'Aurora PR'; Arguments = '-Action prs'; Description = 'Aurora Viewer PR tracking, live' }
+        @{ Name = 'Cypher Tools'; Arguments = ''; Description = 'Cypher Viewer development tools' }
+        @{ Name = 'Cypher PR'; Arguments = '-Action prs'; Description = 'Cypher Viewer PR tracking, live' }
     )
-    if (-not (Read-YesNo 'Create "Aurora Tools" and "Aurora PR" on the Desktop and in the Start menu?')) { return }
+    if (-not (Read-YesNo 'Create "Cypher Tools" and "Cypher PR" on the Desktop and in the Start menu?')) { return }
     $shell = New-Object -ComObject WScript.Shell
     foreach ($pl in $places) {
         foreach ($l in $links) {

@@ -1,5 +1,5 @@
-"""Aurora LiveMesh for Maya: preview rigged and static mesh edits live in
-Aurora Viewer, without saving or uploading. Maya 2022 and later (Python 3).
+"""Cypher LiveMesh for Maya: preview rigged and static mesh edits live in
+Cypher Viewer, without saving or uploading. Maya 2022 and later (Python 3).
 
 Open the window with:
 

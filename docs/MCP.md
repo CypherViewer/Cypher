@@ -1,0 +1,85 @@
+# Cypher MCP help
+
+Cypher uses a local stdio MCP server (`cypher-mcp`) that discovers the authenticated native viewer bridge on loopback. The server's `tools/list` method is the authoritative source for the installed version's tool descriptions and JSON schemas. Agent clients normally read those schemas automatically.
+
+See the [quick-start](QUICKSTART.md) for installation, Codex setup and basic usage, and [Tailslide help](TAILSLIDE.md) for offline LSL compilation.
+
+## Capability groups
+
+| Area | Representative MCP tools |
+| --- | --- |
+| Viewer lifecycle and routing | `viewer_launch`, `viewer_status`, `viewer_list`, `viewer_select`, `viewer_shutdown` |
+| Inventory | `inventory_search`, `inventory_list_folder`, `inventory_get_many`, `inventory_create_item`, `inventory_create_folder`, `inventory_rename`, `inventory_move`, `inventory_copy`, `inventory_link`, `inventory_trash`, `inventory_restore` |
+| Batch work and operation receipts | `inventory_preview_batch_rename`, `inventory_preview_batch_move`, `inventory_execute_plan`, `assistant_operation_status`, `assistant_operation_cancel` |
+| Appearance | `outfits_list`, `outfit_wear`, `items_wear`, `items_take_off`, `worn_items`, `wait_for_bake` |
+| Camera, poses and gestures | `camera_get`, `camera_preset`, `camera_shot`, `camera_snapshot`, `camera_reset`, `pose_start`, `pose_update`, `pose_save`, `gesture_play` |
+| World and navigation | `world_location`, `world_parcel`, `world_nearby_objects`, `world_nearby_avatars`, `navigation_move_to`, `navigation_flying_set`, `navigation_teleport`, `navigation_status`, `navigation_stop` |
+| Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
+| Contents and next-owner permissions | `object_contents_list`, `object_contents_put`, `object_contents_rename`, `object_contents_remove`, `inventory_permissions_get`, `inventory_next_owner_set`, `build_object_next_owner_set` |
+| Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
+| Offline script compiler | `lsl_compile` |
+| In-world script testing | `script_debug_poll`, `object_touch`, `object_dialog_list`, `object_dialog_reply`, `object_channel_send`, `script_test_begin`, `script_test_status`, `script_test_stop` |
+| Uploads | `inventory_upload_preview`, `inventory_upload_execute`, `inventory_upload_status`, `inventory_upload_cancel`, `inventory_upload_mesh_preview`, `inventory_upload_mesh_review`, `inventory_snapshot_upload` |
+| Session host | `host_characters`, `host_activate`, `host_background_mode`, `host_open_login`, `host_monitor`, `host_restart`, `host_logout`, `host_stop_managing` |
+
+The session-host tools require a compatible running session host. The standalone Windows viewer and sidecar support selecting among discoverable viewer processes, while multi-avatar session-host management and remote avatar viewing are future integration work.
+
+## Example tool calls
+
+These examples use the MCP tool name followed by its JSON arguments. In a client such as Codex, describe the task to the agent, or use the client's tool interface.
+
+| Tool | Arguments |
+| --- | --- |
+| `viewer_launch` | `{"demo":true}` |
+| `viewer_list` | `{}` |
+| `viewer_status` | `{}` |
+| `inventory_search` | `{"query":"lamp","limit":20}` |
+| `inventory_list_folder` | `{}` |
+| `world_location` | `{}` |
+| `camera_preset` | `{"preset":"full_body"}` |
+| `camera_snapshot` | `{"max_edge":1024,"format":"png"}` |
+| `camera_reset` | `{}` |
+| `viewer_shutdown` | `{}` |
+
+### Build, deploy and test an object
+
+1. Call `world_location` and `world_parcel` to find the avatar and suitable build land. Use explicit region coordinates and a fresh `client_request_id` with `build_rez_primitive`. The following is an example shape and coordinate format; choose a real permitted position close to the avatar.
+
+   ```json
+   {"shape":"cube","position":[128,128,25],"rotation":[0,0,0,1],"scale":[1,1,1],"client_request_id":"build-lamp-01"}
+   ```
+
+2. Inspect the operation result and candidate object IDs, verify which object was created, and record the selection with `object_rez_identify`. Read `build_object_get` for a current revision before making transform, surface or material changes.
+3. Compile the LSL source locally with `lsl_compile`. For a new script, use the inventory creation tools and `object_contents_put` with the target's fresh contents snapshot. Read `object_script_get`, then pass the current snapshot/hash and source to `object_script_preview` and `object_script_save_compile` using the live tool schema. Verify both source-save and compile results. A successful source save alone does not prove compilation succeeded.
+4. Verify running state with `object_script_status`. Use `script_debug_poll` to establish an output cursor, then exercise the object with `object_touch` or `object_channel_send`. Use `script_test_begin` and `script_test_status` for repeatable in-world tests. A `camera_snapshot` or `build_object_get` can verify the final visible result.
+
+### Recover from failures
+
+- Use returned object and inventory UUIDs, because names can be duplicated. Read fresh revisions and snapshots before changes that require them.
+- For operations requiring a `client_request_id`, generate a new ID per intended operation. After an ambiguous result, consult the relevant status tool with the original ID rather than submitting the operation again. Rez, take, paid uploads and public actions have real effects.
+- If the viewer logs out or changes accounts, bound calls return `session_changed`. Call `viewer_status` again and inspect the new session before continuing. If several viewers are running, call `viewer_list` then use `viewer_select` with one `pid`, `profile` or `viewer_session` from its results.
+- On an `unsupported` result, check the installed viewer and sidecar versions. Keep the executables from the same release together.
+
+## Debug the MCP transport
+
+`cypher-mcp --help` shows its supported command-line arguments. `--diagnose` tests discovery and the running viewer. `--profile main`, `--viewer-pid <pid>` and `--discovery <directory>` allow explicit selection when troubleshooting. Do not use profile and PID selectors together.
+
+The discovery folder defaults to the Cypher settings folder (Windows `%APPDATA%\Cypher\CypherViewer\config`). `CYPHER_MCP_DISCOVERY` explicitly selects a separate discovery directory. Both the viewer and server must use the same override. The viewer writes per-process `cypher-mcp-<pid>.json` files with connection authentication data; keep these local and private.
+
+A minimal PowerShell protocol smoke test lists the available tools without connecting to the grid or starting a viewer:
+
+```powershell
+$cypherMcp = Join-Path $env:LOCALAPPDATA 'Programs\Cypher\cypher-mcp.exe'
+@(
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"Cypher smoke test","version":"1"}}}'
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+) | & $cypherMcp
+```
+
+## Initial release limits
+
+- Native object, inventory and asset permission checks, land permissions and grid restrictions apply. MCP execution itself does not use an interactive per-call approval prompt. Paid uploads require an available configured allowance.
+- Inventory trash and restore are supported. Permanent inventory deletion, purge and emptying Trash are excluded from MCP. Removing an item's contents from an object can be permanent.
+- The offline demo and local compiler are useful development tools. Simulation does not prove a script works in the grid's runtime. Validate products in-world under the relevant permissions, events and regional conditions.
+- MCP currently focuses on the tools listed above. Features not exposed by a native MCP tool, full headless operation, and viewing another running avatar's live session remain areas for future development.

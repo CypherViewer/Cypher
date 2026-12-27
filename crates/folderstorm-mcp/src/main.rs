@@ -2,6 +2,8 @@
 //! `--diagnose` for a one-shot connection check. Logs go to stderr so that
 //! stdout carries the protocol only; the token is never printed.
 
+mod launch;
+
 use folderstorm_mcp::connect::{Scope, Viewer};
 use folderstorm_mcp::host::Host;
 use folderstorm_mcp::jsonrpc::{Backend, MAX_LINE, Server};
@@ -80,6 +82,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
 struct Live {
     viewer: Viewer,
     host: Host,
+    launcher: launch::Launcher,
+    scope: Scope,
+    dir: Option<PathBuf>,
 }
 
 impl Backend for Live {
@@ -87,6 +92,8 @@ impl Backend for Live {
         match tool {
             "viewer_list" => self.viewer.list(),
             "viewer_select" => self.viewer.select(&arguments),
+            "viewer_launch" => self.launcher.launch(&self.viewer, &self.scope, self.dir.as_deref(), &arguments),
+            "lsl_compile" => folderstorm_mcp::tailslide::check(arguments),
             _ if tool.starts_with("host_") => self.host.call(tool, arguments),
             _ => self.viewer.call(tool, arguments),
         }
@@ -125,8 +132,11 @@ fn main() {
     }
     let scope = args.scope();
     let mut server = Server::new(Live {
-        viewer: Viewer::scoped(dir.clone(), scope),
-        host: Host::new(dir),
+        viewer: Viewer::scoped(dir.clone(), scope.clone()),
+        host: Host::new(dir.clone()),
+        launcher: launch::Launcher::default(),
+        scope,
+        dir,
     });
     let stdin = std::io::stdin();
     let mut input = stdin.lock();

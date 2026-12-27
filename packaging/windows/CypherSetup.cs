@@ -9,7 +9,7 @@ internal static class CypherSetup
     [STAThread]
     private static int Main(string[] args)
     {
-        bool test = args.Length == 2 && args[0] == "--test-install";
+        bool test = (args.Length == 2 || (args.Length == 4 && args[2] == "--codex-home")) && args[0] == "--test-install";
         if (args.Length != 0 && !test) return 2;
         if (!test && MessageBox.Show("Install Cypher Viewer and its local MCP sidecar?", "Cypher Viewer Setup",
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 1;
@@ -24,7 +24,11 @@ internal static class CypherSetup
             Extract("Cypher.payload.zip", payload);
             Extract("Cypher.install.ps1", script);
             string arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(script) + " -Payload " + Quote(payload);
-            if (test) arguments += " -InstallDir " + Quote(Path.GetFullPath(args[1])) + " -NoShortcuts -NoLaunch";
+            if (test) {
+                arguments += " -InstallDir " + Quote(Path.GetFullPath(args[1])) + " -NoShortcuts -NoLaunch";
+                if (args.Length == 4) arguments += " -CodexHome " + Quote(Path.GetFullPath(args[3]));
+                else arguments += " -SkipCodexRegistration";
+            }
             var start = new ProcessStartInfo("powershell.exe", arguments) {
                 UseShellExecute = false,
                 CreateNoWindow = test,

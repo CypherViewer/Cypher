@@ -87,7 +87,7 @@ def _preflight(rig, names, driven):
     if any(name in rig.data.bones for name in names):
         raise ValueError("Pose control names are already used; keep the existing rig unchanged")
     if any(rig.pose.bones[name].constraints for name in driven):
-        raise ValueError("These joints already have constraints; use a simple SL rig for Aurora pose controls")
+        raise ValueError("These joints already have constraints; use a simple SL rig for Cypher pose controls")
 
 
 def _bone(rig, name, head, size, kind, parent=None):

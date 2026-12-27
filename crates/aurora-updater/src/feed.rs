@@ -9,9 +9,9 @@ use semver::Version;
 use serde::Deserialize;
 use std::time::Duration;
 
-pub const RELEASES: &str = "https://api.github.com/repos/Aurora-Viewer/Aurora-Viewer/releases?per_page=100";
-pub const RELEASE_PAGE: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/releases";
-const DOWNLOADS: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download";
+pub const RELEASES: &str = "https://api.github.com/repos/CypherViewer/Cypher/releases?per_page=100";
+pub const RELEASE_PAGE: &str = "https://github.com/CypherViewer/Cypher/releases";
+const DOWNLOADS: &str = "https://github.com/CypherViewer/Cypher/releases/download";
 pub const POLICY: &str = "aurora-update-policy.json";
 pub const MAX_ARCHIVE: u64 = 2 * 1024 * 1024 * 1024;
 /// How long an installation below a new minimum may still sign in, when
@@ -52,6 +52,8 @@ pub fn is_beta(v: &Version) -> bool {
 pub struct Source {
     url: String,
     loopback: bool,
+    /// Exact upstream asset permitted for a hash-pinned dependency download.
+    pinned_asset: Option<String>,
     /// The release list last read and its ETag, shared by the clones: the
     /// next check asks GitHub whether it changed (`If-None-Match`). A "304
     /// Not Modified" answer is a few bytes and does not count against the 60
@@ -93,6 +95,7 @@ impl Default for Source {
         Self {
             url: RELEASES.into(),
             loopback: false,
+            pinned_asset: None,
             list: Default::default(),
             keys: signature::release_keys().into(),
             signed: Default::default(),
@@ -112,6 +115,7 @@ impl Source {
         Ok(Self {
             url: url.into(),
             loopback: true,
+            pinned_asset: None,
             list: Default::default(),
             keys: std::sync::Arc::new([]),
             signed: Default::default(),
@@ -143,6 +147,26 @@ impl Source {
                 "untrusted update URL"
             );
         }
+        if let Some(pinned) = &self.pinned_asset {
+            ensure!(
+                url.as_str() == pinned
+                    || matches!(
+                        url.host_str(),
+                        Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+                    ),
+                "URL outside pinned dependency download"
+            );
+        } else if !self.loopback {
+            let expected = match url.host_str() {
+                Some("github.com") => Some("/CypherViewer/Cypher/"),
+                Some("api.github.com") => Some("/repos/CypherViewer/Cypher/"),
+                _ => None,
+            };
+            ensure!(
+                expected.is_none_or(|path| url.path().starts_with(path)),
+                "update URL outside Cypher repository"
+            );
+        }
         Ok(())
     }
 
@@ -155,6 +179,23 @@ impl Source {
         } else {
             Ok(format!("{DOWNLOADS}/{path}"))
         }
+    }
+
+    /// The media and FFmpeg packs inherited from Aurora are pinned by their
+    /// compiled SHA-256 digests. Permit only the exact upstream release asset
+    /// and GitHub's asset CDN; this source cannot check viewer updates.
+    pub(crate) fn pinned_pack(&self, tag: &str, name: &str) -> Result<(Self, String)> {
+        if self.loopback {
+            return Ok((self.clone(), self.asset_url(tag, name)?));
+        }
+        let url = format!("https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download/{tag}/{name}");
+        let source = Self {
+            pinned_asset: Some(url.clone()),
+            keys: std::sync::Arc::new([]),
+            ..Self::default()
+        };
+        source.validate_url(&url)?;
+        Ok((source, url))
     }
 
     pub fn client(&self) -> Result<Client> {
@@ -245,6 +286,11 @@ impl Source {
     /// left to offer. A network error is an error, never a reason to offer
     /// an older release.
     pub async fn check(&self, current: &str, channel: Channel) -> Result<Option<Release>> {
+        ensure!(self.pinned_asset.is_none(), "dependency source cannot check viewer updates");
+        ensure!(
+            self.loopback || !self.keys.is_empty(),
+            "Cypher release signing keys are not configured"
+        );
         let client = self.client()?;
         let releases: Vec<GithubRelease> = serde_json::from_slice(&self.releases(&client).await?)?;
         let mut newer: Vec<(Version, GithubRelease)> = releases
@@ -394,7 +440,7 @@ pub fn version(value: &str) -> Option<Version> {
 /// viewer still points only to a genuine release).
 fn signed_name(tag: &str) -> Option<String> {
     if cfg!(target_os = "macos") {
-        Some(format!("Aurora-Viewer-{tag}-macos-arm64.dmg"))
+        Some(format!("Cypher-Viewer-{tag}-macos-arm64.dmg"))
     } else {
         package_name(tag)
     }
@@ -405,9 +451,9 @@ fn signed_name(tag: &str) -> Option<String> {
 /// hand, so a release offers it no package to install.
 fn package_name(tag: &str) -> Option<String> {
     if cfg!(windows) {
-        Some(format!("Aurora-Viewer-{tag}-windows-x64.zip"))
+        Some(format!("Cypher-Viewer-{tag}-windows-x64.zip"))
     } else if cfg!(target_os = "linux") {
-        Some(format!("Aurora-Viewer-{tag}-linux-x64.tar.gz"))
+        Some(format!("Cypher-Viewer-{tag}-linux-x64.tar.gz"))
     } else {
         None
     }
@@ -524,26 +570,46 @@ mod tests {
     fn the_package_of_this_system_is_the_one_the_release_publishes() {
         let name = package_name("v0.9.0");
         if cfg!(windows) {
-            assert_eq!(name.as_deref(), Some("Aurora-Viewer-v0.9.0-windows-x64.zip"));
+            assert_eq!(name.as_deref(), Some("Cypher-Viewer-v0.9.0-windows-x64.zip"));
         } else if cfg!(target_os = "linux") {
-            assert_eq!(name.as_deref(), Some("Aurora-Viewer-v0.9.0-linux-x64.tar.gz"));
+            assert_eq!(name.as_deref(), Some("Cypher-Viewer-v0.9.0-linux-x64.tar.gz"));
         } else {
             // macOS: installed by hand, no package to install
             assert_eq!(name, None);
         }
     }
 
+    #[tokio::test]
+    async fn unconfigured_public_feed_refuses_checks() {
+        let source = Source {
+            keys: std::sync::Arc::new([]),
+            ..Source::default()
+        };
+        let error = source.check("0.9.0", Channel::Stable).await.expect_err("no signing keys");
+        assert!(error.to_string().contains("signing keys are not configured"));
+    }
+
+    #[tokio::test]
+    async fn pinned_dependency_source_cannot_check_viewer_updates() {
+        let (source, url) = Source::default().pinned_pack("ffmpeg-1", "ffmpeg.zip").expect("dependency source");
+        assert!(source.validate_url(&url).is_ok());
+        assert!(
+            source
+                .validate_url("https://github.com/Aurora-Viewer/Aurora-Viewer/releases")
+                .is_err()
+        );
+        assert!(source.validate_url(RELEASE_PAGE).is_err());
+        assert!(source.check("0.9.0", Channel::Stable).await.is_err());
+    }
+
     #[test]
     fn reject_external_or_credentialled_assets() {
         let production = Source::default();
-        assert!(
-            production
-                .validate_url("https://github.com/Aurora-Viewer/Aurora-Viewer/releases")
-                .is_ok()
-        );
+        assert!(production.validate_url("https://github.com/CypherViewer/Cypher/releases").is_ok());
         for url in [
             "http://github.com/a",
             "https://example.org/a",
+            "https://github.com/Aurora-Viewer/Aurora-Viewer/releases",
             "https://name:password@github.com/a",
             "file:///a",
         ] {

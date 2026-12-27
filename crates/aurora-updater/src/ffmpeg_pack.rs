@@ -243,8 +243,8 @@ pub async fn install(
     fs::create_dir(&stage).map_err(|e| failure(Failure::Filesystem, e.into()))?;
     let stage = Stage(stage);
     let folder = pack.folder();
-    let url = source
-        .asset_url(&pack.tag(), &format!("{folder}.zip"))
+    let (source, url) = source
+        .pinned_pack(&pack.tag(), &format!("{folder}.zip"))
         .map_err(|e| failure(Failure::Network, e))?;
     let client = source.client().map_err(|e| failure(Failure::Network, e))?;
     let archive = stage.0.join("download.zip");
@@ -253,7 +253,7 @@ pub async fn install(
         size: pack.size,
         sha256: pack.sha256,
     };
-    fetch.to_file(source, &client, &archive, cancel, &progress).await?;
+    fetch.to_file(&source, &client, &archive, cancel, &progress).await?;
     let (pack, root, cancel) = (*pack, root.to_path_buf(), cancel.clone());
     tokio::task::spawn_blocking(move || -> std::result::Result<PathBuf, Failure> {
         // the file unpacked is the one checked, whatever touched the disk

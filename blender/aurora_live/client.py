@@ -17,28 +17,28 @@ MAX_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 256 * 1024 * 1024
 COMPRESS_THRESHOLD = 1024 * 1024
 MAX_REPLY = 8 * 1024 * 1024 + 4096
-NO_TOKEN = "Enable preview in Aurora's LiveMesh window"
+NO_TOKEN = "Enable preview in Cypher's LiveMesh window"
 
 
 def token_path(port):
-    """The secret Aurora writes each time its preview starts, in the viewer's
-    data folder (ProjectDirs "org", "Aurora", "AuroraViewer" of the directories
+    """The secret Cypher writes each time its preview starts, in the viewer's
+    data folder (ProjectDirs "org", "Cypher", "CypherViewer" of the directories
     crate, crates/aurora-viewer/src/blender_live/token.rs)."""
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-        data = os.path.join(base, "Aurora", "AuroraViewer", "data")
+        data = os.path.join(base, "Cypher", "CypherViewer", "data")
     elif sys.platform == "darwin":
-        data = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "org.Aurora.AuroraViewer")
+        data = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "org.Cypher.CypherViewer")
     else:
         base = os.environ.get("XDG_DATA_HOME", "")
         if not os.path.isabs(base):
             base = os.path.join(os.path.expanduser("~"), ".local", "share")
-        data = os.path.join(base, "auroraviewer")
+        data = os.path.join(base, "cypherviewer")
     return os.path.join(data, "blender-live", "{}.token".format(port))
 
 
 def read_token(port):
-    """Read again at every connection: each start of Aurora's preview draws a
+    """Read again at every connection: each start of Cypher's preview draws a
     new secret."""
     try:
         with open(token_path(port), "rb") as file:
@@ -73,9 +73,9 @@ def wire_snapshot(snapshot, features):
         else:
             snapshot = {key: value for key, value in snapshot.items() if key != "warnings"}
     if "static-meshes" not in features and any(mesh.get("joints") == [] for mesh in snapshot.get("meshes", [])):
-        raise ValueError("Update Aurora Viewer to preview non-rigged meshes")
+        raise ValueError("Update Cypher Viewer to preview non-rigged meshes")
     if not {"object-links", "source-ids"}.issubset(features) and any(mesh.get("link") for mesh in snapshot.get("meshes", [])):
-        raise ValueError("Update Aurora Viewer to preview linked objects")
+        raise ValueError("Update Cypher Viewer to preview linked objects")
     if "meshes" not in snapshot:
         return snapshot
     meshes = snapshot["meshes"]
@@ -147,7 +147,7 @@ def lods_frame(prepared, hello):
     # As _encode: over the decoded budget or still too large once deflated,
     # only less geometry helps; a viewer without compressed-lods needs an update.
     error = ("Prepared LODs exceed the LiveMesh transfer limit; reduce the mesh's geometry" if compressed else
-             "Prepared LODs exceed 64 MiB; update Aurora Viewer to import them")
+             "Prepared LODs exceed 64 MiB; update Cypher Viewer to import them")
     return b"LODS" + json.dumps({"id": prepared["id"], "source": prepared["source"], "error": error},
                                 separators=(",", ":")).encode("utf-8")
 
@@ -165,7 +165,7 @@ def _encode(snapshot, hello):
     if len(raw) <= limit:
         return raw
     raise SnapshotSizeError("This object exceeds the LiveMesh transfer limit; reduce its geometry or textures" if compressed else
-                            "Update Aurora Viewer to preview this large object")
+                            "Update Cypher Viewer to preview this large object")
 
 
 def _subset(snapshot, meshes):
@@ -246,9 +246,9 @@ class Client:
         self._import = None
         self._import_received = 0.0
         self._import_result = None
-        self._status = "Connecting to Aurora…"
+        self._status = "Connecting to Cypher…"
         self._issues = (None, {})
-        self._thread = threading.Thread(target=self._run, name="Aurora Live", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="Cypher Live", daemon=True)
         self._thread.start()
 
     def state(self):
@@ -344,10 +344,10 @@ class Client:
     def _line(stream):
         line = stream.readline(MAX_REPLY + 1)
         if not line or len(line) > MAX_REPLY or not line.endswith(b"\n"):
-            raise ValueError("Invalid Aurora response")
+            raise ValueError("Invalid Cypher response")
         value = json.loads(line)
         if not isinstance(value, dict):
-            raise ValueError("Invalid Aurora response")
+            raise ValueError("Invalid Cypher response")
         return value
 
     def _run(self):
@@ -365,13 +365,13 @@ class Client:
                     with connection.makefile("rb") as reader:
                         hello = self._line(reader)
                         if hello.get("protocol") != 1 or not hello.get("joints"):
-                            raise ValueError("Incompatible Aurora protocol")
+                            raise ValueError("Incompatible Cypher protocol")
                         if "pbr-materials" not in hello.get("features", []):
-                            raise ValueError("Update Aurora Viewer to use live PBR materials")
+                            raise ValueError("Update Cypher Viewer to use live PBR materials")
                         with self._lock:
                             self._rest_axes = hello.get("rest_axes", {})
                             self._features = frozenset(hello.get("features", []))
-                        self._set_status("Connected to Aurora", hello["joints"])
+                        self._set_status("Connected to Cypher", hello["joints"])
                         features = [name for name in ("shape-transfer", "shape-apply", "import-lods", "import-revision") if name in hello.get("features", [])
                                     and (self._capabilities is None or name in self._capabilities)]
                         if "shape-transfer" in hello.get("features", []) and features:
@@ -421,7 +421,7 @@ class Client:
                                 if reply.get("ok"):
                                     self._set_status("Connected · revision {}".format(sent))
                                 else:
-                                    self._set_status("Aurora: " + str(reply.get("error", "Snapshot rejected")))
+                                    self._set_status("Cypher: " + str(reply.get("error", "Snapshot rejected")))
                                     if reply.get("retry"):
                                         sent = None
                                         self._stop.wait(0.5)
@@ -432,7 +432,7 @@ class Client:
                                 self._reply(reader)
                                 heartbeat = time.monotonic()
             except (OSError, ValueError, TypeError, OverflowError, struct.error) as error:
-                self._set_status("Waiting for Aurora: " + str(error), ())
+                self._set_status("Waiting for Cypher: " + str(error), ())
                 self._stop.wait(1.0)
             finally:
                 with self._lock:

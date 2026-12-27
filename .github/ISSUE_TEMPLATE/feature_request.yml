@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest a feature or improvement for Cypher
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or opportunity
+      description: What would you like to do, or what could work better?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-feature
+    attributes:
+      label: Proposed feature
+      description: Describe the behavior you would like to see in Cypher.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add relevant examples, screenshots, or a workflow. Include only information you are comfortable sharing publicly.
+    validations:
+      required: false

@@ -172,9 +172,9 @@ ui-options-dlss-install-help = Download DLSS from NVIDIA and set it up after you
 
 ui-options-dlss-install-fetching = Loading NVIDIA’s licence…
 
-ui-options-dlss-install-intro-windows = DLSS is made by NVIDIA and is not part of Aurora. The viewer downloads it from NVIDIA (about 58 MB) and sets it up. Read and accept NVIDIA’s licence first:
+ui-options-dlss-install-intro-windows = DLSS is made by NVIDIA and is not part of Cypher. The viewer downloads it from NVIDIA (about 58 MB) and sets it up. Read and accept NVIDIA’s licence first:
 
-ui-options-dlss-install-intro-linux = DLSS is made by NVIDIA and is not part of Aurora. The viewer downloads it from NVIDIA (about 118 MB) and builds its library with g++. Read and accept NVIDIA’s licence first:
+ui-options-dlss-install-intro-linux = DLSS is made by NVIDIA and is not part of Cypher. The viewer downloads it from NVIDIA (about 118 MB) and builds its library with g++. Read and accept NVIDIA’s licence first:
 
 ui-options-colored-sky-ambient = Coloured sky ambient
 
@@ -621,7 +621,7 @@ ui-options-aurora-rez-effect-help = An object or avatar appearing while you watc
 
 ui-options-aurora-rez-effect-classic = Grey (Legacy)
 
-ui-options-aurora-ground-feet-help = Replace Legacy Viewer-style foot placement with Aurora’s adaptation to slopes and individual steps. Foot lifts and high-priority poses keep control. When off, native standing, crouching and recovery animations use the standard behaviour. The two corrections never accumulate.
+ui-options-aurora-ground-feet-help = Replace Legacy Viewer-style foot placement with Cypher’s adaptation to slopes and individual steps. Foot lifts and high-priority poses keep control. When off, native standing, crouching and recovery animations use the standard behaviour. The two corrections never accumulate.
 
 ui-options-aurora-animation-clock-experimental = Experimental: synchronised playback is still being validated on the grid for avatars and Animesh. Legacy remains the default.
 
@@ -801,7 +801,7 @@ wearable-param-715 = Nail polish colour
 about-tab-licences = Licences
 
 about-licence-title = Cypher Viewer’s licence
-about-credits-authors-intro = Cypher Viewer ports the code of the Second Life viewer, Firestorm and Alchemy. Those who wrote or changed the code it follows, as its licences credit them:
+about-credits-authors-intro = Cypher Viewer builds on Aurora Viewer and its ports from the Second Life viewer, Firestorm and Alchemy. The licences credit the following authors:
 
 particle-editor-start-color = Start colour
 

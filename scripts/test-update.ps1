@@ -27,12 +27,16 @@ New-Item -ItemType Directory -Path $taskFeed | Out-Null
 $taskPreviousVersion = $env:AURORA_UPDATE_TEST_VERSION
 $next = if ($Beta) { '0.2.101-beta.20261025.1' } else { '0.2.101' }
 try {
+    & "$PSScriptRoot/build-tailslide.ps1"
+    cargo build --locked -p folderstorm-mcp
+    if ($LASTEXITCODE -ne 0) { throw "MCP sidecar build failed." }
     foreach ($version in @('0.2.100', $next)) {
         $env:AURORA_UPDATE_TEST_VERSION = "v$version"
         cargo build --locked -p aurora-viewer
         if ($LASTEXITCODE -ne 0) { throw "Build $version failed." }
-        $out = if ($version -eq '0.2.100') { Join-Path $taskRoot 'install' } else { Join-Path $taskFeed "Aurora-Viewer-v$version-windows-x64" }
-        & "$PSScriptRoot/package.ps1" -Exe (Join-Path $taskRepoRoot 'target/debug/aurora-viewer.exe') -Out $out
+        $out = if ($version -eq '0.2.100') { Join-Path $taskRoot 'install' } else { Join-Path $taskFeed "Cypher-Viewer-v$version-windows-x64" }
+        & "$PSScriptRoot/package.ps1" -Exe (Join-Path $taskRepoRoot 'target/debug/aurora-viewer.exe') -Out $out -McpExe (Join-Path $taskRepoRoot 'target/debug/cypher-mcp.exe')
+        Rename-Item -LiteralPath (Join-Path $out 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
     }
 } finally {
     if ($null -eq $taskPreviousVersion) { Remove-Item Env:AURORA_UPDATE_TEST_VERSION -ErrorAction SilentlyContinue } else { $env:AURORA_UPDATE_TEST_VERSION = $taskPreviousVersion }
@@ -40,12 +44,12 @@ try {
 # Restore the normal Git version in the worktree's ordinary build.
 cargo build --locked -p aurora-viewer
 if ($LASTEXITCODE -ne 0) { throw 'Failed to restore the normal build.' }
-$name = "Aurora-Viewer-v$next-windows-x64.zip"
+$name = "Cypher-Viewer-v$next-windows-x64.zip"
 $zip = Join-Path $taskFeed $name
 # Entries named with `/`: Compress-Archive of Windows PowerShell 5.1 writes
 # `\`, which the updater refuses ("unsafe ZIP path").
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$taskPackage = (Resolve-Path -LiteralPath (Join-Path $taskFeed "Aurora-Viewer-v$next-windows-x64")).Path
+$taskPackage = (Resolve-Path -LiteralPath (Join-Path $taskFeed "Cypher-Viewer-v$next-windows-x64")).Path
 $taskArchive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($file in Get-ChildItem -LiteralPath $taskPackage -Recurse -File) {
@@ -89,7 +93,7 @@ if (!$Unsigned) {
     )
 }
 ConvertTo-Json -InputObject @(@{ tag_name = "v$next"; draft = $false; prerelease = [bool]$Beta; html_url = "$base/release.html"; body = "Trial of the real installation in an isolated folder.`nMaintenance policy announced before the restart."; assets = $assets }) -Depth 6 | Write-Utf8 -LiteralPath (Join-Path $taskFeed 'releases.json')
-"<!doctype html><meta charset=`"utf-8`"><title>Test release</title><p>Local test release of Aurora $next.</p>" | Write-Utf8 -LiteralPath (Join-Path $taskFeed 'release.html')
+"<!doctype html><meta charset=`"utf-8`"><title>Test release</title><p>Local test release of Cypher $next.</p>" | Write-Utf8 -LiteralPath (Join-Path $taskFeed 'release.html')
 $server = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile', '-File', "`"$PSScriptRoot/update-test-server.ps1`"", '-Root', "`"$taskRoot`"", '-Port', $port) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskRoot 'server.stdout.log') -RedirectStandardError (Join-Path $taskRoot 'server.stderr.log')
 for ($i = 0; $i -lt 100 -and !(Test-Path -LiteralPath (Join-Path $taskRoot 'server-ready')); $i++) { if ($server.HasExited) { throw 'Test server stopped.' }; Start-Sleep -Milliseconds 100 }
 if (!(Test-Path -LiteralPath (Join-Path $taskRoot 'server-ready'))) { throw 'Test server unavailable.' }
@@ -100,7 +104,7 @@ try {
     Remove-Item Env:AURORA_DEMO -ErrorAction SilentlyContinue
     $arguments = @('--title', "`"$Title`"", '--language', $Language)
     if ($null -ne $FpsLimit) { $arguments += @('--fps-limit', $FpsLimit) }
-    $viewer = Start-Process -FilePath (Join-Path $taskRoot 'install/aurora-viewer.exe') -WorkingDirectory (Join-Path $taskRoot 'install') -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskRoot 'viewer.stdout.log') -RedirectStandardError (Join-Path $taskRoot 'viewer.stderr.log')
+    $viewer = Start-Process -FilePath (Join-Path $taskRoot 'install/cypher-viewer.exe') -WorkingDirectory (Join-Path $taskRoot 'install') -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskRoot 'viewer.stdout.log') -RedirectStandardError (Join-Path $taskRoot 'viewer.stderr.log')
 } finally {
     if ($null -eq $taskPreviousRoot) { Remove-Item Env:AURORA_UPDATE_TEST_ROOT -ErrorAction SilentlyContinue } else { $env:AURORA_UPDATE_TEST_ROOT = $taskPreviousRoot }
     if ($null -eq $taskPreviousDemo) { Remove-Item Env:AURORA_DEMO -ErrorAction SilentlyContinue } else { $env:AURORA_DEMO = $taskPreviousDemo }

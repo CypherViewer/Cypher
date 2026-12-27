@@ -1208,7 +1208,7 @@ pub mod demo {
     pub const SCRIPT: Uuid = Uuid::from_u128(8605);
     pub const SCRIPT_NO_MODIFY: Uuid = Uuid::from_u128(8606);
     pub const SCRIPT_BROKEN: Uuid = Uuid::from_u128(8607);
-    /// The demo's compile error marker (`app/scripts.rs`).
+    /// A deliberately invalid token inserted into the demo's LSL source.
     pub const SYNTAX_ERROR: &str = "AURORA_DEMO_SYNTAX_ERROR";
 
     pub fn wanted() -> bool {
@@ -1352,11 +1352,8 @@ pub mod demo {
         let (tool, text, request) = if read["kind"] == "script" {
             (
                 SAVE_SCRIPT,
-                text.replace("Hello, Avatar!", "Hello from the assistant!").replacen(
-                    "default\n",
-                    &format!("// {SYNTAX_ERROR}\ndefault\n"),
-                    1,
-                ),
+                text.replace("Hello, Avatar!", "Hello from the assistant!")
+                    .replacen("llSay(", &format!("{SYNTAX_ERROR} llSay("), 1),
                 "demo-content-script",
             )
         } else {

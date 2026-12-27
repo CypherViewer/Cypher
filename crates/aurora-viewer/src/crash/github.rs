@@ -10,12 +10,12 @@ use crossbeam_channel::{Receiver, Sender};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const API: &str = "https://api.github.com/repos/Aurora-Viewer/Aurora-Viewer/issues";
-pub const ISSUES: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/issues";
+const API: &str = "https://api.github.com/repos/CypherViewer/Cypher/issues";
+pub const ISSUES: &str = "https://github.com/CypherViewer/Cypher/issues";
 pub const VERIFY: &str = "https://github.com/login/device";
 const TOKEN: &str = "https://github.com/login/oauth/access_token";
 // Public identifier of the project's GitHub App (Device Flow enabled).
-const CLIENT_ID: &str = "Iv23liT7PLWClMLztI1W";
+const CLIENT_ID: &str = "";
 const SERVICE: &str = "Cypher Viewer GitHub";
 const ACCOUNT: &str = "crash-reports";
 /// The credential store's entry of the authorization (service, account),
@@ -160,7 +160,7 @@ pub struct Session {
 impl Session {
     pub fn new(demo: bool) -> Self {
         Self {
-            authorization: if demo { None } else { load() },
+            authorization: if demo || CLIENT_ID.is_empty() { None } else { load() },
             rx: None,
             cancel: None,
             user_code: None,
@@ -228,7 +228,15 @@ impl Session {
         changed
     }
 
+    pub fn can_authorize(&self) -> bool {
+        self.demo || !CLIENT_ID.is_empty()
+    }
+
     pub fn authorize(&mut self) {
+        if !self.can_authorize() {
+            self.failure = Some(Failure::Configuration);
+            return;
+        }
         if self.rx.is_some() {
             return;
         }
@@ -683,9 +691,22 @@ mod tests {
     }
 
     #[test]
+    fn unconfigured_cypher_app_uses_browser_reporting() {
+        let mut session = Session::new(false);
+        assert!(!session.can_authorize());
+        assert!(!session.connected());
+        session.authorize();
+        assert_eq!(session.failure, Some(Failure::Configuration));
+        assert!(!session.authorizing());
+    }
+
+    #[test]
     fn the_browser_link_carries_the_body_while_it_fits() {
         let (url, with_body) = browser_url("Crash: é & ?", "Rapport : ça & ceci");
-        let fields: std::collections::HashMap<_, _> = reqwest::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
+        let parsed = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(parsed.host_str(), Some("github.com"));
+        assert_eq!(parsed.path(), "/CypherViewer/Cypher/issues/new");
+        let fields: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert!(with_body && fields["title"] == "Crash: é & ?" && fields["body"] == "Rapport : ça & ceci");
         let (url, with_body) = browser_url("Crash", &"é".repeat(6000));
         assert!(!with_body && url.len() < 7000 && !url.contains("body="));

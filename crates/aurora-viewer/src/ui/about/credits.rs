@@ -191,10 +191,10 @@ const OTHER_NAMES: &[&str] = &[
 /// The Second Life viewer's `doc/contributions.txt`, as it ships it.
 const SECONDLIFE_CONTRIBUTIONS: &str = include_str!("../../../assets/credits/secondlife-contributions.txt");
 
-/// The every-contributor page of the repository.
+/// Contributors of Aurora Viewer, the upstream project whose team is listed.
 const GITHUB_CONTRIBUTORS: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/graphs/contributors";
-/// The website's Attributions page: who wrote what, and under which licence.
-const ATTRIBUTIONS: &str = "https://aurora-viewer.org/attributions/";
+/// Attributions for Cypher, including the upstream and ported code.
+const ATTRIBUTIONS: &str = "https://github.com/CypherViewer/Cypher/blob/main/NOTICE.md";
 
 /// The names of a `doc/contributions.txt`, as `extract_names` reads them: its
 /// header runs to the first blank line; after it, a line that starts with a

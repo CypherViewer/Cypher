@@ -8802,7 +8802,7 @@ before (`amis`, `groupes`, `repere`, `historique`…) are still accepted.
 | `AURORA_LOGIN_SNOW=1\|0` | December snow over the login sky, forced on or off whatever the date (see Details) |
 | `AURORA_DEMO_REMEMBER_REFUSED=1` | The credential store refuses the password at login |
 | `AURORA_DEMO_SIGNUP=1\|<page>` | The sign-up window of "Create an account" open over the login screen (see Details) |
-| `AURORA_NEWS_URL=<url>` | Login news read from somewhere other than `main` |
+| `AURORA_NEWS_URL=<url>` | Legacy test override for the internal news feed used by release notes |
 | `AURORA_DEMO_CRASH=<mode>` | Offline crash and recovery window, a frozen viewer ended from outside, a viewer ended as hung just after it answered again, out of memory, stack overflow or a critical thread's death |
 | `AURORA_DEMO_CRASH_DIR=<folder>` | Isolates the crash reports of offline tests |
 | `AURORA_DEMO_CRASH_SEND=<options>` | Crash report sending with a simulated GitHub |
@@ -11949,7 +11949,6 @@ Viewer's upload window.
 - **`AURORA_DEMO_LOGIN_FAVORITES=1|open|pick`** (`login_favorites.rs`), with `AURORA_DEMO_LOGIN=cards`: a memory-only store gives the selected (middle) demo account five favorite landmarks and the third one, while the first (never logged in here) keeps Last location, Home and Region only. `1` shows them under a "Favorites" caption at the end of each card's Start menu (hover a favorite: its region and position); `open` opens the selected card's Start menu once, for a capture (`AURORA_CAPTURE_FRAMES=60`); `pick` chooses the selected account's second favorite, so the menu shows its name and `AURORA_DEMO_LOGIN_SUBMIT=<frame>` writes `demo login: start at the favourite … (uri:<region>&60&200&22)` to the log. Choosing Last, Home or Region again, or another card's favorite, replaces the choice; the choice is never saved. The session side runs in demo too, without `AURORA_DEMO_LOGIN`: `AURORA_DEMO_EXIT=logout AURORA_DEMO_LOGIN_FAVORITES=open` logs out at frame 800 and opens the login form's Start menu, which lists the demo inventory's two favorites (capture frame 1000; the log says `login favourites: 2 stored for this account`; nothing is written to disk in demo). An empty list there is the stale demo inventory cache: delete `cache\demo\inventory\<agent>.inv` first.
 - **`AURORA_DEMO_REMEMBER_REFUSED=1`**, with `remember_password` on in the demo profile: the login behaves as if the credential store had refused the password (Linux with no Secret Service, for example). The nearby chat shows the notice and the login form's "Remember password" is off after a logout (`AURORA_DEMO_EXIT=logout`). The store itself is not touched; the switch stays off in the demo profile until it is turned on again.
 - **`AURORA_DEMO_LOGIN=connecting|first-connecting|add-connecting`**: synthetic waiting state in the selected card, inline first-account form, or Add form. Capture early and late frames (`AURORA_CAPTURE_FRAMES=20|40|90`) to check the brief animation, status/bar placement and persistent Aurora background. No black progress screen and no grid request. Confirm that inputs remain read-only while pending; a real error/MFA/terms challenge must restore the form, and successful authentication must switch to region loading.
-- **`AURORA_DEMO_LOGIN=news`**: the three cards of `cards` with the news reader open, as "All news" opens it under the news feed: as wide and as tall as the window leaves (at most 680 × 640 points of list), each news with its date, a large title, its whole summary and "Read the article" when it has a page; the list scrolls. Check 1600 × 900, and 800 × 600 where it must stay inside the window.
 - **`AURORA_DEMO_LOGIN=cards1|derez1`**: a single saved account; `derez1` starts its validation. With no neighbour card to shatter, a faint echo of the chosen card breaks apart towards both sides from under it. Capture `AURORA_CAPTURE_FRAMES=30|36|42` and compare with `derez` (three cards).
 - **`AURORA_DEMO_SIGNUP=1|<page>`** (#3796, `ui/signup.rs`): opens the sign-up window of the login screen's "Create an account" once, at the first frame of the login screen. `1` loads Second Life's sign-up page (join.secondlife.com, so the network and the media plugins are needed); any other value is the address of a page shown in its place (an `https://` or `file:///` page), for a capture without the network. That page's `secondlife:///app/floaterjoin/close`, `tos`, `tc` and `privacy` work as on the real page (close the window, open the Terms of Service, the Terms and Conditions or the Privacy Policy over it); `join/<name>/<password>` is refused from any page that is not https on secondlife.com, as outside the demo, so it never fills the form from a test page. The log says `sign-up: opening …`, `sign-up: the page asks …` (the command, never the name or password) and `sign-up: window closed`. Never type real details into the sign-up form in a test: the account would be created on the grid.
 - **`AURORA_LOGIN_SNOW=1|0`** (`ui/aurora_bg/snow.rs`): the aurora sky of the login screen and of the loading screens snows from the 1st to the 31st of December (local date); `1` (or `on`) makes it snow on any date, `0` (or `off`) stops it in December. It works with a normal launch too, not only in the demo. Look for three depths of flakes (small and slow behind the far ridgeline, middle ones between the ridges, large quick ones in front), one slow wind that rises and dies down, a light frosting on the high crests, and through the login cards' glass only blurred blobs at the place of the flakes outside. "Reduce animations" (Preferences › Accessibility) always stops it. Use it with `AURORA_DEMO_LOGIN=empty` or `cards`, and `AURORA_CAPTURE` for a still.
@@ -11982,25 +11981,13 @@ Human grid validation: remember MFA for account A and B, restart the viewer, the
 - **`AURORA_DEMO_LOGIN=remembered|empty`**: offline login screen
   with a synthetic marker of a saved password, or an empty password
   field (no access to a grid or to the credential vault).
-  The news there is the one built into the viewer (`news/<language>.md`),
-  in the language of `--language`.
-- **`AURORA_NEWS_URL=<folder url>`**, outside demo: the viewer downloads
-  `<url>/<language>.md` instead of the `news/` folder of `main`. Two forms are
-  accepted, any other is ignored with a warning in the log:
-  a server on this machine (`http://127.0.0.1:<port>/`, `localhost` or
-  `[::1]`), for example `python -m http.server 8123 --bind 127.0.0.1` run
-  in the `news/` folder of the worktree; or another branch of the repository
-  (`https://raw.githubusercontent.com/Aurora-Viewer/Aurora-Viewer/<branch>/news/`),
-  to review a news item before merging its PR. What is downloaded
-  this way is not kept in the cache. The panel first shows the news
-  already known, then that of the file as soon as it is received; changing
-  the language in the preferences reloads the news of that language. If the
-  download fails (offline, missing file, file with no news item), the log
-  says `Login news not updated` and the panel does not change: last
-  download (`news-<language>.json` in the cache folder) or, failing that,
-  the files built into the viewer. The demo and the update test
-  installation never download the news, even with this
-  variable.
+  The login footer shows GitHub, Report a bug and version information.
+- **`AURORA_NEWS_URL=<folder url>`**, outside demo: a legacy test override
+  for the internal news feed used by release notes. Cypher has no login
+  news panel, and the feed is disabled by default. A test feed can be
+  served locally (for example, `python -m http.server 8123 --bind 127.0.0.1`
+  in the `news/` folder of the worktree). An explicit test feed is not
+  cached, and demo and updater test installations do not download it.
 - **`AURORA_DEMO_UPDATE=1|progress|ready|ignored|beta|grace|protected|packaged`**, with `AURORA_DEMO=1`: offer
   of a synthetic version, download at 42% or download finished; `beta`
   offers a nightly beta (`0.7.7-beta.20261025.1`), as a viewer on the Beta

@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in Aurora
+description: Report a bug in Cypher
 type: Bug
 body:
   - type: textarea
@@ -31,9 +31,9 @@ body:
     attributes:
       label: Viewer version
       description: |
-        The number of the Aurora version where the bug happens (not your operating system).
-        To copy it: right-click the bug button of the top bar and choose **Copy viewer version**, or open **Help › About Aurora Viewer**.
-      placeholder: 0.9.15-beta.20261210.1
+        The number of the Cypher version where the bug happens (not your operating system).
+        To copy it: right-click the bug button of the top bar and choose **Copy viewer version**, or open **Help › About Cypher Viewer**.
+      placeholder: 0.0.0+6.gabcdef123
     validations:
       required: true
 

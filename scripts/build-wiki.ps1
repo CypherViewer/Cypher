@@ -19,13 +19,16 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     # owner/name on GitHub, for the links back to the repository
-    [string]$Repository = $(if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'Aurora-Viewer/Aurora-Viewer' }),
+    [string]$Repository = $(if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'CypherViewer/Cypher' }),
     [string]$Branch = 'main'
 )
 $ErrorActionPreference = 'Stop'
 
 $pages = @(
     @{ Section = $null; Page = 'Home'; Title = 'Home'; Source = 'README.md' }
+    @{ Section = 'Getting started'; Page = 'Quick-start'; Title = 'Cypher quick-start'; Source = 'docs/QUICKSTART.md' }
+    @{ Section = 'Getting started'; Page = 'MCP-help'; Title = 'MCP help'; Source = 'docs/MCP.md' }
+    @{ Section = 'Getting started'; Page = 'Tailslide'; Title = 'Offline LSL compilation'; Source = 'docs/TAILSLIDE.md' }
     @{ Section = 'For testers'; Page = 'Reporting-bugs'; Title = 'Reporting bugs'; Source = 'docs/BUG_REPORTING.md' }
     @{ Section = 'For testers'; Page = 'Installing-on-Linux'; Title = 'Installing on Linux'; Source = 'docs/LINUX.md' }
     @{ Section = 'For testers'; Page = 'VR'; Title = 'Experimental VR scene viewing'; Source = 'docs/VR.md' }

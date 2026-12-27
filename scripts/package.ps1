@@ -8,9 +8,9 @@
     PowerShell: a change here goes there too.
 
 .EXAMPLE
-    ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out Aurora-Viewer
+    ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out Cypher-Viewer
 .EXAMPLE
-    ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out Aurora-Viewer-v0.8.0-linux-x64
+    ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out Cypher-Viewer-v0.8.0-linux-x64
 #>
 param(
     [Parameter(Mandatory)][string]$Exe,
@@ -20,7 +20,9 @@ param(
     # a build with the `dlss` feature (docs/DLSS.md): its setup script goes
     # next to the exe, where the viewer's Graphics page tells the user to
     # run it
-    [switch]$Dlss
+    [switch]$Dlss,
+    [string]$McpExe,
+    [string]$TailslideDir = (Join-Path $Source 'target/tailslide')
 )
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Out 'assets/emoji') -ErrorAction Stop | Out-Null
@@ -49,6 +51,27 @@ Get-ChildItem -LiteralPath $dictionaries -Directory -ErrorAction Stop | ForEach-
 }
 $docs = 'LICENSE', 'NOTICE.md', 'README.md' | ForEach-Object { Join-Path $Source $_ }
 Copy-Item -LiteralPath $docs -Destination $Out -ErrorAction Stop
+# The initial release includes the local MCP sidecar and offline LSL compiler.
+if ($McpExe) {
+    $windows = [IO.Path]::GetExtension($Exe) -eq '.exe'
+    $sidecarName = if ($windows) { 'cypher-mcp.exe' } else { 'cypher-mcp' }
+    $compilerName = if ($windows) { 'tailslide.exe' } else { 'tailslide' }
+    $compiler = Join-Path $TailslideDir $compilerName
+    if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Tailslide is missing; run scripts/build-tailslide.ps1 before packaging.' }
+    Copy-Item -LiteralPath $McpExe -Destination (Join-Path $Out $sidecarName) -ErrorAction Stop
+    Copy-Item -LiteralPath $compiler -Destination (Join-Path $Out $compilerName) -ErrorAction Stop
+    $compilerNotices = Join-Path $Out 'assets/tailslide'
+    New-Item -ItemType Directory -Force -Path $compilerNotices | Out-Null
+    foreach ($notice in @('LICENSE', 'NOTICE.txt', 'THIRD-PARTY-NOTICES.txt', 'REVISION.txt')) {
+        Copy-Item -LiteralPath (Join-Path $TailslideDir $notice) -Destination $compilerNotices -ErrorAction Stop
+    }
+    $help = Join-Path $Out 'docs'
+    New-Item -ItemType Directory -Force -Path $help | Out-Null
+    foreach ($name in @('QUICKSTART.md', 'MCP.md', 'TAILSLIDE.md', 'UPDATES.md')) {
+        Copy-Item -LiteralPath (Join-Path $Source "docs/$name") -Destination $help -ErrorAction Stop
+    }
+    Copy-Item -LiteralPath (Join-Path $Source 'THIRD-PARTY-LICENSES.md') -Destination $Out -ErrorAction Stop
+}
 # Linux (an executable without extension): the desktop entry and its icon,
 # named after the viewer's Wayland app_id / X11 WM_CLASS (cli.rs DESKTOP_ID)
 # so the desktop matches the window to them. docs/LINUX.md installs them.

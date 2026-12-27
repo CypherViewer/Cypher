@@ -17,7 +17,7 @@ use std::{
 };
 
 /// The viewer's executable, as the package names it.
-pub(crate) const EXE: &str = if cfg!(windows) { "aurora-viewer.exe" } else { "aurora-viewer" };
+pub(crate) const EXE: &str = if cfg!(windows) { "cypher-viewer.exe" } else { "aurora-viewer" };
 /// The helper is a copy of the viewer, run from the transaction folder
 /// ([`Workspace::handoff`]).
 const HELPER: &str = if cfg!(windows) { "helper.exe" } else { "helper" };
@@ -94,6 +94,16 @@ pub enum HelperStage {
 /// The entries of a package folder, the only ones an update moves there.
 const PACKAGE: &[&str] = &[
     EXE,
+    #[cfg(windows)]
+    "cypher-mcp.exe",
+    #[cfg(windows)]
+    "tailslide.exe",
+    #[cfg(not(windows))]
+    "cypher-mcp",
+    #[cfg(not(windows))]
+    "tailslide",
+    "docs",
+    "THIRD-PARTY-LICENSES.md",
     "assets",
     "LICENSE",
     "NOTICE.md",
@@ -103,9 +113,9 @@ const PACKAGE: &[&str] = &[
     // the Linux package's desktop entry and icon (`package.ps1`), named after
     // the viewer's app_id (cli.rs DESKTOP_ID)
     #[cfg(target_os = "linux")]
-    "aurora-viewer.desktop",
+    "cypher-viewer.desktop",
     #[cfg(target_os = "linux")]
-    "aurora-viewer.svg",
+    "cypher-viewer.svg",
 ];
 const MANIFEST: &str = "aurora-install.json";
 

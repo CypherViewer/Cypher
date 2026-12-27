@@ -1,6 +1,6 @@
-# Installing Aurora Viewer on macOS
+# Installing Cypher Viewer on macOS
 
-Every release of Aurora Viewer comes with a macOS application for Apple
+The macOS release package is an application for Apple
 Silicon Macs (M1 and later). It draws through Metal, Apple's graphics API:
 nothing else to install. macOS support is new: tell us what does not work
 (below).
@@ -28,43 +28,43 @@ shadows or ambient occlusion, FXAA, manual reflection probes), shown as
 
 ## 1. Download and install
 
-1. On the [latest release](https://github.com/Aurora-Viewer/Aurora-Viewer/releases/latest),
-   download `Aurora-Viewer-<version>-macos-arm64.dmg`.
-2. Open it (a double click in the Finder): a window shows **Aurora Viewer**
+1. On the [latest release](https://github.com/CypherViewer/Cypher/releases/latest),
+   download `Cypher-Viewer-vX.Y.Z-macos-arm64.dmg`.
+2. Open it (a double click in the Finder): a window shows **Cypher Viewer**
    next to your **Applications** folder.
-3. Drag **Aurora Viewer** onto **Applications**, then eject the disk image
-   (the eject button next to "Aurora Viewer" in the Finder's sidebar).
+3. Drag **Cypher Viewer** onto **Applications**, then eject the disk image
+   (the eject button next to "Cypher Viewer" in the Finder's sidebar).
 
 ## 2. Start the viewer
 
-Open **Aurora Viewer** from Applications or the Launchpad.
+Open **Cypher Viewer** from Applications or the Launchpad.
 
 If macOS says that it cannot check the application or its developer, the
 release you downloaded is not notarized by Apple yet. Open it once this way:
 
 1. Click **Done** (or **OK**) on that message.
 2. Open **System Settings › Privacy & Security**, scroll down to the
-   message about Aurora Viewer and click **Open Anyway**, then confirm with
+   message about Cypher Viewer and click **Open Anyway**, then confirm with
    your password or Touch ID.
 
 macOS remembers the choice: the next starts are normal. In the Terminal,
 this command does the same, once the application is in Applications:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Aurora Viewer.app"
+xattr -dr com.apple.quarantine "/Applications/Cypher Viewer.app"
 ```
 
 Until the releases are notarized, macOS may also ask again, after an
-update, whether Aurora Viewer may use the keychain (your saved password:
+update, whether Cypher Viewer may use the keychain (your saved password:
 choose **Always Allow**) and the microphone.
 
-The first time voice chat opens the microphone, macOS asks whether Aurora
+The first time voice chat opens the microphone, macOS asks whether Cypher
 Viewer may use it: allow it to speak in voice chat (you can change it later
 in **System Settings › Privacy & Security › Microphone**).
 
 ## Game Mode
 
-Aurora Viewer declares itself as a game to macOS, so macOS turns on its
+Cypher Viewer declares itself as a game to macOS, so macOS turns on its
 Game Mode automatically when the viewer is in native full screen on Apple
 Silicon with macOS 14 Sonoma or later. To enter full screen, move the
 pointer over the green button in the title bar and choose **Enter Full
@@ -81,7 +81,7 @@ macOS cannot offer it there.
 
 ## Low Power Mode and heat
 
-Aurora Viewer follows two things macOS tells it:
+Cypher Viewer follows two things macOS tells it:
 
 - **Low Power Mode** (System Settings › Battery on a MacBook): while it
   is on, the viewer draws 30 frames per second at most.
@@ -107,7 +107,7 @@ and Command does not change the camera wheel.
 
 **Command-click on the world is a right click**, as in Firestorm and the
 Second Life viewer: it opens the menus. Command-drag orbits the camera, as a
-right-drag does in Aurora. In the windows Command-click picks several rows of
+right-drag does in Cypher. In the windows Command-click picks several rows of
 a list, and the poser and the animation editor keep it while they are open. A
 two-finger click is a right click everywhere.
 
@@ -149,10 +149,12 @@ application (its `.app` in `/Applications`) as the plugins folder.
 
 ## Updates
 
-The viewer tells you when a new version is out, but it cannot replace
-itself on macOS yet: the update window says so at once, with no Update
-button, and its "Open the release page" button leads to the new disk image. Install it as in step 1, replacing the old application. Your settings,
-cache and logs are kept: they are not inside the application.
+Download newer disk images from
+[Cypher Releases](https://github.com/CypherViewer/Cypher/releases).
+Automatic update checks are disabled until Cypher's own release-signing
+keys are configured. Once configured, the update window can link to the
+new disk image. Install it as in step 1, replacing the old application.
+Your settings, cache and logs are kept outside the application.
 
 | What | Where |
 |---|---|
@@ -176,15 +178,15 @@ Install Apple's command line tools and Rust, then build:
 ```bash
 xcode-select --install
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
-cd aurora-viewer
+git clone https://github.com/CypherViewer/Cypher cypher
+cd cypher
 cargo build --release --locked -p aurora-viewer
 ./target/release/aurora-viewer
 ```
 
 `AURORA_DEMO=1 ./target/release/aurora-viewer` starts the offline demo,
 without the network. To build the application itself as the release does,
-run `pwsh ./scripts/package-macos.ps1 -Exe target/release/aurora-viewer -Out "Aurora Viewer.app"`
+run `pwsh ./scripts/package-macos.ps1 -Exe target/release/aurora-viewer -Out "Cypher Viewer.app"`
 (PowerShell 7: `brew install powershell`). The same PowerShell runs the local
 checks: `pwsh -File ./scripts/check.ps1` (formatting, clippy, tests).
 

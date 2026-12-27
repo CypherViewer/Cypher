@@ -25,6 +25,7 @@ pub mod policy;
 pub mod protocol;
 pub mod receipts;
 pub mod server;
+pub mod tailslide;
 pub mod token;
 
 pub use policy::{Class, Decision, Level, LocalAssistant, Permissions, Preset};

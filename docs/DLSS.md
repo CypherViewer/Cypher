@@ -1,12 +1,14 @@
 # NVIDIA DLSS (optional build feature)
 
+The optional DLSS self-build workflow is inherited from Aurora and is not part of the supported Cypher initial-release installer. The standard Cypher release does not require DLSS.
+
 > **The simplest way: the DLSS Compiler/Updater.** It builds and installs
 > the viewer with DLSS, then keeps it up to date.
 >
-> - **Windows:** [download `aurora-dlss-updater.bat`](https://github.com/Aurora-Viewer/Aurora-Viewer/raw/main/scripts/aurora-dlss-updater.bat)
+> - **Windows:** [download `aurora-dlss-updater.bat`](https://github.com/CypherViewer/Cypher/raw/main/scripts/aurora-dlss-updater.bat)
 >   (right-click › *Save link as…*), put it in a folder of its own and
 >   double-click it.
-> - **Linux:** [download `aurora-dlss-updater.sh`](https://github.com/Aurora-Viewer/Aurora-Viewer/raw/main/scripts/aurora-dlss-updater.sh)
+> - **Linux:** [download `aurora-dlss-updater.sh`](https://github.com/CypherViewer/Cypher/raw/main/scripts/aurora-dlss-updater.sh)
 >   (right-click › *Save link as…*), put it in a folder of its own and run
 >   `bash aurora-dlss-updater.sh` there, in a terminal.
 >
@@ -49,7 +51,7 @@ on Windows, the Visual Studio C++ build tools. On Linux, see first
 you, on Windows and on Linux.
 
 ```powershell
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
+git clone https://github.com/CypherViewer/Cypher aurora-viewer
 cd aurora-viewer
 git checkout v0.9.15
 cargo build --release -p aurora-viewer --features aurora-viewer/dlss
@@ -71,18 +73,18 @@ It does the steps above by itself, and nothing else is needed: no copy of
 the repository. There is one script for each system, and both do the same.
 
 **On Windows**, save
-[`aurora-dlss-updater.bat`](https://github.com/Aurora-Viewer/Aurora-Viewer/raw/main/scripts/aurora-dlss-updater.bat)
+[`aurora-dlss-updater.bat`](https://github.com/CypherViewer/Cypher/raw/main/scripts/aurora-dlss-updater.bat)
 in a folder of its own (for example `Aurora DLSS` on the Desktop, not the
 Desktop itself) and double-click it.
 
 **On Linux** (x86-64), save
-[`aurora-dlss-updater.sh`](https://github.com/Aurora-Viewer/Aurora-Viewer/raw/main/scripts/aurora-dlss-updater.sh)
+[`aurora-dlss-updater.sh`](https://github.com/CypherViewer/Cypher/raw/main/scripts/aurora-dlss-updater.sh)
 in a folder of its own and run it in a terminal, as yourself, without
 `sudo`:
 
 ```bash
 mkdir -p ~/Aurora-DLSS && cd ~/Aurora-DLSS
-wget https://github.com/Aurora-Viewer/Aurora-Viewer/raw/main/scripts/aurora-dlss-updater.sh
+wget https://github.com/CypherViewer/Cypher/raw/main/scripts/aurora-dlss-updater.sh
 bash aurora-dlss-updater.sh
 ```
 
@@ -110,7 +112,7 @@ bash aurora-dlss-updater.sh
   the version before stays in `viewer-previous`. Keep no files of yours in
   these two: an update replaces them, and carries over a `skins` folder
   only. Windows gets a shortcut, Linux an entry in the desktop's menu,
-  **Aurora Viewer (DLSS)**. Run the script again to update, and decline the
+  **Cypher Viewer (DLSS)**. Run the script again to update, and decline the
   viewer's own update.
 - **NVIDIA's files** come from the viewer, as for any build (*Install*,
   below): the script never touches them.

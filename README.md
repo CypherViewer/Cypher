@@ -1,43 +1,43 @@
 <div align="center">
 
-<img src="assets/branding/aurora-logo.svg" alt="Aurora Viewer" width="180">
+<img src="assets/branding/cypher-icon.png" alt="Cypher Viewer" width="180">
 
-# Aurora Viewer
+# Cypher Viewer
 
-**A modern Second Life viewer, written in Rust.**<br>
-A Vulkan renderer, a clean interface, and the Second Life you already know.
+**Second Life MCP Client**<br>
+**v0.1.0 — Initial Release**<br>
+An automation-first Second Life viewer built on Aurora Viewer and Folderstorm2.
 
-[![Download](docs/readme/button-download.svg)](https://github.com/Aurora-Viewer/Aurora-Viewer/releases/latest)&nbsp;
-[![Download for Linux](docs/readme/button-download-linux.svg)](docs/LINUX.md)&nbsp;
-[![Download for macOS (experimental)](docs/readme/button-download-macos.svg)](docs/MACOS.md)&nbsp;
-[![Discord](docs/readme/button-discord.svg)](https://discord.gg/TK4nbMGmKt)&nbsp;
-[![Website](docs/readme/button-website.svg)](https://aurora-viewer.org)
+[![Download](docs/readme/button-download.svg)](https://github.com/CypherViewer/Cypher/releases)&nbsp;
 
-[![CI](https://github.com/Aurora-Viewer/Aurora-Viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/Aurora-Viewer/Aurora-Viewer/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Aurora-Viewer/Aurora-Viewer?include_prereleases&color=8B5CF6)](https://github.com/Aurora-Viewer/Aurora-Viewer/releases)
-[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-4F46E5)](LICENSE)
+[![CI](https://github.com/CypherViewer/Cypher/actions/workflows/ci.yml/badge.svg)](https://github.com/CypherViewer/Cypher/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/CypherViewer/Cypher?include_prereleases&color=32C877)](https://github.com/CypherViewer/Cypher/releases)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-087D46)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-stable-5EEAD4?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-070B1F)](#build)
 
 <sub>This software is not provided or supported by Linden Lab, the makers of Second Life.</sub>
 
-[Why Aurora](#why-aurora) · [Creator tools](#creator-tools) · [Performance](#performance) · [Features](#what-works-today) · [Roadmap](#roadmap) · [Using Aurora](#using-aurora) · [Build](#build) · [Contributing](#contributing) · [Code signing policy](https://aurora-viewer.org/code-signing/)
+[Quick-start](docs/QUICKSTART.md) · [MCP help](docs/MCP.md) · [Tailslide](docs/TAILSLIDE.md) · [Why Cypher](#why-cypher) · [MCP](#cypher-mcp-development) · [Creator tools](#creator-tools) · [Performance](#performance) · [Features](#what-works-today) · [Roadmap](#roadmap) · [Using Cypher](#using-cypher) · [Build](#build) · [Contributing](#contributing)
 
 </div>
 
 **Multi-threaded from the ground up: parallel loading, ultra fast teleports, built for today's hardware with Vulkan and Rust.**  
+
+The screenshots below illustrate features inherited from Aurora Viewer; they predate the Cypher interface and Matrix theme.
+
 <img width="1920" height="1032" alt="Aurora Viewer in a Japanese garden, with the People, Controls, Places, Inventory, Performance and Conversations windows open" src="docs/screenshots/world.webp" />  
 
 
-**All the tools you need to experience SecondLife the way it's meant to be experienced, Photo tools, Auto Hover Height, tons of QoL !**  
+**Creator tools, photo tools, automatic hover height and quality-of-life features.**
+
 <img width="1920" height="1029" alt="Building in Aurora: the Transform panel next to a selected box, with the About Land, Region / Estate, profile and voice windows" src="docs/screenshots/build-land.webp" />  
 
 
-**Modern UI and Legacy toggles to get the Legacy UI back on the modules you want! (if you prefer).**  
+**Modern and Legacy interface layouts for individual windows.**
+
 <img width="1116" height="717" alt="The Aurora page of Preferences, with an Aurora or Legacy choice for each redesigned window" src="docs/screenshots/preferences.webp" />  
 
-**New login experience with multi-avatar support.**  
-<img width="1920" height="1032" alt="The Aurora login screen under an aurora, with two avatar accounts side by side and the news" src="docs/screenshots/login.webp" />  
 
 <details>
 <summary><b>More screenshots</b>: conversations, notifications, inventory, places, search and the resource monitor</summary>
@@ -77,18 +77,18 @@ A Vulkan renderer, a clean interface, and the Second Life you already know.
 </details>
 
 
-Aurora Viewer is a Second Life client written in Rust, with a modern GPU
-renderer (wgpu on Vulkan) and a clean, flat interface. It is a new codebase,
-not a fork: many of its parts are Rust ports of code from the Second Life
-viewer and Firestorm, credited file by file ([NOTICE.md](NOTICE.md)). It follows the
-behaviour of the Legacy Viewer — same protocol, same rules, same defaults —
-while rethinking the user interface.
+Cypher Viewer is a Second Life MCP client with a Rust and wgpu/Vulkan
+rendering engine inherited from Aurora Viewer. It incorporates Folderstorm2's
+MCP implementation so that AI agents can operate the viewer, build in-world,
+work with scripts and inventory, and exercise native viewer functionality.
+The code includes Rust ports from the Second Life viewer, Firestorm and Alchemy
+([NOTICE.md](NOTICE.md)).
 
-> **Status:** early development (0.x). Usable for exploring, chatting and
-> testing. Some implemented features still await live-grid validation — they sit
-> in the Grid check column of the team's plan (the AV project on It's a Plan).
+> **Status:** early development (0.x). See the
+> [MCP development section](#cypher-mcp-development) for how to connect an
+> agent and run the offline demo.
 
-## Why Aurora
+## Why Cypher
 
 <table>
   <tr>
@@ -176,19 +176,19 @@ are planned or in progress: they are not in the viewer yet.
   sooner, already textured.
 - **Fewer hitches in a crowd**: avatars, their outfits and changing
   materials are updated without the little stutters of a busy place.
-- **It holds on**: a network blip no longer logs you out (Aurora reconnects
+- **It holds on**: a network blip no longer logs you out (Cypher reconnects
   you right where you were), and a full video memory no longer freezes the
-  viewer: Aurora stays within the video memory your graphics driver grants it.
+  viewer: Cypher stays within the video memory your graphics driver grants it.
 - **Your whole inventory, ready**: it loads in the background from login on,
   so its folders are already filled when you open them.
 - **Your whole outfit, every time**: every attachment is worn at login and at
   each outfit change, even in a busy region.
 - **The right graphics card on a laptop**: on a PC with an integrated and a
-  dedicated GPU, Aurora picks the dedicated one, and you can choose the card
+  dedicated GPU, Cypher picks the dedicated one, and you can choose the card
   in Preferences, from the login screen on.
 - **Fast with a huge wardrobe**: the Appearance window stays smooth with
   thousands of outfits.
-- **Quick starts, every time**: Aurora keeps the graphics pipelines it
+- **Quick starts, every time**: Cypher keeps the graphics pipelines it
   compiled, so a start no longer depends on the driver's own shader cache
   still holding them.
 - **Light on a 4K screen**: on large scenes, ambient occlusion is computed
@@ -199,7 +199,7 @@ are planned or in progress: they are not in the viewer yet.
   seconds.
 - **Two viewers on one card**: a window in the background gives its video
   memory back, and pauses its 3D drawing when the card is full, so the one
-  in front keeps its frame rate. Aurora also shares the card fairly with the
+  in front keeps its frame rate. Cypher also shares the card fairly with the
   other viewers and programs on it, and caps world textures at 512, 1024 or
   2048 pixels if you wish (Preferences › Graphics).
 - **AMD FSR 3.1 upscaling** and its native anti-aliasing, on every brand of
@@ -250,7 +250,7 @@ are planned or in progress: they are not in the viewer yet.
   the viewer you used before (Preferences › Chat). Voice comes with noise
   suppression, echo cancellation and gain control, a speaking glow that
   follows each voice, and a resident's volume at the top of their menu.
-- **A well-behaved client.** Aurora speaks to the servers the way they
+- **A well-behaved client.** Cypher speaks to the servers the way they
   expect: same messages, same request rates.
 - **Shape and clothing editing**, with 82 body and face controls, textured
   mesh previews and saved copies; the editors of skin, hair, eyes, tattoos,
@@ -287,7 +287,7 @@ are planned or in progress: they are not in the viewer yet.
   menu of any object for sale.
 - **Run your land**: a complete Region / Estate window (people and bans,
   interventions, scripts and physics with Top scripts / Top colliders,
-  environment, experiences, covenant, telehub and terrain), in the Aurora
+  environment, experiences, covenant, telehub and terrain), in the Cypher
   layout or the classic eight tabs.
 - **Livelier water** (experimental, off by default): waves, foam on the
   shores and around what floats, caustics, wakes and an underwater view, each
@@ -352,7 +352,7 @@ are planned or in progress: they are not in the viewer yet.
   click, on a transparent background: a PNG ready for a poster or a profile,
   with soft hair and glass kept partly transparent.
 - **Filters and effects, live**: the Legacy Viewer's 30 photo filters, 36 of
-  Aurora's own (film grain, teal and orange, instant photo, halation, chromatic
+  the viewer's own (film grain, teal and orange, instant photo, halation, chromatic
   aberration, cinema bars, VHS, glitch, oil paint, sketch…) and your own `.cube`
   LUTs from Lightroom, DaVinci Resolve or Photoshop. Stack up to six, each with
   its strength and its own sliders, and compare before / after with a line you
@@ -473,7 +473,7 @@ are planned or in progress: they are not in the viewer yet.
   like `:heart:`, and Windows Alt codes in every text field. Ctrl+Up brings
   back what you sent, per conversation.
 - **Your choice, window by window**: every redesigned window keeps its
-  Legacy layout one click away in Preferences › Aurora (bars, people,
+  Legacy layout one click away in Preferences › Cypher (bars, people,
   chat lines, inventory, places, search, About Land, Region / Estate, photos,
   controls and more).
 - **Arrange it your way**: customizable top, bottom, left and right toolbars,
@@ -555,20 +555,17 @@ are planned or in progress: they are not in the viewer yet.
   volume sliders that follow your ear are a click away, and the chat can
   have a text size of its own.
 - **Your colours**: pick the accent, window background and text colours in
-  Preferences; Aurora keeps them readable.
+  Preferences; Cypher keeps them readable.
 - **A clock in the bars**, with your local time and its zone, and a balance
   you can hide when you stream or share your screen (right click on it).
 - **A clean way out**: on closing, a dialog over a blurred background offers
   Quit, Log out (back to the login screen) and Cancel. Esc cancels; the
   viewer waits for the logout before closing.
-- **Updates in one click**: at launch Aurora offers the new version,
-  downloads it in the background, checks it against its published hash,
-  installs it and restarts your session, and rolls back if anything goes
-  wrong. Before you agree, it tells you whether your cache and settings are
-  kept. On macOS it shows the new release instead
-  ([details](docs/UPDATES.md)).
+- **Updates**: Cypher uses its own release channel. Download published
+  Cypher builds from [GitHub Releases](https://github.com/CypherViewer/Cypher/releases).
+  The viewer checks package signatures against Cypher's own release signing key.
 
-### Only in Aurora
+### Additional features
 
 - <img src="docs/readme/pill-experimental.svg" alt="Experimental" height="18" align="absmiddle"> **Immersive sound**: world sounds muffled behind walls, hills
   and inside closed boxes, heard in front, behind, above or below with
@@ -586,7 +583,7 @@ are planned or in progress: they are not in the viewer yet.
   A portal opens where you may build, like rezzing an object, and only you
   see it; a portal that opens on you never pulls you in. The way back opens
   behind you when you arrive.
-- **Instruments for your vehicles**: the wolf menu's Vehicles entry puts
+- **Instruments for your vehicles**: the Cypher menu's Vehicles entry puts
   boating, flying or driving instruments over the world (wind, depth,
   horizon, altitude, lap timer, vehicle radar, next region…), each moved,
   resized and hidden on its own.
@@ -634,7 +631,7 @@ are planned or in progress: they are not in the viewer yet.
 
 ## Performance
 
-Aurora shares the work across your processor and hands the heavy lifting to
+Cypher shares the work across your processor and hands the heavy lifting to
 your graphics card. A frame costs the longer of the main and render threads,
 not their sum: while one frame is drawn, the next is already being prepared.
 
@@ -690,7 +687,7 @@ frame on your own PC.
   sky, water and day-cycle editors, experience environments, world sounds
   with occlusion, headphone HRTF and room reverb (experimental), parcel
   music and media
-  on prims, with Aurora's media plugins pack, downloaded once you agree; an area search
+  on prims, with the media plugins pack, downloaded once you agree; an area search
   for the objects rezzed around you, with filters and sortable results;
   a Sound Explorer with local previews, source camera and sound blocking;
   walk-through portals of your own, with a way back and protection against
@@ -729,10 +726,10 @@ frame on your own PC.
 - **Groups** — creation, invitations, notices, roles, abilities, member
   moderation, bans, land contributions, L$ accounts and experiences.
 - **Land and regions** — redesigned About Land, land purchasing, landmarks,
-  the complete Region / Estate window (Aurora or classic eight tabs) with
+  the complete Region / Estate window (Cypher or classic eight tabs) with
   Top scripts / Top colliders, parcel script information, parcel / region
   environments, experience permission prompts and region restart alerts.
-- **Inventory and commerce** — Aurora's inventory window (tree, explorer and
+- **Inventory and commerce** — Cypher's inventory window (tree, explorer and
   details) or the Legacy one, fetched whole in the background at login, a
   second inventory window, resizable columns, advanced searches from visual
   rules and saved searches, picture previews on hover, giving by dropping on a
@@ -740,8 +737,8 @@ frame on your own PC.
   tools, folder colours, outfit backups to JSON, dedicated Marketplace and
   listings windows, compact import launcher and per-type editors; sound
   waveform previews, trimming, gain and splitting.
-- **Interface** — in fifteen languages, flat Aurora theme, Inter font, Tabler icons, glass island bars,
-  customizable toolbars on all four edges and a rearrangeable main menu, classic layout options, Aurora
+- **Interface** — in fifteen languages, Matrix-inspired Cypher theme, Inter font, Tabler icons, glass island bars,
+  customizable toolbars on all four edges and a rearrangeable main menu, classic layout options, Cypher
   search and Places windows, mini-map, world map, preferences and debug
   overlays; an immersive mode that keeps only the chat; Aurora team and
   Linden Lab marks; double-click walk / run / teleport and content-rating controls
@@ -781,7 +778,7 @@ The detailed list of what is done, in progress and to do is the team's plan,
 the AV project on It's a Plan; tasks archived at releases before it are in
 [docs/TASKS_ARCHIVE.md](docs/TASKS_ARCHIVE.md).
 
-## Using Aurora
+## Using Cypher
 
 ### Accounts and login
 
@@ -875,7 +872,7 @@ scenario is described in
 
 ### Water effects
 
-**Preferences › Aurora › Water** turns on the experimental enhanced water
+**Preferences › Cypher › Water** turns on the experimental enhanced water
 (off by default): waves, foam, wet shores, caustics, reflections, wakes,
 spray and an underwater view, each with its own switch, at the quality you
 choose. They are local visual effects: objects and avatars keep the
@@ -938,7 +935,7 @@ area are choices at the start of the bar, and the dock's joystick button
 shows a camera pad (turn, slide, a spring-loaded zoom rocker, the tilt, and
 orbit, free or first person). **L** or the AE-L button holds the automatic
 exposure, and the quick menu has a 2 s or 10 s self-timer. The photo panel anchored on the right and the
-Legacy Viewer's floater remain in Preferences › Aurora › Photo window.
+Legacy Viewer's floater remain in Preferences › Cypher › Photo window.
 
 In the panel, choose a
 destination (disk, inventory or profile feed), an aspect ratio and a
@@ -954,7 +951,7 @@ graphics and lighting settings.
 
 **Filters and effects**: the dock's three-circle button (or the **Filters**
 section of the photo window) opens the effects panel. Its tabs hold the
-Legacy Viewer's 30 photo filters, Aurora's 36 effects in five sections
+Legacy Viewer's 30 photo filters, 36 additional effects in five sections
 (film, colour, lens, creative, depth) and **My LUTs**, where **Import a
 .cube file…** adds a 3D LUT from Lightroom, DaVinci Resolve or Photoshop;
 the search looks in all three. Point at an effect to try it live, click to
@@ -980,7 +977,7 @@ avatar stays put. Hold the right mouse button to look, use Shift to move
 faster or Ctrl to move slower, and press Escape to return. The **Controls**
 window provides camera and movement pads, saved camera positions and free
 camera controls. A classic Legacy photo layout is available in
-Preferences › Aurora.
+Preferences › Cypher.
 
 ### Gestures
 
@@ -1007,14 +1004,14 @@ offers Collapse all / Expand all.
 ### Buttons and menus
 
 Right-click a toolbar and choose the final **Customize interface** action to open the
-command catalogue. Drag a command or a submenu from the Aurora menu to the top,
+command catalogue. Drag a command or a submenu from the Cypher menu to the top,
 bottom, left or right bar. Drag along a bar to reorder buttons, between bars to
 move them, or away from destinations to remove them. The floating preview shows
 a trash badge before release; dropping outside the viewer cancels. Empty bars show drop zones
-throughout interface editing. Drag inside the Aurora menu to reorder entries or move them into
+throughout interface editing. Drag inside the Cypher menu to reorder entries or move them into
 another submenu; a group cannot be moved inside itself.
 
-Choose **Customize interface** from the Aurora menu, or add its toolbar button,
+Choose **Customize interface** from the Cypher menu, or add its toolbar button,
 to enter the visual editing mode. The four bars remain
 translucent and outlined, including empty destinations. Glass groups are called
 blocks; drag their compact dotted handle to move every control together. The
@@ -1093,12 +1090,12 @@ Reset to defaults places its block at the left; explicit saved alignments stay i
 
 The **Presets** section above the catalogue offers four complete arrangements, saved layouts bundled with the viewer (`crates/aurora-viewer/assets/toolbar/`):
 
-- **Aurora**: separate chat and conversation blocks and grouped tools at the bottom; at the top, the Interfaces block with Preferences and the quick import bar after Bug report, then navigation, status, audio and notifications.
-- **Aurora OldSchool**: the traditional bottom toolbar, the build tools and Places on the left, and the six localized text menus after the Aurora, Bug report and Interfaces blocks.
-- **Aurora Photographer**: Aurora's bars with the capture tools on the left (snapshot, photo roll, 360° capture, immersive mode, Director, second camera) and Phototools, quick preferences, environments and personal lighting at the top.
+- **Cypher**: separate chat and conversation blocks and grouped tools at the bottom; at the top, the Interfaces block with Preferences and the quick import bar after Bug report, then navigation, status, audio and notifications.
+- **Cypher OldSchool**: the traditional bottom toolbar, the build tools and Places on the left, and the six localized text menus after the Cypher, Bug report and Interfaces blocks.
+- **Cypher Photographer**: Cypher's bars with the capture tools on the left (snapshot, photo roll, 360° capture, immersive mode, Director, second camera) and Phototools, quick preferences, environments and personal lighting at the top.
 - **Legacy**: the traditional arrangement and the existing global Legacy look, with the Interfaces block right of Bug report.
 
-**Save to a notecard…** asks for a name and creates a native inventory notecard in `#Aurora/Aurora Interfaces`, creating missing folders before uploading. The Interface layouts list reads this inventory folder automatically alongside the built-in presets; selecting a card restores it through the same guarded loader. It uses indented technical JSON containing the four bars, blocks, drawers, menu placements, separators and button appearances. **Load from a notecard…** browses your inventory and restores a validated configuration after you select a copyable notecard. The required `base` field restores Aurora or Legacy bars along with their layout; loading succeeds without a confirmation message. Other window styles, graphics preferences and window positions stay in effect. Cards use schema version 2; older cards are not supported. A download never replaces a layout or base you changed or locked while it was loading.
+**Save to a notecard…** asks for a name and creates a native inventory notecard in `#Aurora/Aurora Interfaces`, creating missing folders before uploading. The Interface layouts list reads this inventory folder automatically alongside the built-in presets; selecting a card restores it through the same guarded loader. It uses indented technical JSON containing the four bars, blocks, drawers, menu placements, separators and button appearances. **Load from a notecard…** browses your inventory and restores a validated configuration after you select a copyable notecard. The required `base` field restores Cypher or Legacy bars along with their layout; loading succeeds without a confirmation message. Other window styles, graphics preferences and window positions stay in effect. Cards use schema version 2; older cards are not supported. A download never replaces a layout or base you changed or locked while it was loading.
 
 Choosing a preset replaces the current toolbar arrangement, even locked: the new
 one stays locked. Selecting a button no longer inserts actions into this window;
@@ -1148,16 +1145,16 @@ Buttons, menu order, presentation and lock are shared by all accounts in the sam
 local profile. Lock prevents moving or removing commands and changing individual
 button overrides. The catalogue restores
 defaults or clears the bars. Existing per-account layouts are adopted from the
-first account used after the update. Preferences › Aurora offers glass islands
+first account used after the update. Preferences › Cypher offers glass islands
 and the classic bar layout, including where favourites appear.
 
 ### Inventory
 
-Aurora's inventory opens as the usual tree. Drag its edge, or use the widen
+Cypher's inventory opens as the usual tree. Drag its edge, or use the widen
 button in its title bar, to get the explorer: the folders move to a column,
 then a details pane, filter chips and a status bar appear. The **CMT** button
 chooses which rights each row shows: yours, the next owner's, both or none.
-Preferences › Aurora › Inventory brings back the Legacy window.
+Preferences › Cypher › Inventory brings back the Legacy window.
 
 The inventory's right-click menu offers "Move to…" for a folder, an item or a
 multiple selection. Type a name in the window's filter, choose the
@@ -1167,16 +1164,15 @@ destination folder then confirm with Move.
 
 The bug icon in the top bar, the Help menu, the login screen and the "Send a
 crash report" button after a crash open the project's
-[GitHub issue forms](https://github.com/Aurora-Viewer/Aurora-Viewer/issues/new/choose)
+[GitHub issue forms](https://github.com/CypherViewer/Cypher/issues/new/choose)
 in your browser; a GitHub account is needed. Choose the bug report template
 and describe what you were doing and what happened. After a crash, "Copy
 trace" and "Open report folder" in the same window give the technical
 details: the full trace may contain personal paths, review it before sharing.
 The bar button can be hidden in Preferences › Interface.
 
-Ideas and feature requests go to the
-[feedback board](https://feedback.aurora-viewer.org), where everyone can vote
-for them.
+Ideas and feature requests go to
+[GitHub Issues](https://github.com/CypherViewer/Cypher/issues).
 
 ### Where your files are
 
@@ -1189,25 +1185,25 @@ Conversation history (plain text, one file per conversation) is in
 Preferences › Chat shows the folder, turns logging off and erases it. These
 files never leave the machine and are never attached to a bug report.
 
-### Removing Aurora
+### Removing Cypher
 
-Preferences › Language and updates › "Remove Aurora from this computer"
-(or `aurora-viewer --uninstall`, see [Command line](#command-line)) removes
-what Aurora registered outside its own folders: the `secondlife://`,
+Preferences › Language and updates › "Remove Cypher from this computer"
+(or `cypher-viewer --uninstall` in an installed copy, see [Command line](#command-line)) removes
+what Cypher registered outside its own folders: the `secondlife://`,
 `hop://` and `x-grid-location-info://` link handler when it opens this
-Aurora (another viewer's stays), the Windows notification identity, the
-cache key and saved logins of the system's credential store, and Aurora's
+Cypher (another viewer's stays), the Windows notification identity, the
+cache key and saved logins of the system's credential store, and the viewer's
 Blender add-on. It then lists the folders that remain (settings, cache,
 logs, media plugins, and the cache or history folders you chose), each with
-an "Open folder" button: quit Aurora, then delete them and the viewer.
+an "Open folder" button: quit Cypher, then delete them and the viewer.
 
 ## Under the hood
 
 **What it is**
 
-- A Second Life viewer written in Rust; it is not a fork of an existing
-  viewer's codebase, but many parts are Rust ports of the Second Life viewer
-  and the Legacy Viewer, credited file by file in [NOTICE.md](NOTICE.md).
+- A Second Life viewer written in Rust, based on Aurora Viewer with
+  Folderstorm2's MCP implementation. See [NOTICE.md](NOTICE.md) for the
+  original projects and the code they port.
 - It speaks the same protocol as the Legacy Viewer (same messages, capabilities,
   request rates and defaults), so the servers see a well-behaved, familiar
   client.
@@ -1250,32 +1246,18 @@ see [Installing on Linux](docs/LINUX.md#building-from-source); on macOS,
 repository into it, then double-click **`aurora-tools.cmd`**:
 
 ```bat
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
+git clone https://github.com/CypherViewer/Cypher cypher
 ```
 
-The tools check the environment and offer to **repair** it: they install
-whatever is missing (GitHub CLI, the Visual Studio C++ tools, Rust), clone
-the reference viewers' sources (the Second Life viewer, Firestorm and
-Alchemy) next to the repository, and download the Rust
-toolchain and the crates. On Linux, `aurora-tools.sh` is the same tool (see
-[Installing on Linux](docs/LINUX.md#development-environment)). Then, driven by
-the keyboard: release /
-dev / debug viewers, demo, agents' tasks, disk, logs, live pull requests with
-Windows notifications, releases (see
-[HUMANS.md](HUMANS.md)).
+The inherited development tools can install missing build dependencies
+and manage local builds, demo sessions and worktrees. Use them from the
+Cypher clone.
 
-Without Git yet, this command (in a command prompt, in the project folder)
-installs everything, Git included:
-
-```bat
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = Join-Path $env:TEMP 'aurora-setup.ps1'; irm https://raw.githubusercontent.com/Aurora-Viewer/Aurora-Viewer/main/scripts/setup.ps1 -OutFile $f; & $f"
-```
-
-Or by hand, to build the viewer only:
+Or build the viewer directly:
 
 ```powershell
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
-cd aurora-viewer
+git clone https://github.com/CypherViewer/Cypher cypher
+cd cypher
 cargo build --release -p aurora-viewer
 ./target/release/aurora-viewer.exe
 ```
@@ -1283,7 +1265,7 @@ cargo build --release -p aurora-viewer
 Run the same checks as the CI with `./scripts/check.ps1` (rustfmt, clippy
 with warnings as errors, tests). Day-to-day development uses the default
 profile (`cargo run -p aurora-viewer`): it behaves like the release build
-without its slower full optimization of Aurora's own crates.
+without its slower full optimization of the viewer's own crates.
 `./scripts/build-release.ps1` builds GitHub's latest `main` with `--release`
 into `..\RELEASE\`.
 
@@ -1327,18 +1309,18 @@ exe before publishing; the local build also writes it to `version.txt`.
 
 | Argument | Effect |
 |---|---|
-| `--title <text>` | Names the window "Aurora Viewer <version> - <text> (Dev)" and its log file |
+| `--title <text>` | Names the window "Cypher Viewer <version> - <text> (Dev)" and its log file |
 | `--fps-limit <fps>` | Caps this instance at 1–500 fps without changing saved preferences |
 | `--vr-mode=first-person\|avatar\|flycam` | Starting camera mode when used with `--vr` |
 | `--vr` | Enters VR once the world shows, with a headset connected (Windows and Linux) |
 | `--language <code>` | Forces the language of this instance (`en`, `fr`, `ja`, or another language added to the catalogues), without changing the saved choice |
 | `--grid <name>` | Selects the login grid: `agni`, `aditi`, a saved grid name/nickname or a login URI (`--loginuri <uri>` too) |
 | `--login <first> <last>` | Logs in with this account as soon as the login screen opens, with the password remembered for it (never a password on the command line) |
-| `--packaged` | A package manager installs Aurora's updates, as `AURORA_PACKAGED=1` (`docs/LINUX.md`, *Updates*); the link entry Aurora registers passes it, before the link |
+| `--packaged` | A package manager installs Cypher's updates, as `AURORA_PACKAGED=1` (`docs/LINUX.md`, *Updates*); the link entry Cypher registers passes it, before the link |
 | `<slurl>`, `--url <slurl>` | Starts at this place, or hands it to the viewer already running; must come last |
 | `-h`, `--help` | Shows the help |
 | `-V`, `--version` | Prints the built version then exits, with no window, log or network |
-| `--uninstall` | Removes what Aurora registered on this computer, prints it and the folders left, then exits, with no window |
+| `--uninstall` | Removes what Cypher registered on this computer, prints it and the folders left, then exits, with no window |
 | `--safe` | Starts on the safe graphics (the Potato level); your graphics settings are kept aside and the login screen offers them back |
 
 - `--title`: adds a custom title and names the log file
@@ -1351,7 +1333,7 @@ exe before publishing; the local build also writes it to `version.txt`.
 - `--safe`: for graphics that leave the window black or close the viewer at
   every start, which reinstalling does not reset (the settings stay in the
   profile folder). On Windows, open the Start menu's Run (Win+R) and type the
-  path of `aurora-viewer.exe` followed by ` --safe`. The Second Life viewer,
+  path of the installed `cypher-viewer.exe` followed by ` --safe`. The Second Life viewer,
   Firestorm and Alchemy list a `--safe` argument too, which no longer does
   anything there.
 - `--vr`: what the VR button's "Restart in VR" passes when the headset was
@@ -1367,23 +1349,23 @@ exe before publishing; the local build also writes it to `version.txt`.
   command runs once in the world. When a viewer already runs, the link goes
   to it and the new process stops. On Windows, the last focused matching
   window receives it: a browser launch without `--title` reaches any online
-  Aurora window, including a titled test window; an explicit `--title` or
+  Cypher window, including a titled test window; an explicit `--title` or
   offline demo stays isolated. Linux matches the demo mode and `--title`.
   Preferences › Language and updates › "Open SLURL and Hypergrid links in
-  Aurora" registers all three schemes for the current user (the registry on
+  Cypher" registers all three schemes for the current user (the registry on
   Windows, a desktop entry and `mimeapps.list` on Linux, see
   [docs/LINUX.md](docs/LINUX.md#second-life-links)). Manage saved grids from
   the login grid menu or Preferences › Network and cache › Manage grids.
-- `--uninstall`: what Preferences › Language and updates › "Remove Aurora
+- `--uninstall`: what Preferences › Language and updates › "Remove Cypher
   from this computer" does, without its confirmation (see
-  [Removing Aurora](#removing-aurora)); it prints each part with its result,
+  [Removing Cypher](#removing-cypher)); it prints each part with its result,
   then the folders to delete, and exits with code 1 when a part could not be
-  removed. On Windows, run it as `aurora-viewer.exe --uninstall | more` so
+  removed. On Windows, run it as `cypher-viewer.exe --uninstall | more` so
   the terminal waits for its text. With `AURORA_DEMO=1` it is a dry run that
   removes nothing.
 - `--login`: the account follows the usual "remember" choices; a single
   user name is written `<name> Resident`. `--grid` alone selects the grid of
-  a new account's form. Aurora takes no password on the command line, where
+  a new account's form. Cypher takes no password on the command line, where
   the process list, the shell history and launcher logs would show it: it
   logs in with the password remembered for the account on that grid, and
   without one it stops on the account, waiting for the password to be typed.
@@ -1436,25 +1418,17 @@ its own task in its own git worktree:
 - [AGENTS.md](AGENTS.md) — rules for AI agents (testing, safety, PRs, reviews)
 - [HUMANS.md](HUMANS.md) — how the repository works for humans
 - [ARCHITECTURE.md](ARCHITECTURE.md) — scope, crates and file layout
-- [docs/TASKS_ARCHIVE.md](docs/TASKS_ARCHIVE.md) — tasks archived at
-  releases before 2026-12-18; everything else, open or finished, is in the
-  AV plan (AGENTS.md section 6)
+- [docs/TASKS_ARCHIVE.md](docs/TASKS_ARCHIVE.md) — historical upstream tasks
 - [docs/BRANDING.md](docs/BRANDING.md) — palette, logos, icons and UI rules
 - [docs/TESTING.md](docs/TESTING.md) — test switches (demo scenarios,
   captures, diagnostics) and profiling
 - [docs/IK_EDIT.md](docs/IK_EDIT.md) — frozen-pose skeleton editor
 
 Pull requests follow the [pull request template](.github/pull_request_template.md),
-whose How to test section gives the testers their steps. A check lists what
-a description is missing, and maintainers review a PR
-once its description and its CI are complete. An outside contributor's PR
-still incomplete 3 days later is closed, and can be reopened once it is
-complete. Each outside contributor has up to 10 pull requests in review at
-a time; the others wait in a queue and come back to review on their own,
-oldest first.
+whose How to test section gives reviewers the steps to verify a change.
 
-Aurora follows three reference viewers, whose sources are expected next to the
-repository (AGENTS.md, section 2): the network protocol and the rendering follow
+Cypher inherits Aurora's work with three reference viewers, whose sources
+are expected next to the repository (AGENTS.md, section 2): the network protocol and the rendering follow
 the Default release of the Second Life viewer (`../secondlife-viewer`, from
 [secondlife/viewer](https://github.com/secondlife/viewer)); the features follow
 the better of Firestorm (`../phoenix-firestorm`, from
@@ -1462,31 +1436,15 @@ the better of Firestorm (`../phoenix-firestorm`, from
 and the newest release of Alchemy (`../alchemy-viewer`, from
 [AlchemyViewer/Alchemy](https://github.com/AlchemyViewer/Alchemy)).
 
-Questions and ideas are welcome on [Discord](https://discord.gg/TK4nbMGmKt).
+Questions and ideas are welcome in [GitHub Issues](https://github.com/CypherViewer/Cypher/issues).
 
-## AI use
+## AI and MCP
 
-Aurora is made by people: developers, QA testers who test each version on
-the grid, a project manager, a community manager and moderators. Some
-contributors use AI coding assistants to help write code, and we say so
-openly.
-
-- **No AI in the viewer you download**: no AI feature, no AI model, nothing
-  sent to an AI service.
-- **AI never sees your password**: the AI tools run only on the developers'
-  computers while they write code. Your password goes from your computer to
-  the grid you log in to (Linden Lab, for Second Life), and nowhere else.
-- **[AGENTS.md](AGENTS.md) is not part of the viewer**: it holds the
-  guidelines for contributors who use AI, so that those tools follow strict
-  rules. Its first rule forbids them to connect to Second Life or to handle
-  any user name or password.
-- **No AI-generated art**: images, sounds, icons and design are made by
-  people.
-- **Every change is tested by a person** before it is merged, then by QA
-  testers on the grid.
-
-Questions and answers, and the details:
-[AI use policy](https://aurora-viewer.org/ai-policy/).
+Cypher is designed to be operated by AI agents via MCP. The viewer exposes
+native capabilities through its local MCP sidecar. Agents can use its tools
+to build, script, manage assets and inventory, and test their work. The
+[Cypher MCP development](#cypher-mcp-development) section describes setup
+and session operation.
 
 ## Security
 
@@ -1495,59 +1453,40 @@ Found a vulnerability? Please report it privately, not in a public issue:
 
 ## Privacy
 
-The Aurora team runs no server: the viewer talks to Linden Lab, and to other
-services only for the features you use. The
-[privacy policy](https://aurora-viewer.org/privacy/) lists what is sent, to
-whom, and what stays on your computer; it is also linked from Preferences ›
-Privacy. Questions about it: [contact@aurora-viewer.org](mailto:contact@aurora-viewer.org).
+The viewer uses the grid and services required for its features. Cypher's
+MCP bridge runs locally and can use the account session opened in the viewer.
+Local assistant access and privacy settings are managed in Preferences ›
+Privacy. Saved account information is handled by the viewer under its own
+Cypher installation identity.
 
 ## License
 
 Copyright © 2026 the Aurora Viewer contributors.
 
-Aurora Viewer is free software under the
+Cypher Viewer is free software under the
 [GNU General Public License v3](LICENSE). Parts of it are ported
 from the Second Life viewer and Firestorm (originally LGPL 2.1); see
 [NOTICE.md](NOTICE.md) for details and third-party licenses.
 
-The name and the wolf logo identify the team's own builds: a modified version
-takes its own name and icon, see [TRADEMARKS.md](TRADEMARKS.md). The only
-official downloads are on [aurora-viewer.org](https://aurora-viewer.org) and in
-this repository's [releases](https://github.com/Aurora-Viewer/Aurora-Viewer/releases).
+Cypher uses its own name and icon. Aurora Viewer's name and wolf logo identify
+the upstream project; see [TRADEMARKS.md](TRADEMARKS.md). Published Cypher downloads are available from this repository's
+[releases](https://github.com/CypherViewer/Cypher/releases).
 
-Aurora Viewer is not affiliated with Linden Lab or the Firestorm project.
+Cypher Viewer is a third-party viewer independent of Linden Lab.
 Second Life® is a trademark of Linden Research, Inc.
 
 Experimental headset viewing: [cross-platform VR setup and limitations](docs/VR.md).
 
 ## Cypher MCP development
 
-Cypher integrates the Folderstorm2 MCP protocol, sidecar and native viewer
-bridge. The sidecar communicates over stdio and discovers authenticated
-loopback endpoints under Cypher's discovery directory.
+Cypher integrates the Folderstorm2 MCP protocol, sidecar and native viewer bridge. The sidecar communicates over stdio, discovers authenticated loopback endpoints under Cypher's discovery directory and exposes the native tools to an MCP client.
 
-Build the sidecar with `cargo build -p folderstorm-mcp --bin cypher-mcp`.
-Start the viewer with `cargo run -p aurora-viewer -- --mcp-api` to enable
-MCP for that session, or enable Local assistant access in Preferences ›
-Privacy. The setup section provides a client configuration and connection
-check. `CYPHER_MCP_DISCOVERY` can select a separate discovery directory.
+- [Quick-start](docs/QUICKSTART.md) — install, connect Codex, start the viewer and try the demo.
+- [MCP help](docs/MCP.md) — capability list, example calls, deployment and troubleshooting.
+- [Tailslide help](docs/TAILSLIDE.md) — offline LSL compilation, with no viewer or grid login required.
 
-For offline viewer integration testing, set `AURORA_DEMO=1` and
-`AURORA_DEMO_MCP=ask`. These are demo fixtures, independent of a grid login.
+### Build from source
 
-### Windows installer
+Build the viewer and sidecar with `cargo build -p aurora-viewer -p folderstorm-mcp`. Start the viewer with `cargo run -p aurora-viewer -- --mcp-api` to enable MCP for that session, or enable Local assistant access in Preferences › Privacy. `CYPHER_MCP_DISCOVERY` can select a separate discovery directory. For an offline viewer demo, run with `AURORA_DEMO=1` or use `viewer_launch` with `demo: true`.
 
-Build the native viewer and sidecar, then run `./scripts/build-cypher-installer.ps1`.
-The output is `dist/Cypher-Setup.exe`. It installs the viewer and MCP sidecar
-side by side under the user's Programs folder, creates a Cypher Viewer Start
-menu shortcut, and writes the MCP client configuration as `mcp.json` and
-`codex-mcp.toml` in the installation folder. The shortcut enables local
-assistant access for that session; permissions are still set in Privacy.
-The underlying session host's multi-avatar tools require a running session
-host. The standalone viewer remains launchable from its shortcut or binary.
-
-### Autonomous sessions
-
-Launch with `--mcp-api` for full MCP access for that session. Add `--login-saved` to request login using the currently selected remembered account. The viewer retains its normal credential handling. The `viewer_shutdown` tool requests a graceful logout and exit without the ordinary quit confirmation. Paid uploads require an available configured allowance.
-
-Cypher stores its settings, saved login profiles, native credential entries, cache, logs and media plugins under its own Cypher identity. Existing Aurora data is left in place. Sign in once in Cypher to save an account for future autonomous sessions.
+See [quick-start](docs/QUICKSTART.md) for the installed Windows package and autonomous sessions, and [Updates](docs/UPDATES.md) for release channel details.

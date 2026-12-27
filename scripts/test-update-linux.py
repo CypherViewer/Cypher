@@ -44,6 +44,14 @@ def package(repo, exe, out, version):
     (out / "assets/emoji").mkdir(parents=True, exist_ok=True)
     (out / "assets/dictionaries").mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe, out / EXE)
+    shutil.copy2(repo / "target/debug/cypher-mcp", out / "cypher-mcp")
+    shutil.copy2(repo / "target/tailslide/tailslide", out / "tailslide")
+    (out / "assets/tailslide").mkdir(parents=True, exist_ok=True)
+    for name in ("LICENSE", "NOTICE.txt", "THIRD-PARTY-NOTICES.txt", "REVISION.txt"):
+        shutil.copy2(repo / "target/tailslide" / name, out / "assets/tailslide")
+    (out / "docs").mkdir(parents=True, exist_ok=True)
+    for name in ("QUICKSTART.md", "MCP.md", "TAILSLIDE.md", "UPDATES.md"):
+        shutil.copy2(repo / "docs" / name, out / "docs")
     shutil.copy2(repo / "assets/emoji/LICENSE-OFL.txt", out / "assets/emoji")
     (out / "assets/fonts").mkdir(parents=True, exist_ok=True)
     for licence in (repo / "crates/aurora-viewer/assets/fonts").glob("LICENSE-*.txt"):
@@ -56,8 +64,8 @@ def package(repo, exe, out, version):
             shutil.copy2(licence, out / "assets/dictionaries" / f"{folder.name}-LICENSE.txt")
     for name in ("LICENSE", "NOTICE.md", "README.md"):
         shutil.copy2(repo / name, out)
-    shutil.copy2(repo / "packaging/linux/aurora-viewer.desktop", out)
-    shutil.copy2(repo / "assets/branding/aurora-logo.svg", out / "aurora-viewer.svg")
+    shutil.copy2(repo / "packaging/linux/aurora-viewer.desktop", out / "cypher-viewer.desktop")
+    shutil.copy2(repo / "assets/branding/cypher-icon-white.svg", out / "cypher-viewer.svg")
     (out / "aurora-install.json").write_text(
         json.dumps({"schema": 1, "version": version}), encoding="utf-8"
     )
@@ -203,10 +211,12 @@ def main():
     feed = root / "feed"
     feed.mkdir(parents=True)
     install = root / "install"
-    folder = f"Aurora-Viewer-v{next_version}-linux-x64"
+    folder = f"Cypher-Viewer-v{next_version}-linux-x64"
 
     previous = os.environ.pop("AURORA_UPDATE_TEST_VERSION", None)
     try:
+        run("pwsh", "./scripts/build-tailslide.ps1")
+        run("cargo", "build", "--locked", "-p", "folderstorm-mcp")
         build(FIRST)
         package(repo, repo / "target/debug/aurora-viewer", install, FIRST)
         build(next_version)
@@ -298,7 +308,7 @@ def main():
     (feed / "releases.json").write_text(json.dumps(releases), encoding="utf-8")
     (feed / "release.html").write_text(
         "<!doctype html><meta charset=\"utf-8\"><title>Test release</title>"
-        f"<p>Local test release of Aurora {next_version}.</p>",
+        f"<p>Local test release of Cypher {next_version}.</p>",
         encoding="utf-8",
     )
 

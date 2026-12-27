@@ -232,7 +232,6 @@ pub fn show(
     let mut clicked = None;
     let mut edited = None;
     let mut action = LoginAction::None;
-    let mut card_rect = Rect::NOTHING;
     let mut arrow_direction = 0;
     let mut centred = None;
     let enter_shortcut = !grids_open
@@ -311,7 +310,6 @@ pub fn show(
                                     ui.set_width(340.0);
                                     super::credentials_form::content(ui, p, icons, settings, form, true, progress)
                                 });
-                                card_rect = response.response.rect;
                                 if response.inner {
                                     action = LoginAction::Login;
                                 }
@@ -333,7 +331,6 @@ pub fn show(
                             && !grids_open
                             && !form.editing
                             && !form.managing
-                            && !form.show_info
                             && !form.busy
                             && form.pending_connect.is_none()
                             && !egui::Popup::is_any_open(&ctx);
@@ -444,7 +441,6 @@ pub fn show(
                                     let hovered = !form.busy
                                         && !form.editing
                                         && !form.managing
-                                        && !form.show_info
                                         && form.pending_connect.is_none()
                                         && !form.motion.is_dragging()
                                         && !egui::Popup::is_any_open(&ctx)
@@ -639,7 +635,6 @@ pub fn show(
                                 form.motion.height = measured_height;
                                 ctx.request_discard("account card height changed");
                             }
-                            card_rect = browse_rect;
                             if paginated {
                                 ui.vertical(|ui| {
                                     ui.set_width(26.0);
@@ -717,7 +712,6 @@ pub fn show(
         && !form.busy
         && !form.editing
         && !form.managing
-        && !form.show_info
         && form.pending_connect.is_none()
         && !egui::Popup::is_any_open(&ctx)
     {
@@ -749,14 +743,7 @@ pub fn show(
             };
         }
     }
-    if let Some(width) = layout.sidebar
-        && card_rect.is_positive()
-        && super::chrome::sidebar(&ctx, p, icons, info, card_rect, width, screen.bottom() - 92.0)
-    {
-        // "All news": the whole list, in the news dialog
-        form.show_info = true;
-    }
-    let chrome_action = super::chrome::footer(&ctx, p, icons, info, layout.sidebar.is_some(), form);
+    let chrome_action = super::chrome::footer(&ctx, p, icons, info, form);
     if !matches!(chrome_action, LoginAction::None) {
         action = chrome_action;
     }
@@ -910,7 +897,6 @@ fn wheel(ctx: &Context, settings: &mut Settings, form: &mut LoginForm, layout: &
         && !crate::ui::grids::is_open(ctx)
         && !form.editing
         && !form.managing
-        && !form.show_info
         && !form.busy
         && form.pending_connect.is_none()
         && !form.motion.is_dragging()
@@ -2119,7 +2105,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_login_restores_information_and_keeps_actions_near_growing_cards() {
+    fn wide_login_keeps_only_cypher_links_and_actions_near_growing_cards() {
         let mut spacing = Vec::new();
         for size in [Vec2::new(1600.0, 900.0), Vec2::new(2560.0, 1440.0), Vec2::new(1440.0, 620.0)] {
             let ctx = Context::default();
@@ -2160,39 +2146,33 @@ mod tests {
             }
             let output = output.expect("synthetic frame");
             for label in [
-                "Discord",
                 "GitHub",
-                aurora_i18n::tr!("ui-login-website"),
-                aurora_i18n::tr!("ui-login-join-the-community"),
-                aurora_i18n::tr!("ui-login-news"),
-                aurora_i18n::tr!("login-news-all"),
+                aurora_i18n::tr!("bug-title"),
                 aurora_i18n::tr!("update-check"),
                 crate::ui::login::client_tagline(),
             ] {
                 assert!(text_rect(&output, label).is_some(), "missing {label}");
             }
             let area = |id| ctx.memory(|m| m.area_rect(egui::Id::unique(id))).expect("login area");
-            let news = area("login_news");
-            for id in ["login_settings", "login_accessibility"] {
-                assert!(area(id).bottom() < news.top(), "{size:?}: {id} overlaps the news");
+            for label in [
+                "Discord",
+                aurora_i18n::tr!("ui-login-website"),
+                aurora_i18n::tr!("ui-login-join-the-community"),
+                aurora_i18n::tr!("ui-login-news"),
+                aurora_i18n::tr!("login-news-all"),
+            ] {
+                assert!(text_rect(&output, label).is_none(), "unexpected {label}");
             }
-            // the version and its update state sit in the footer, beside or
-            // just above Check for updates and Quit, under the news
+            assert!(ctx.memory(|m| m.area_rect(egui::Id::unique("login_news"))).is_none());
             let (buttons, version) = (area("login_quit"), area("login_footer_version"));
-            assert!(
-                news.bottom() < version.top().min(buttons.top()),
-                "{size:?}: the news reach the footer"
-            );
+            for id in ["login_settings", "login_accessibility"] {
+                assert!(area(id).bottom() < buttons.top(), "{size:?}: {id} overlaps the footer");
+            }
             assert!(!version.intersects(buttons), "{size:?}: the version covers the buttons");
             assert!(version.bottom() <= buttons.bottom() + 0.5);
             let alpha = text_rect(&output, "synthetic-alpha").expect("first card");
             let beta = text_rect(&output, "synthetic-beta").expect("second card");
             spacing.push(beta.left() - alpha.left());
-            let layout = super::super::layout::Layout::new(Rect::from_min_size(egui::Pos2::ZERO, size), 2);
-            assert!(
-                text_rect(&output, aurora_i18n::tr!("ui-login-news")).expect("news column").left()
-                    > beta.left() + layout.card_width - f32::from(layout.margin)
-            );
             let connect = text_rect(&output, aurora_i18n::tr!("ui-login-log-in")).expect("connect button");
             let add = text_rect(&output, aurora_i18n::tr!("login-accounts-add")).expect("add button");
             assert!(add.top() > connect.bottom() && add.top() - connect.bottom() < 100.0);

@@ -1,5 +1,4 @@
-//! Shared login information, community links, the footer with the version
-//! and its updates, and the preferences button.
+//! Login notices, footer links and version updates, and the preferences button.
 use super::{LoginAction, LoginForm};
 use crate::theme::Palette;
 use crate::ui::{
@@ -7,7 +6,7 @@ use crate::ui::{
     news::{LoginInfo, VersionState},
     widgets::{self, ActionKind},
 };
-use egui::{Color32, Context, Id, Rect, RichText, Sense, Vec2};
+use egui::{Color32, Context, Id, Rect, Sense, Vec2};
 
 const ACTION_TOP: f32 = 20.0;
 const ACTION_SIZE: f32 = 30.0;
@@ -15,26 +14,13 @@ const ACTION_SIZE: f32 = 30.0;
 /// Height of the footer's buttons, and of its texts, which line up with them.
 const FOOTER_ROW: f32 = 30.0;
 
-/// The news beside the cards, from their top (`news_feed`). Returns true when
-/// "All news" was clicked: the caller opens the news dialog.
-pub fn sidebar(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, card: Rect, width: f32, lowest: f32) -> bool {
-    let screen = ctx.content_rect();
-    let left = screen.right() - 32.0 - width;
-    // Both login layouts share the top-right actions: the news keep clear of
-    // their row on a short window.
-    let column = Rect::from_min_max(
-        egui::pos2(left, screen.top() + ACTION_TOP + ACTION_SIZE + 8.0),
-        egui::pos2(screen.right(), lowest),
-    );
-    let top = card.top().max(column.top());
-    egui::Area::new(Id::unique("login_news"))
-        .fixed_pos(egui::pos2(left, top))
-        .constrain_to(column)
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            super::news_feed(ui, p, icons, info, (card.bottom().min(lowest) - top).max(120.0))
-        })
-        .inner
+/// A tagged release may still ship without an updater configuration.
+fn unconfigured_version_label(version: &str) -> &'static str {
+    if version.is_empty() || version.contains('+') || version == "0.0.0" {
+        aurora_i18n::tr!("ui-login-development-version")
+    } else {
+        aurora_i18n::tr!("ui-login-updates-not-configured")
+    }
 }
 
 /// The installed version's update state: its icon, its words and their
@@ -49,11 +35,7 @@ fn update_state(p: &Palette, info: &LoginInfo) -> (&'static str, String, Color32
         ),
         VersionState::Checking => ("refresh", aurora_i18n::tr!("ui-login-checking").to_owned(), p.muted),
         VersionState::Failed => ("refresh", aurora_i18n::tr!("ui-login-unable-to-check").to_owned(), p.muted),
-        VersionState::NotConfigured => (
-            "circle-check-filled",
-            aurora_i18n::tr!("ui-login-development-version").to_owned(),
-            p.muted,
-        ),
+        VersionState::NotConfigured => ("refresh", unconfigured_version_label(aurora_version::version()).to_owned(), p.muted),
     }
 }
 
@@ -73,7 +55,7 @@ fn row_text(ui: &mut egui::Ui, icons: &Icons, icon: Option<&str>, text: &str, co
     ui.painter().galley(at, galley, color);
 }
 
-pub fn footer(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, sidebar_visible: bool, form: &mut LoginForm) -> LoginAction {
+pub fn footer(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, form: &mut LoginForm) -> LoginAction {
     let mut action = LoginAction::None;
     if form.safe_graphics.is_some()
         || form.photo_quality_off
@@ -120,17 +102,9 @@ pub fn footer(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, sideb
     let links = egui::Area::new(Id::unique("login_links"))
         .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(25.0, -20.0))
         .show(ctx, |ui| {
-            ui.label(
-                RichText::new(aurora_i18n::tr!("ui-login-join-the-community"))
-                    .size(11.5)
-                    .color(p.muted),
-            );
-            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                super::link_button(ui, p, "brand-discord-filled", "Discord", crate::links::DISCORD);
                 super::link_button(ui, p, "brand-github-filled", "GitHub", crate::links::GITHUB);
-                super::link_button(ui, p, "world-filled", aurora_i18n::tr!("ui-login-website"), crate::links::WEBSITE);
                 let bug = widgets::action_button(
                     ui,
                     p,
@@ -143,19 +117,6 @@ pub fn footer(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, sideb
                     action = LoginAction::ReportBug;
                 } else if bug.secondary_clicked() {
                     action = LoginAction::CopyVersion;
-                }
-                if !sidebar_visible
-                    && widgets::action_button(
-                        ui,
-                        p,
-                        "article-filled",
-                        aurora_i18n::tr!("ui-login-news"),
-                        ActionKind::Flat,
-                        Vec2::new(0.0, 30.0),
-                    )
-                    .clicked()
-                {
-                    form.show_info = true;
                 }
             });
         });
@@ -242,20 +203,26 @@ pub fn footer(ctx: &Context, p: &Palette, icons: &Icons, info: &LoginInfo, sideb
             });
         });
     ctx.data_mut(|d| d.insert_temp(state_width_id, state.response.rect.width()));
-    if form.show_info {
-        let size = super::news_reader_size(ctx);
-        let response = widgets::Modal::new(Id::unique("accounts_news_dialog")).show(ctx, |ui| {
-            super::news_reader(ui, p, icons, info, size);
-            ui.add_space(6.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::default_button(ui.button(aurora_i18n::tr!("common-close"))).clicked() {
-                    form.show_info = false;
-                }
-            });
-        });
-        if response.should_close() {
-            form.show_info = false;
+    action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unconfigured_updates_keep_the_release_and_development_labels_distinct() {
+        for version in ["1.0.0", "1.0.0-beta.1"] {
+            assert_eq!(
+                unconfigured_version_label(version),
+                aurora_i18n::tr!("ui-login-updates-not-configured")
+            );
+        }
+        for version in ["1.0.0+2.gabcdef", "0.0.0+0.gunknown", "0.0.0"] {
+            assert_eq!(
+                unconfigured_version_label(version),
+                aurora_i18n::tr!("ui-login-development-version")
+            );
         }
     }
-    action
 }

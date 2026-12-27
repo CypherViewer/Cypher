@@ -27,6 +27,12 @@ operation infrastructure and viewer adapters are derived from
 `dac447afaeed515126b79e883244e24a7940c84e`, copyright the Folderstorm2
 contributors, under GPL-3.0-or-later. Original source notices are retained.
 
+Cypher also bundles the separate [Tailslide LSL compiler](https://github.com/secondlife/tailslide),
+pinned to revision `f950e066863f215c2d22c66fc9498b12d4387b7f`. Tailslide is
+distributed under the MIT license, with the upstream and third-party notices
+shipped alongside it in `assets/tailslide/`. The compiler is invoked as a
+local program and its compiled output is not executed by Cypher.
+
 ## Code derived from the Second Life viewer, Firestorm and Alchemy
 
 Many parts of this program are Rust ports of the Second Life viewer

@@ -21,11 +21,43 @@ use super::*;
 use crate::ui::scripts::Action;
 use crate::world::inventory::actions as rules;
 use aurora_net::build::{BuildCmd, perm};
-use aurora_net::scripts::{DEFAULT_SOURCE, ScriptSaved, ScriptTarget};
+use aurora_net::scripts::{CompileTarget, DEFAULT_SOURCE, ScriptOptions, ScriptSaved, ScriptTarget};
+use folderstorm_mcp_bridge::tailslide;
 use uuid::Uuid;
 
 /// GP_OBJECT_MANIPULATE (roles_constants.h).
 const GP_OBJECT_MANIPULATE: u64 = 1 << 38;
+
+/// A demo save waits for the external compiler off the render thread.
+pub(super) struct PendingDemoCompile {
+    request: Uuid,
+    target: ScriptTarget,
+    source: String,
+    options: ScriptOptions,
+    result: crossbeam_channel::Receiver<Result<tailslide::CompileResult, folderstorm_mcp_bridge::ToolError>>,
+}
+
+/// Tailslide reports one-based positions. The editor and MCP save receipts
+/// use the grid's zero-based `(line, column) : ERROR : message` convention.
+fn demo_compile_error(raw: &str) -> Option<String> {
+    let error = raw.strip_prefix("ERROR::")?.trim();
+    let position = error
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(')'))
+        .and_then(|(at, message)| {
+            let (line, column) = at.split_once(',')?;
+            Some((line.trim().parse::<u64>().ok()?, column.trim().parse::<u64>().ok()?, message))
+        });
+    Some(match position {
+        Some((line, column, message)) => format!(
+            "({}, {}) : ERROR : {}",
+            line.saturating_sub(1),
+            column.saturating_sub(1),
+            message.trim_start_matches([' ', ':'])
+        ),
+        None => error.to_owned(),
+    })
+}
 
 const SYNTAX_DEMO_SOURCE: &str = r#"// LSL: types, variables, functions and events
 integer count = 0;
@@ -243,6 +275,7 @@ impl App {
     }
 
     pub(super) fn demo_script_steps(&mut self) {
+        self.poll_demo_script_compiles();
         let Ok(mode) = std::env::var("AURORA_DEMO_SCRIPTS") else { return };
         let syntax_demo = matches!(
             mode.as_str(),
@@ -1058,34 +1091,112 @@ impl App {
                 options,
                 ..
             } => {
-                // A named marker simulates a server diagnostic in demo mode;
-                // this is deliberately not a local LSL compiler.
-                let compiled = !source.contains("AURORA_DEMO_SYNTAX_ERROR");
-                log::info!("demo scripts: saved {} for target {}", target.item, options.compile.name());
-                let asset = Uuid::new_v4();
-                self.demo_script_sources.insert(*target, source.clone());
-                self.demo_script_experiences.insert(*target, options.experience);
-                self.build_demo
-                    .save_script(*target, asset, compiled && options.running, options.compile);
-                let result = Ok(ScriptSaved {
-                    asset,
-                    compiled,
-                    checked: true,
-                    errors: if compiled {
-                        vec![]
+                let local_target = match options.compile {
+                    CompileTarget::Mono => Some(tailslide::Target::Mono),
+                    CompileTarget::Lsl2 => Some(tailslide::Target::Lso),
+                    _ => None,
+                };
+                if let Some(local_target) = local_target {
+                    if self.demo_script_compiles.len() >= 16 {
+                        self.on_app_event(NetEvent::ScriptSaved {
+                            request: *request,
+                            target: *target,
+                            result: Err("The local compiler queue is full; retry the save.".into()),
+                        });
                     } else {
-                        vec!["(5, 9) : ERROR : Syntax error".into()]
-                    },
-                });
-                self.on_app_event(NetEvent::ScriptSaved {
-                    request: *request,
-                    target: *target,
-                    result,
-                });
+                        let (tx, rx) = crossbeam_channel::bounded(1);
+                        let input = source.clone();
+                        self.net.runtime().spawn_blocking(move || {
+                            let _ = tx.send(tailslide::compile(&input, local_target));
+                        });
+                        self.demo_script_compiles.push_back(PendingDemoCompile {
+                            request: *request,
+                            target: *target,
+                            source: source.clone(),
+                            options: *options,
+                            result: rx,
+                        });
+                    }
+                } else {
+                    // The separate SLua demo fixture has no local compiler.
+                    // Its simulated status is explicit; it is not a checked LSL result.
+                    self.finish_demo_script_save(
+                        *request,
+                        *target,
+                        source.clone(),
+                        *options,
+                        (false, false, vec!["This script target requires the grid compiler.".into()]),
+                    );
+                }
             }
             _ => return false,
         }
         true
+    }
+
+    fn poll_demo_script_compiles(&mut self) {
+        while let Some(pending) = self.demo_script_compiles.front() {
+            let result = match pending.result.try_recv() {
+                Ok(result) => result,
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    self.egui_ctx.request_repaint_after(Duration::from_millis(20));
+                    break;
+                }
+                Err(crossbeam_channel::TryRecvError::Disconnected) => Err(folderstorm_mcp_bridge::ToolError::new(
+                    folderstorm_mcp_bridge::ErrorCode::Failed,
+                    "Local compiler worker stopped before returning a result",
+                )),
+            };
+            let Some(pending) = self.demo_script_compiles.pop_front() else {
+                break;
+            };
+            let (compiled, checked, errors) = match result {
+                Ok(result) => (
+                    result.compiled,
+                    true,
+                    result.diagnostics.iter().filter_map(|line| demo_compile_error(line)).collect(),
+                ),
+                Err(error) => (false, false, vec![error.to_string()]),
+            };
+            self.finish_demo_script_save(
+                pending.request,
+                pending.target,
+                pending.source,
+                pending.options,
+                (compiled, checked, errors),
+            );
+        }
+    }
+
+    fn finish_demo_script_save(
+        &mut self,
+        request: Uuid,
+        target: ScriptTarget,
+        source: String,
+        options: ScriptOptions,
+        outcome: (bool, bool, Vec<String>),
+    ) {
+        let (compiled, checked, errors) = outcome;
+        log::info!(
+            "demo scripts: saved {} for target {}, compiled={compiled} checked={checked}",
+            target.item,
+            options.compile.name()
+        );
+        let asset = Uuid::new_v4();
+        self.demo_script_sources.insert(target, source);
+        self.demo_script_experiences.insert(target, options.experience);
+        self.build_demo
+            .save_script(target, asset, compiled && options.running, options.compile);
+        self.on_app_event(NetEvent::ScriptSaved {
+            request,
+            target,
+            result: Ok(ScriptSaved {
+                asset,
+                compiled,
+                checked,
+                errors,
+            }),
+        });
     }
 }
 
@@ -1102,6 +1213,15 @@ fn task_script_refused(build: &crate::build::BuildTool, world: &crate::world::Wo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tailslide_demo_diagnostics_use_grid_positions() {
+        assert_eq!(
+            demo_compile_error("ERROR:: (  5,  9): [E10020] syntax error"),
+            Some("(4, 8) : ERROR : [E10020] syntax error".into())
+        );
+        assert_eq!(demo_compile_error("WARN:: (  1,  2): unused variable"), None);
+    }
 
     #[test]
     fn script_source_requires_copy_and_modify_except_read_only_library() {

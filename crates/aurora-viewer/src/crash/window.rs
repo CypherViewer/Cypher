@@ -479,7 +479,7 @@ impl Recovery {
                     if widgets::action_button(ui, p, "x", cancel, ActionKind::Flat, big).clicked() {
                         self.sending.github.cancel_authorization();
                     }
-                } else {
+                } else if self.sending.github.can_authorize() {
                     let connect = aurora_i18n::tr!("crash-github-connect");
                     if widgets::action_button(ui, p, "brand-github-filled", connect, ActionKind::Primary, big).clicked() {
                         self.sending.github.authorize();

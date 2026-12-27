@@ -172,6 +172,11 @@ try {
         # the Rust version this commit names, one install at a time for the PC
         Install-RustVersion $src
         Invoke-Checked 'cargo build' { cargo build --release --locked -p aurora-viewer @features }
+        $tailslideBuild = Join-Path $src 'scripts/build-tailslide.ps1'
+        if (Test-Path -LiteralPath $tailslideBuild) {
+            Invoke-Checked 'cargo build MCP' { cargo build --release --locked -p folderstorm-mcp }
+            & $tailslideBuild
+        }
     } finally {
         if ($null -ne $previousVersionTag) {
             [Environment]::SetEnvironmentVariable('AURORA_VERSION_TAG', $previousVersionTag, 'Process')
@@ -192,7 +197,7 @@ try {
     $verifyVersion = Join-Path $src 'scripts\verify-version.ps1'
     if (Test-Path -LiteralPath $verifyVersion) {
         $reportedVersion = (& $builtExe --version | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $reportedVersion -notmatch '^Aurora Viewer (\S+)$') {
+        if ($LASTEXITCODE -ne 0 -or $reportedVersion -notmatch '^(?:Aurora|Cypher) Viewer (\S+)$') {
             throw "The built viewer did not report a valid version: '$reportedVersion'."
         }
         $exactTag = git -C $src describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exact-match 2>$null
@@ -203,7 +208,18 @@ try {
     $package = Join-Path $src 'scripts\package.ps1'
     if (-not (Test-Path -LiteralPath $package)) { $package = Join-Path $PSScriptRoot 'package.ps1' }
     if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction Stop }
-    & $package -Exe $builtExe -Out $out -Source $src
+    if (Test-Path -LiteralPath (Join-Path $src 'scripts/build-tailslide.ps1')) {
+        $mcpName = if ($onWindows) { 'cypher-mcp.exe' } else { 'cypher-mcp' }
+        $mcpExe = Join-Path $src "target/release/$mcpName"
+        & $package -Exe $builtExe -Out $out -Source $src -McpExe $mcpExe
+        if ($onWindows) {
+            Rename-Item -LiteralPath (Join-Path $out $exeName) -NewName 'cypher-viewer.exe'
+            $exeName = 'cypher-viewer.exe'
+            & (Join-Path $src 'scripts/build-cypher-installer.ps1') -ViewerExe $builtExe -McpExe $mcpExe -Out (Join-Path $out 'installer')
+        }
+    } else {
+        & $package -Exe $builtExe -Out $out -Source $src
+    }
     @(
         if ($reportedVersion) { $reportedVersion }
         "${what}: $((git -C $src log -1 --format='%h %s (%ci)').Trim())"

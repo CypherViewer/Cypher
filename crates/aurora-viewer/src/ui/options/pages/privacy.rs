@@ -298,22 +298,26 @@ pub(super) fn page(cx: &mut Cx) {
             },
         );
     });
-    // The project's privacy policy, on the website.
-    cx.group(tr!("ui-options-your-data"), |cx| {
-        let p = cx.p;
-        cx.link_as("privacy.policy").row(
-            tr!("ui-options-privacy-policy"),
-            tr!("ui-options-privacy-policy-hint"),
-            &Nothing,
-            |ui, _| {
-                let read = tr!("ui-options-privacy-policy-open");
-                if widgets::action_button(ui, &p, "external-link", read, widgets::ActionKind::Flat, egui::Vec2::new(0.0, 24.0)).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(crate::links::PRIVACY_POLICY));
-                }
-                false
-            },
-        );
-    });
+    // Display a project policy only when Cypher publishes one.
+    if !crate::links::PRIVACY_POLICY.is_empty() {
+        cx.group(tr!("ui-options-your-data"), |cx| {
+            let p = cx.p;
+            cx.link_as("privacy.policy").row(
+                tr!("ui-options-privacy-policy"),
+                tr!("ui-options-privacy-policy-hint"),
+                &Nothing,
+                |ui, _| {
+                    let read = tr!("ui-options-privacy-policy-open");
+                    if widgets::action_button(ui, &p, "external-link", read, widgets::ActionKind::Flat, egui::Vec2::new(0.0, 24.0))
+                        .clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(crate::links::PRIVACY_POLICY));
+                    }
+                    false
+                },
+            );
+        });
+    }
     super::local_assistant::page(cx);
 }
 

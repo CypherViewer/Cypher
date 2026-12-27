@@ -289,8 +289,8 @@ pub async fn install(
     }
     let stage = Stage::new(root).map_err(|e| failure(Failure::Filesystem, e))?;
     let folder = pack.folder();
-    let url = source
-        .asset_url(&pack.tag(), &format!("{folder}.zip"))
+    let (source, url) = source
+        .pinned_pack(&pack.tag(), &format!("{folder}.zip"))
         .map_err(|e| failure(Failure::Network, e))?;
     let client = source.client().map_err(|e| failure(Failure::Network, e))?;
     let archive = stage.0.join("download.zip");
@@ -299,7 +299,7 @@ pub async fn install(
         size: pack.size,
         sha256,
     };
-    fetch.to_file(source, &client, &archive, cancel, &progress).await?;
+    fetch.to_file(&source, &client, &archive, cancel, &progress).await?;
     let (pack, root, cancel) = (*pack, root.to_path_buf(), cancel.clone());
     tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         let prepared = stage.0.join("prepared");

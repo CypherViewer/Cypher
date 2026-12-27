@@ -154,11 +154,14 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 fn valid_zip() -> Vec<u8> {
     zip(&[
-        ("Aurora-Viewer-v0.3.0-windows-x64/aurora-viewer.exe", b"new viewer"),
-        ("Aurora-Viewer-v0.3.0-windows-x64/assets/character/avatar.llm", b"avatar"),
-        ("Aurora-Viewer-v0.3.0-windows-x64/LICENSE", b"license"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/cypher-viewer.exe", b"new viewer"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/cypher-mcp.exe", b"new MCP sidecar"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/tailslide.exe", b"new compiler"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/docs/QUICKSTART.md", b"new help"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/assets/character/avatar.llm", b"avatar"),
+        ("Cypher-Viewer-v0.3.0-windows-x64/LICENSE", b"license"),
         (
-            "Aurora-Viewer-v0.3.0-windows-x64/aurora-install.json",
+            "Cypher-Viewer-v0.3.0-windows-x64/aurora-install.json",
             br#"{"schema":1,"version":"0.3.0"}"#,
         ),
     ])
@@ -237,13 +240,16 @@ fn tar_gz(members: &[Member]) -> Vec<u8> {
 
 fn valid_tar_gz() -> Vec<u8> {
     tar_gz(&[
-        Member::dir("Aurora-Viewer-v0.3.0-linux-x64/"),
-        Member::file("Aurora-Viewer-v0.3.0-linux-x64/aurora-viewer", b"new viewer", 0o755),
-        Member::dir("Aurora-Viewer-v0.3.0-linux-x64/assets/"),
-        Member::file("Aurora-Viewer-v0.3.0-linux-x64/assets/character/avatar.llm", b"avatar", 0o644),
-        Member::file("Aurora-Viewer-v0.3.0-linux-x64/LICENSE", b"license", 0o644),
+        Member::dir("Cypher-Viewer-v0.3.0-linux-x64/"),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/aurora-viewer", b"new viewer", 0o755),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/cypher-mcp", b"new MCP sidecar", 0o755),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/tailslide", b"new compiler", 0o755),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/docs/QUICKSTART.md", b"new help", 0o644),
+        Member::dir("Cypher-Viewer-v0.3.0-linux-x64/assets/"),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/assets/character/avatar.llm", b"avatar", 0o644),
+        Member::file("Cypher-Viewer-v0.3.0-linux-x64/LICENSE", b"license", 0o644),
         Member::file(
-            "Aurora-Viewer-v0.3.0-linux-x64/aurora-install.json",
+            "Cypher-Viewer-v0.3.0-linux-x64/aurora-install.json",
             br#"{"schema":1,"version":"0.3.0"}"#,
             0o644,
         ),
@@ -292,13 +298,13 @@ fn verifies_and_extracts_real_download() {
         |_| {},
     ))
     .expect("verified download");
-    assert_eq!(fs::read(root.join("aurora-viewer.exe")).expect("viewer"), b"new viewer");
+    assert_eq!(fs::read(root.join("cypher-viewer.exe")).expect("viewer"), b"new viewer");
 }
 
 #[test]
 fn verifies_and_extracts_a_linux_tarball() {
     let bytes = valid_tar_gz();
-    let name = "Aurora-Viewer-v0.3.0-linux-x64.tar.gz";
+    let name = "Cypher-Viewer-v0.3.0-linux-x64.tar.gz";
     let server = Server::new(HashMap::from([("/package.tar.gz".into(), bytes.clone())]));
     let temp = Temp::new();
     let root = run(package::download(
@@ -356,8 +362,8 @@ fn invalid_zip_paths_and_case_aliases_do_not_escape_staging() {
     for entries in [
         vec![("../escape.txt", b"bad".as_slice())],
         vec![
-            ("Aurora-Viewer-v0.3.0-windows-x64/FILE", b"a".as_slice()),
-            ("Aurora-Viewer-v0.3.0-windows-x64/file", b"b".as_slice()),
+            ("Cypher-Viewer-v0.3.0-windows-x64/FILE", b"a".as_slice()),
+            ("Cypher-Viewer-v0.3.0-windows-x64/file", b"b".as_slice()),
         ],
     ] {
         let temp = Temp::new();
@@ -371,7 +377,7 @@ fn invalid_zip_paths_and_case_aliases_do_not_escape_staging() {
 
 #[test]
 fn tarballs_with_links_traversal_or_case_aliases_never_escape_staging() {
-    let root = "Aurora-Viewer-v0.3.0-linux-x64";
+    let root = "Cypher-Viewer-v0.3.0-linux-x64";
     for members in [
         // a valid entry first: nothing is extracted before the last is known
         vec![
@@ -528,7 +534,7 @@ fn a_folder_without_the_viewer_or_an_update_with_foreign_files_is_refused() {
 
 /// The viewer's executable, as this system's package names it.
 fn exe() -> &'static str {
-    if cfg!(windows) { "aurora-viewer.exe" } else { "aurora-viewer" }
+    if cfg!(windows) { "cypher-viewer.exe" } else { "aurora-viewer" }
 }
 
 #[test]
@@ -837,11 +843,11 @@ fn key(signer: &Ed25519KeyPair) -> signature::Key {
 /// (`feed::signed_name`).
 fn vouching(tag: &str) -> String {
     if cfg!(windows) {
-        format!("Aurora-Viewer-{tag}-windows-x64.zip")
+        format!("Cypher-Viewer-{tag}-windows-x64.zip")
     } else if cfg!(target_os = "macos") {
-        format!("Aurora-Viewer-{tag}-macos-arm64.dmg")
+        format!("Cypher-Viewer-{tag}-macos-arm64.dmg")
     } else {
-        format!("Aurora-Viewer-{tag}-linux-x64.tar.gz")
+        format!("Cypher-Viewer-{tag}-linux-x64.tar.gz")
     }
 }
 
@@ -948,6 +954,72 @@ fn offered(server: &Server, signer: &Ed25519KeyPair, current: &str, channel: Cha
     run(server.trusting(signer).check(current, channel))
         .expect("check")
         .map(|r| r.version)
+}
+
+/// Exercise the signed release, verified download and package transaction in
+/// one flow. The next launch can fail, in which case all tools and help must
+/// roll back along with the viewer and the profile must survive either result.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn signed_update_replaces_or_rolls_back_the_complete_cypher_package() {
+    let signer = signer(7);
+    let tag = "v0.3.0";
+    let name = vouching(tag);
+    let archive = if cfg!(windows) { valid_zip() } else { valid_tar_gz() };
+    let hash = format!("{}  {name}\n", digest(&archive)).into_bytes();
+    let mut feed = Feed::new();
+    feed.release(tag, Some(&signer), None);
+    for asset in [&name, &format!("{name}.sha256"), &format!("{name}.sha256.sig")] {
+        feed.remove(tag, asset);
+    }
+    feed.add(tag, &name, archive);
+    feed.add(tag, &format!("{name}.sha256.sig"), signer.sign(&hash).as_ref().to_vec());
+    feed.add(tag, &format!("{name}.sha256"), hash);
+    let server = feed.serve();
+    let source = server.trusting(&signer);
+    let release = run(source.check("0.2.0", Channel::Stable))
+        .expect("signed check")
+        .expect("new release");
+    let sidecar = if cfg!(windows) { "cypher-mcp.exe" } else { "cypher-mcp" };
+    let compiler = if cfg!(windows) { "tailslide.exe" } else { "tailslide" };
+    for commit in [false, true] {
+        let temp = Temp::new();
+        let path = temp.0.join("install");
+        installation(&path, b"old viewer");
+        fs::write(path.join(sidecar), b"old MCP sidecar").expect("old MCP");
+        fs::write(path.join(compiler), b"old compiler").expect("old compiler");
+        fs::create_dir(path.join("docs")).expect("old docs");
+        fs::write(path.join("docs/QUICKSTART.md"), b"old help").expect("old help");
+        fs::write(temp.0.join("settings.json"), b"profile").expect("profile");
+        personal_files(&path);
+        let work = install::Workspace::new(&path).expect("workspace");
+        run(package::download(&source, &release, &work.root, &Cancel::default(), |_| {})).expect("signed package download");
+        let done = install::apply(&path, &work.root, || {
+            assert_eq!(fs::read(path.join(exe()))?, b"new viewer");
+            assert_eq!(fs::read(path.join(sidecar))?, b"new MCP sidecar");
+            assert_eq!(fs::read(path.join(compiler))?, b"new compiler");
+            assert_eq!(fs::read(path.join("docs/QUICKSTART.md"))?, b"new help");
+            if !commit {
+                anyhow::bail!("new viewer failed to show a frame")
+            }
+            Ok(())
+        });
+        assert_eq!(done.is_ok(), commit);
+        let expected = if commit { "new" } else { "old" };
+        for (file, content) in [
+            (exe(), "viewer"),
+            (sidecar, "MCP sidecar"),
+            (compiler, "compiler"),
+            ("docs/QUICKSTART.md", "help"),
+        ] {
+            assert_eq!(
+                fs::read(path.join(file)).expect("package file"),
+                format!("{expected} {content}").as_bytes()
+            );
+        }
+        assert_eq!(fs::read(temp.0.join("settings.json")).expect("profile intact"), b"profile");
+        assert_personal_files(&path);
+    }
 }
 
 #[test]

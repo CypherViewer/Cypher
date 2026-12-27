@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Aurora-Viewer DLSS Compiler/Updater for Linux: installs and updates, in
-# this script's folder, Aurora Viewer built with NVIDIA DLSS. Published
+# Cypher-Viewer DLSS Compiler/Updater for Linux: installs and updates, in
+# this script's folder, Cypher Viewer built with NVIDIA DLSS. Published
 # releases have no DLSS: everyone builds their own. The Windows one is
 # aurora-dlss-updater.bat: a change to what one does goes in both.
 #
@@ -37,7 +37,7 @@
 #   viewer-previous/   the version before, to go back
 #   build/             source, cache and logs (about 4 GB, safe to delete)
 #
-# - Put this script in a folder of its own (for example ~/Aurora-DLSS), not
+# - Put this script in a folder of its own (for example ~/Cypher-DLSS), not
 #   in a copy of the repository.
 # - NVIDIA's DLSS files are installed from the viewer, into
 #   ~/.local/share/cypher-dlss: this script never touches them.
@@ -48,7 +48,7 @@ set -uo pipefail
 # The reader of a pipe runs in this shell: live() below keeps what it read.
 shopt -s lastpipe checkwinsize
 
-REPO_URL=https://github.com/Aurora-Viewer/Aurora-Viewer.git
+REPO_URL=https://github.com/CypherViewer/Cypher.git
 EXE=aurora-viewer
 MENU_ENTRY=aurora-viewer-dlss.desktop
 
@@ -422,7 +422,7 @@ read_installed() {
     local line first=1 channel=''
     [[ -f $VIEWER/version.txt ]] || return 0
     while IFS= read -r line; do
-        [[ $first ]] && INSTALLED=${line#Aurora Viewer } first=
+        [[ $first ]] && INSTALLED=${line#Cypher Viewer } first=
         [[ $line =~ ^commit:\ ([0-9a-f]{40})$ ]] && INSTALLED_SHA=${BASH_REMATCH[1]}
         [[ $line =~ ^channel:\ (stable|dev)$ ]] && channel=${BASH_REMATCH[1]}
         [[ $line =~ ^features:.*dlss ]] && HAS_DLSS=1
@@ -496,8 +496,9 @@ make_package() {
         [[ -f $license ]] || continue
         install -Dm644 "$license" "$out/assets/fonts/${license##*/}" || return 1
     done
-    install -m644 "$SRC/LICENSE" "$SRC/NOTICE.md" "$SRC/README.md" "$SRC/packaging/linux/aurora-viewer.desktop" "$out/" || return 1
-    install -m644 "$SRC/assets/branding/aurora-logo.svg" "$out/aurora-viewer.svg" || return 1
+    install -m644 "$SRC/LICENSE" "$SRC/NOTICE.md" "$SRC/README.md" "$out/" || return 1
+    install -m644 "$SRC/packaging/linux/aurora-viewer.desktop" "$out/cypher-viewer.desktop" || return 1
+    install -m644 "$SRC/assets/branding/cypher-icon-white.svg" "$out/cypher-viewer.svg" || return 1
     printf '{\n  "schema": 1,\n  "version": "%s"\n}\n' "$version" >"$out/aurora-install.json"
 }
 viewer_running() {
@@ -540,7 +541,7 @@ set_menu_entry() {
     local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications entry owner exe
     entry=$apps/$MENU_ENTRY
     if [[ -e $entry || -L $entry ]]; then
-        owner=$(sed -n 's/^X-Aurora-Folder=//p' "$entry" 2>/dev/null)
+        owner=$(sed -n 's/^X-Cypher-Folder=//p' "$entry" 2>/dev/null)
         if [[ ! $owner ]]; then
             row warn Menu "$entry is not this script's: left as it is"
             return
@@ -554,15 +555,15 @@ set_menu_entry() {
     # docs/LINUX.md)
     # shellcheck disable=SC2016 # the sed expression's own $ and `
     exe=$(printf '%s' "$VIEWER/$EXE" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')
-    { mkdir -p "$apps" && EXEC="\"$exe\"" ICON=$VIEWER/aurora-viewer.svg FOLDER=$DEST awk '
+    { mkdir -p "$apps" && EXEC="\"$exe\"" ICON=$VIEWER/cypher-viewer.svg FOLDER=$DEST awk '
         /^Name=/ { print $0 " (DLSS)"; next }
         /^Exec=/ { print "Exec=" ENVIRON["EXEC"]; next }
         /^Icon=/ { print "Icon=" ENVIRON["ICON"]; next }
         { print }
-        END { print "X-Aurora-Folder=" ENVIRON["FOLDER"] }
-    ' "$VIEWER/aurora-viewer.desktop" >"$entry"; } 2>/dev/null \
+        END { print "X-Cypher-Folder=" ENVIRON["FOLDER"] }
+    ' "$VIEWER/cypher-viewer.desktop" >"$entry"; } 2>/dev/null \
         || { row warn Menu "no entry: $apps cannot be written"; return; }
-    row ok Menu 'Aurora Viewer (DLSS)'
+    row ok Menu 'Cypher Viewer (DLSS)'
 }
 dlss_installed() {
     local dir=${AURORA_DLSS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/cypher-dlss}
@@ -571,7 +572,7 @@ dlss_installed() {
 show_done() {
     local seconds=$1 version=$2 ref=$3 previous=$4 dlss=$5
     printf '\n   %s%s%s %sDone in %s%s\n' "$GREEN" "$OK" "$C0" "$BOLD" "$(human "$seconds")" "$C0"
-    printf '     Aurora %s %s %s %s DLSS\n' "$version" "$MID" "$ref" "$MID"
+    printf '     Cypher %s %s %s %s DLSS\n' "$version" "$MID" "$ref" "$MID"
     row '' Start "$VIEWER/$EXE"
     [[ $previous ]] && row '' Before "$PREVIOUS/$EXE"
     if [[ $dlss ]]; then
@@ -587,7 +588,7 @@ show_done() {
 offer_start() {
     local key
     [[ -t 0 && -t 1 ]] && has_viewer "$VIEWER" || return 0
-    printf '\n   %sEnter%s  Start Aurora      %sany other key%s  Close ' "$BOLD" "$C0" "$BOLD" "$C0"
+    printf '\n   %sEnter%s  Start Cypher      %sany other key%s  Close ' "$BOLD" "$C0" "$BOLD" "$C0"
     drain
     IFS= read -rsn1 key || key=x
     say
@@ -645,10 +646,10 @@ demo() {
     fake Building 60 12 'syn, serde, wgpu'
     step 5
     row ok Built 'in 12 min'
-    row ok Package "Aurora $version"
-    row ok Viewer "Aurora $version"
+    row ok Package "Cypher $version"
+    row ok Viewer "Cypher $version"
     row ok Backup "viewer-previous $MID the version before"
-    row ok Menu 'Aurora Viewer (DLSS)'
+    row ok Menu 'Cypher Viewer (DLSS)'
     show_done 745 "$version" "$ref" 1 ''
     say
     note 'Demo: nothing was changed.'
@@ -667,7 +668,7 @@ check_folder() {
         [[ $dir == /* ]] || folder=$(xdg-user-dir "$dir" 2>/dev/null) || continue
         if [[ $DEST == "$(realpath -m "$folder")" ]]; then
             die "This script is directly in $DEST." \
-                'Put it in a folder of its own (for example ~/Aurora-DLSS), then run it from there.'
+                'Put it in a folder of its own (for example ~/Cypher-DLSS), then run it from there.'
         fi
     done
     # (a home folder kept in Git for its settings is no copy of the repository)
@@ -675,7 +676,7 @@ check_folder() {
     while [[ $dir && $dir != "$home" ]]; do
         if [[ -e $dir/.git ]]; then
             die "This script is inside a Git repository ($dir)." \
-                'Copy it into a folder of its own (for example ~/Aurora-DLSS), then run it from there.'
+                'Copy it into a folder of its own (for example ~/Cypher-DLSS), then run it from there.'
         fi
         dir=${dir%/*}
     done
@@ -695,7 +696,7 @@ check_owned() {
         fi
         die "$dir is there already, and this script does not know it as its own." \
             'If it is left from a run of this script that was cut short, delete it yourself.' \
-            'Otherwise put this script in a new folder (for example ~/Aurora-DLSS), then run it from there.'
+            'Otherwise put this script in a new folder (for example ~/Cypher-DLSS), then run it from there.'
     done
 }
 take_lock() {
@@ -718,7 +719,7 @@ gpu_row() {
 }
 
 main() {
-    [[ -f $SELF ]] || die 'Save this script in a folder of its own (for example ~/Aurora-DLSS), then run it from there.'
+    [[ -f $SELF ]] || die 'Save this script in a folder of its own (for example ~/Cypher-DLSS), then run it from there.'
     local arg check='' force='' clean='' demo='' start=$SECONDS
     ASKED=
     for arg in "$@"; do
@@ -748,7 +749,7 @@ main() {
     read_width
     trap read_width WINCH
 
-    printf '\n   %sAurora Viewer%s %s %sNVIDIA DLSS%s\n\n' "$BOLD" "$C0" "$MID" "$GREEN" "$C0"
+    printf '\n   %sCypher Viewer%s %s %sNVIDIA DLSS%s\n\n' "$BOLD" "$C0" "$MID" "$GREEN" "$C0"
     row '' Folder "$DEST"
     if [[ $demo ]]; then demo; return; fi
 
@@ -938,19 +939,19 @@ EOF
     for BUILT in "$CACHE/release/$EXE" "$CACHE"/*/release/"$EXE"; do [[ -f $BUILT ]] && break; done
     # (in English, whatever the system's language)
     reported=$("$BUILT" --version --language=en 2>/dev/null)
-    [[ $reported =~ ^Aurora\ Viewer\ ([0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?)$ ]] \
+    [[ $reported =~ ^Cypher\ Viewer\ ([0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?)$ ]] \
         || die "The built viewer gave no valid version ('$reported'): the installed viewer was not touched."
     version=${BASH_REMATCH[1]}
     make_package "$package" "$version" || die 'The viewer package could not be prepared: the installed viewer was not touched.'
     {
-        say "Aurora Viewer $version"
+        say "Cypher Viewer $version"
         say "$([[ $CHANNEL == dev ]] && echo main || echo "$REF"): $(git -C "$SRC" log -1 --format='%h %s (%ci)')"
         say "channel: $CHANNEL"
         say "commit: $SHA"
         say 'features: dlss'
         say "built on $(date '+%Y-%m-%d %H:%M')"
     } >"$package/version.txt" || die 'The viewer package could not be prepared: the installed viewer was not touched.'
-    row ok Package "Aurora $version"
+    row ok Package "Cypher $version"
     while viewer_running; do
         [[ $asked ]] || printf '\n   %s!%s %sThe viewer of this folder is open: close it, then press Enter.%s\n' "$YELLOW" "$C0" "$BOLD" "$C0"
         asked=1
@@ -976,7 +977,7 @@ EOF
         has_viewer "$VIEWER" && die 'The install failed: the version before is back in place.'
         die 'The install failed.'
     fi
-    row ok Viewer "Aurora $version"
+    row ok Viewer "Cypher $version"
     if ! complete_swap; then
         # (what is left of an incomplete viewer goes at the next run)
         ! has_viewer "$OLD" || row warn Backup 'viewer-previous could not be replaced (above): delete it yourself. The version before is in viewer-update-old.'

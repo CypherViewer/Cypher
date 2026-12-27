@@ -1,4 +1,4 @@
-"""The Aurora LiveMesh window in Maya, built with maya.cmds, in tabs: Live
+"""The Cypher LiveMesh window in Maya, built with maya.cmds, in tabs: Live
 (connection and synchronized meshes), Import / LOD, Rig, Weights and
 Controls."""
 
@@ -30,7 +30,7 @@ class Window:
         if cmds.window(WINDOW, exists=True):
             cmds.deleteUI(WINDOW)
         from . import VERSION
-        cmds.window(WINDOW, title="Aurora LiveMesh " + VERSION, widthHeight=(440, 660))
+        cmds.window(WINDOW, title="Cypher LiveMesh " + VERSION, widthHeight=(440, 660))
         form = cmds.formLayout()
         tabs = cmds.tabLayout(innerMarginWidth=6, innerMarginHeight=6)
         cmds.formLayout(form, edit=True, attachForm=[(tabs, side, 0) for side in ("top", "left", "right", "bottom")])
@@ -59,7 +59,7 @@ class Window:
 
     def _live_tab(self, tabs):
         self._tab(tabs, "Live")
-        cmds.text(label="Start the preview in Aurora's LiveMesh window, then connect.", align="left", wordWrap=True)
+        cmds.text(label="Start the preview in Cypher's LiveMesh window, then connect.", align="left", wordWrap=True)
         cmds.rowLayout(numberOfColumns=3, adjustableColumn=3, columnWidth3=(40, 80, 200))
         cmds.text(label="Port")
         self.port = cmds.intField(value=session.option(session.PORT, session.DEFAULT_PORT), minValue=1024, maxValue=65535)
@@ -134,7 +134,7 @@ class Window:
                                     changeCommand=lambda *_: self.save_lods())
             cmds.setParent("..")
             self.lod_rows[level] = (mode, name, budget, value)
-        cmds.text(label="Click Import in Aurora's LiveMesh list. Your meshes stay unchanged.", align="left",
+        cmds.text(label="Click Import in Cypher's LiveMesh list. Your meshes stay unchanged.", align="left",
                   wordWrap=True)
         cmds.setParent("..")
 
@@ -188,7 +188,7 @@ class Window:
 
     def _controls_tab(self, tabs):
         self._tab(tabs, "Controls")
-        cmds.text(label="Pose the selected rig in Maya. Aurora still plays its own animations on the rest mesh.",
+        cmds.text(label="Pose the selected rig in Maya. Cypher still plays its own animations on the rest mesh.",
                   align="left", wordWrap=True)
         _row(2)
         cmds.button(label="Add root / COG", command=lambda *_: self.run(self.root_cog))

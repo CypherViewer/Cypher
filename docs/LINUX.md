@@ -1,8 +1,8 @@
-# Installing Aurora Viewer on Linux
+# Installing Cypher Viewer on Linux
 
-Every release of Aurora Viewer comes with a Linux build: an archive to
-extract and run, with nothing to install as root. It is tested on Arch Linux
-and CachyOS; other recent distributions work the same way.
+The Linux release package is an archive to extract and run, with nothing to
+install as root. The inherited viewer has been tested on Arch Linux and
+CachyOS; other recent distributions work the same way.
 
 ## Requirements
 
@@ -48,34 +48,34 @@ close button still closes it.
 
 ## 2. Download and extract
 
-From the [latest release](https://github.com/Aurora-Viewer/Aurora-Viewer/releases/latest),
-download `Aurora-Viewer-vX.Y.Z-linux-x64.tar.gz` and its `.sha256` file into
+From the [latest release](https://github.com/CypherViewer/Cypher/releases/latest),
+download `Cypher-Viewer-vX.Y.Z-linux-x64.tar.gz` and its `.sha256` file into
 the same folder, then:
 
 ```bash
-sha256sum -c Aurora-Viewer-vX.Y.Z-linux-x64.tar.gz.sha256
-tar -xzf Aurora-Viewer-vX.Y.Z-linux-x64.tar.gz
+sha256sum -c Cypher-Viewer-vX.Y.Z-linux-x64.tar.gz.sha256
+tar -xzf Cypher-Viewer-vX.Y.Z-linux-x64.tar.gz
 ```
 
-The archive holds one folder, `Aurora-Viewer-vX.Y.Z-linux-x64`, with the
+The archive holds one folder, `Cypher-Viewer-vX.Y.Z-linux-x64`, with the
 viewer (`aurora-viewer`), its desktop entry and icon, its licences and the
-README. Move it where you like, for example `~/.local/opt/aurora-viewer`.
+README. Move it where you like, for example `~/.local/opt/cypher-viewer`.
 
 ## 3. Start the viewer
 
 ```bash
-cd Aurora-Viewer-vX.Y.Z-linux-x64
+cd Cypher-Viewer-vX.Y.Z-linux-x64
 ./aurora-viewer
 ```
 
 The first start puts the viewer in your desktop's menu, with its icon in
 the panel, the dock and the task switcher: it writes its desktop entry
-(`~/.local/share/applications/aurora-viewer.desktop`, with the viewer's
-path) and its icon (`~/.local/share/icons/hicolor/scalable/apps/aurora-viewer.svg`),
+(`~/.local/share/applications/cypher-viewer.desktop`, with the viewer's
+path) and its icon (`~/.local/share/icons/hicolor/scalable/apps/cypher-viewer.svg`),
 under `$XDG_DATA_HOME` instead of `~/.local/share` when you set that to an
 absolute path.
 If you move the folder, the next start points the entry to the new place,
-and a deleted or outdated icon is put back. An `aurora-viewer.desktop` you
+and a deleted or outdated icon is put back. An `cypher-viewer.desktop` you
 installed yourself is left as it is (delete it to let the viewer manage
 it); when a distribution's package installed later brings its own entry,
 the viewer removes the one it wrote so the package's answers. Deleting the
@@ -87,26 +87,26 @@ viewer never touches:
 # the viewer ignores a relative XDG_DATA_HOME, as the XDG specification says
 case "${XDG_DATA_HOME-}" in /*) data="$XDG_DATA_HOME" ;; *) data="$HOME/.local/share" ;; esac
 mkdir -p "$data/applications"
-entry="$data/applications/aurora-viewer.desktop"
+entry="$data/applications/cypher-viewer.desktop"
 # an entry of your own is kept: add Hidden=true to it instead. A link to a
 # missing file is yours too: remove the link and run this again
-if { [ -e "$entry" ] || [ -L "$entry" ]; } && ! grep -qsE '^[[:space:]]*X-Aurora-Managed=true[[:space:]]*$' "$entry"; then
+if { [ -e "$entry" ] || [ -L "$entry" ]; } && ! grep -qsE '^[[:space:]]*X-Cypher-Managed=true[[:space:]]*$' "$entry"; then
   echo "Your own $entry is kept: add Hidden=true to it to hide the viewer (a broken link: remove the link and run this again)." >&2
 else
   # a new file takes its place: a link is replaced, not the file it points to
   new="$(mktemp "$entry.XXXXXX")" &&
-    printf '[Desktop Entry]\nType=Application\nName=Aurora Viewer\nHidden=true\n' > "$new" &&
+    printf '[Desktop Entry]\nType=Application\nName=Cypher Viewer\nHidden=true\n' > "$new" &&
     chmod 644 "$new" && mv -fT "$new" "$entry"
 fi
 ```
 
 Avoid a `%` in the folder's path: GNOME and other GLib desktops refuse such
-an entry. The archive still holds `aurora-viewer.desktop` and
-`aurora-viewer.svg` for packagers. The window identifies itself as `aurora-viewer` (Wayland app_id and X11
+an entry. The archive still holds `cypher-viewer.desktop` and
+`cypher-viewer.svg` for packagers. The window identifies itself as `cypher-viewer` (Wayland app_id and X11
 `WM_CLASS`), the name of the entry and its `StartupWMClass`: that is how
 the desktop puts the window under the entry's icon. Compositor rules can
-match it too (Hyprland: `class:^(aurora-viewer)$`; KDE: window class
-`aurora-viewer`).
+match it too (Hyprland: `class:^(cypher-viewer)$`; KDE: window class
+`cypher-viewer`).
 
 ## Web pages and video
 
@@ -114,7 +114,7 @@ The first time a web page or a video needs them, the viewer asks before it
 downloads the media plugins (about 200 MB), once; "Not now" leaves a
 Download button in Preferences › Sound and voice › Media and where the page
 would show, and the same row shows the progress. They go to
-`~/.local/share/auroraviewer/media-plugins`.
+`~/.local/share/cypherviewer/media-plugins`.
 
 - **Video does not play:** check that the GStreamer packages of step 1 are
   installed (`gst-libav` / `gstreamer1.0-libav` for H.264 and AAC).
@@ -122,7 +122,7 @@ would show, and the same row shows the progress. They go to
   are missing; install their packages.
 
   ```bash
-  ldd ~/.local/share/auroraviewer/media-plugins/*/llplugin/libcef.so | grep "not found"
+  ldd ~/.local/share/cypherviewer/media-plugins/*/llplugin/libcef.so | grep "not found"
   ```
 
 - The built-in browser runs without Chromium's sandbox, as in the Legacy
@@ -131,8 +131,12 @@ would show, and the same row shows the progress. They go to
 
 ## Updates
 
-The viewer tells you when a new version is out and installs it in place, as
-on Windows: "Install and restart Aurora" downloads the release's archive,
+Until Cypher has its own release-signing keys configured, automatic update
+checks are disabled. Download published Linux packages from
+[Cypher Releases](https://github.com/CypherViewer/Cypher/releases).
+
+With release signing configured, the viewer tells you when a new version is out and installs it in place, as
+on Windows: "Install and restart Cypher" downloads the release's archive,
 checks its published SHA-256, then replaces the viewer's folder while the
 old instance closes. The previous version is kept until the new one has
 drawn a frame; if it stops before that, the old one is restored and
@@ -141,9 +145,9 @@ viewer's folder.
 
 | What | Where |
 |---|---|
-| Settings | `~/.config/auroraviewer` |
-| Cache | `~/.cache/auroraviewer` |
-| Logs, media plugins | `~/.local/share/auroraviewer` |
+| Settings | `~/.config/cypherviewer` |
+| Cache | `~/.cache/cypherviewer` |
+| Logs, media plugins | `~/.local/share/cypherviewer` |
 
 The viewer must own its folder: it replaces it from the folder above, and
 only the package's own entries are moved, so your own files beside it stay
@@ -152,11 +156,11 @@ by root) or a sandbox that mounts the package read-only (Flatpak, Snap,
 AppImage) is refused rather than forced: the update window says so as soon as
 it offers the new version, with no "Update" button, and links the release
 page, for the package manager or the bundle to update. The Automatic mode
-downloads nothing there. Aurora asks for no elevation, and an installation
+downloads nothing there. Cypher asks for no elevation, and an installation
 updated by such a tool keeps working: the viewer only offers the new version.
 
 **For packagers.** A distribution package whose package manager installs
-Aurora's updates can say so: its launcher sets `AURORA_PACKAGED=1`. Aurora
+Cypher's updates can say so: its launcher sets `AURORA_PACKAGED=1`. Cypher
 then opens no update window for an ordinary release and checks no more while
 it runs, except once when the user changes the update channel; the sign-in screen still shows that a newer version exists. At
 launch it still checks for a release it needs to sign in (below the minimum
@@ -166,8 +170,8 @@ grace period to sign in anyway is over, it offers only Quit until the
 package is updated. A **Check for updates** the user asks for still opens the
 window, with the same advice. The update channel stays in the Preferences:
 the launch check reads the minimum version from that channel's latest
-release. A link opened while Aurora is closed keeps the setting, when the
-user lets Aurora open them: the entry it registers passes `--packaged` to
+release. A link opened while Cypher is closed keeps the setting, when the
+user lets Cypher open them: the entry it registers passes `--packaged` to
 the viewer (on Windows, the link command too), an entry registered before
 the launcher set the variable gets it at the next launch, the rest of its
 line kept, and Restart in VR keeps it. A launch without the variable never
@@ -196,12 +200,12 @@ again at the next login.
 ## Second Life links
 
 Preferences › Language and updates › "Open SLURL and Hypergrid links in
-Aurora" makes Aurora the handler of `secondlife://`, `hop://` and
+Cypher" makes Cypher the handler of `secondlife://`, `hop://` and
 `x-grid-location-info://` links for the current user. It writes a hidden
-desktop entry, `~/.local/share/applications/aurora-viewer-slurl.desktop`,
+desktop entry, `~/.local/share/applications/cypher-viewer-slurl.desktop`,
 and makes it the default for the three schemes in `~/.config/mimeapps.list`;
 the rest of that file is kept. Turning it off removes both. A link opened
-while Aurora runs goes to that viewer over the session bus instead of
+while Cypher runs goes to that viewer over the session bus instead of
 starting a second one. Wayland does not let it bring its window to the
 front, so the window stays where it is (X11 is not tested yet).
 
@@ -282,8 +286,8 @@ tested yet).
 ```bash
 sudo pacman -S --needed git base-devel rustup cmake clang pkgconf alsa-lib libxkbcommon wayland libx11 libxcursor libxrandr libxi vulkan-icd-loader
 rustup default stable
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
-cd aurora-viewer
+git clone https://github.com/CypherViewer/Cypher cypher
+cd cypher
 cargo build --release -p aurora-viewer
 ./target/release/aurora-viewer
 ```
@@ -317,8 +321,8 @@ same menus as `aurora-tools.cmd`, explained in
 repository into a folder for the project, then run `aurora-tools.sh`:
 
 ```bash
-git clone https://github.com/Aurora-Viewer/Aurora-Viewer aurora-viewer
-./aurora-viewer/aurora-tools.sh
+git clone https://github.com/CypherViewer/Cypher cypher
+./cypher/aurora-tools.sh
 ```
 
 Repair installs what is missing with `pacman` or `apt`, through `sudo`.

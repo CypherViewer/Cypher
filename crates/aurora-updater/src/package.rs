@@ -53,15 +53,15 @@ impl Format {
     /// The folder the package's entries sit under.
     fn root(self, tag: &str) -> String {
         match self {
-            Self::Zip => format!("Aurora-Viewer-{tag}-windows-x64"),
-            Self::TarGz => format!("Aurora-Viewer-{tag}-linux-x64"),
+            Self::Zip => format!("Cypher-Viewer-{tag}-windows-x64"),
+            Self::TarGz => format!("Cypher-Viewer-{tag}-linux-x64"),
         }
     }
     /// The viewer's executable inside the package, which is not this
     /// system's: the tests extract the packages of both on any system.
     fn exe(self) -> &'static str {
         match self {
-            Self::Zip => "aurora-viewer.exe",
+            Self::Zip => "cypher-viewer.exe",
             Self::TarGz => "aurora-viewer",
         }
     }
@@ -230,6 +230,14 @@ pub fn extract(path: &Path, root: &Path, tag: &str, cancel: &Cancel) -> Result<P
         root.join(format.exe()).is_file() && root.join("assets").is_dir() && root.join("LICENSE").is_file(),
         "incomplete viewer package"
     );
+    let (sidecar, compiler) = match format {
+        Format::Zip => ("cypher-mcp.exe", "tailslide.exe"),
+        Format::TarGz => ("cypher-mcp", "tailslide"),
+    };
+    ensure!(
+        root.join(sidecar).is_file() && root.join(compiler).is_file(),
+        "incomplete Cypher MCP package"
+    );
     Ok(root.to_path_buf())
 }
 
@@ -395,12 +403,12 @@ mod tests {
     }
     #[test]
     fn an_archive_format_is_told_by_its_name() {
-        assert_eq!(Format::of("Aurora-Viewer-v0.9.0-windows-x64.zip"), Some(Format::Zip));
-        assert_eq!(Format::of("Aurora-Viewer-v0.9.0-linux-x64.tar.gz"), Some(Format::TarGz));
+        assert_eq!(Format::of("Cypher-Viewer-v0.9.0-windows-x64.zip"), Some(Format::Zip));
+        assert_eq!(Format::of("Cypher-Viewer-v0.9.0-linux-x64.tar.gz"), Some(Format::TarGz));
         assert_eq!(Format::of("PACKAGE.TAR.GZ"), Some(Format::TarGz));
         for name in [
             "aurora-update-policy.json",
-            "Aurora-Viewer-v0.9.0-macos-universal.dmg",
+            "Cypher-Viewer-v0.9.0-macos-universal.dmg",
             "package.tar.xz",
             "package",
         ] {
@@ -410,9 +418,9 @@ mod tests {
 
     #[test]
     fn each_format_names_its_own_package_layout() {
-        assert_eq!(Format::Zip.root("v1.2.3"), "Aurora-Viewer-v1.2.3-windows-x64");
-        assert_eq!(Format::TarGz.root("v1.2.3"), "Aurora-Viewer-v1.2.3-linux-x64");
-        assert_eq!(Format::Zip.exe(), "aurora-viewer.exe");
+        assert_eq!(Format::Zip.root("v1.2.3"), "Cypher-Viewer-v1.2.3-windows-x64");
+        assert_eq!(Format::TarGz.root("v1.2.3"), "Cypher-Viewer-v1.2.3-linux-x64");
+        assert_eq!(Format::Zip.exe(), "cypher-viewer.exe");
         assert_eq!(Format::TarGz.exe(), "aurora-viewer");
         assert_eq!(Format::Zip.file(), "download.zip");
         assert_eq!(Format::TarGz.file(), "download.tar.gz");

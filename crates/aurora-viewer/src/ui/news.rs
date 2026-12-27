@@ -132,7 +132,7 @@ impl Source {
                 log::info!("Login news read from {} (AURORA_NEWS_URL), not kept in the cache", source.base);
                 return Some(source);
             }
-            log::warn!("AURORA_NEWS_URL ignored: neither a server of this machine nor a folder of the Aurora Viewer repository");
+            log::warn!("AURORA_NEWS_URL ignored: neither a server of this machine nor a folder of the Cypher Viewer repository");
         }
         let base = crate::links::NEWS_FEED;
         (!base.is_empty()).then(|| Self {
@@ -280,7 +280,7 @@ impl LoginInfo {
     pub fn preview_release(version: &str) -> Self {
         let language = aurora_i18n::language();
         Self {
-            news: builtin(language),
+            news: Vec::new(),
             version: VersionState::Available {
                 version: version.into(),
                 url: String::new(),
@@ -323,8 +323,8 @@ impl LoginInfo {
         self.news = self
             .feed
             .as_ref()
-            .and_then(|feed| feed.source.cached(language))
-            .unwrap_or_else(|| builtin(language));
+            .map(|feed| feed.source.cached(language).unwrap_or_else(|| builtin(language)))
+            .unwrap_or_default();
         if let Some(feed) = &self.feed {
             feed.request(language);
         }
@@ -476,8 +476,8 @@ mod tests {
             ("http://localhost:8123/news/", "http://localhost:8123/news/", true),
             ("http://[::1]:8123/news", "http://[::1]:8123/news/", true),
             (
-                " https://raw.githubusercontent.com/Aurora-Viewer/Aurora-Viewer/feat/actualites-md/news ",
-                "https://raw.githubusercontent.com/Aurora-Viewer/Aurora-Viewer/feat/actualites-md/news/",
+                " https://raw.githubusercontent.com/CypherViewer/Cypher/feat/actualites-md/news ",
+                "https://raw.githubusercontent.com/CypherViewer/Cypher/feat/actualites-md/news/",
                 false,
             ),
         ] {
@@ -502,7 +502,7 @@ mod tests {
         ] {
             assert!(Source::test(address).is_none(), "{address}");
         }
-        assert!(crate::links::NEWS_FEED.starts_with(crate::links::RAW_FILES) && crate::links::NEWS_FEED.ends_with('/'));
+        assert!(crate::links::NEWS_FEED.is_empty());
     }
 
     #[test]
@@ -585,7 +585,7 @@ mod tests {
         // Nothing is downloaded without a source (demo, updater test).
         let mut demo = LoginInfo::with_source(rt.handle(), None, "fr");
         demo.poll_in("en");
-        assert_eq!(demo.news, builtin("en"));
+        assert!(demo.news.is_empty());
         let _ = std::fs::remove_dir_all(cache);
     }
 }

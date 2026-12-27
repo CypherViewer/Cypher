@@ -32,10 +32,14 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/package.ps1
+      - scripts/build-tailslide.ps1
+      - scripts/build-cypher-installer.ps1
+      - packaging/windows/**
+      - crates/folderstorm-mcp/**
       - packaging/linux/**
       - packaging/macos/**
       - scripts/package-macos.ps1
-      - assets/branding/aurora.icns
+      - assets/branding/cypher.icns
       - scripts/verify-version.ps1
       - scripts/sign-release.ps1
 
@@ -96,6 +100,8 @@ jobs:
           if ($env:TAG -ne 'dry-run') { $env:AURORA_VERSION_TAG = $env:TAG }
           # the OpenXR loader built in: the published exe needs nothing beside it
           cargo build --release --locked -p aurora-viewer --features xr-static-loader
+          cargo build --release --locked -p folderstorm-mcp
+          ./scripts/build-tailslide.ps1
       - name: Verify compiled version
         if: env.TAG != 'dry-run'
         shell: pwsh
@@ -114,7 +120,7 @@ jobs:
         run: |
           dump_syms target/release/aurora-viewer.exe --store symbols
           if ($LASTEXITCODE -ne 0) { throw 'dump_syms failed' }
-          $zip = "Aurora-Viewer-$env:TAG-windows-x64-symbols.zip"
+          $zip = "Cypher-Viewer-$env:TAG-windows-x64-symbols.zip"
           & 7z a -tzip -mx=9 $zip ./symbols/* | Out-Null
           if ($LASTEXITCODE -ne 0) { throw '7z failed' }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -150,9 +156,13 @@ jobs:
         shell: pwsh
         run: |
           $v = $env:TAG
-          $dir = "Aurora-Viewer-$v-windows-x64"
-          ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir
+          $dir = "Cypher-Viewer-$v-windows-x64"
+          ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir -McpExe target/release/cypher-mcp.exe
+          Rename-Item -LiteralPath (Join-Path $dir 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
+          ./scripts/build-cypher-installer.ps1 -ViewerExe target/release/aurora-viewer.exe -McpExe target/release/cypher-mcp.exe -Out .
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          $installerHash = (Get-FileHash -LiteralPath 'Cypher-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$installerHash  Cypher-Setup.exe" | Set-Content -LiteralPath 'Cypher-Setup.exe.sha256' -Encoding utf8NoBOM
           $hash = (Get-FileHash -LiteralPath "$dir.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $dir.zip" | Set-Content -LiteralPath "$dir.zip.sha256" -Encoding utf8NoBOM
           ./scripts/write-update-policy.ps1 -Tag $v
@@ -166,6 +176,8 @@ jobs:
           path: |
             ${{ env.ZIP }}
             ${{ env.ZIP }}.sha256
+            Cypher-Setup.exe
+            Cypher-Setup.exe.sha256
             ${{ env.SYMBOLS }}
             ${{ env.SYMBOLS }}.sha256
             aurora-update-policy.json
@@ -213,7 +225,7 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_KEY_NEXT: ${{ secrets.UPDATE_SIGNING_KEY_NEXT }}
-        run: ./scripts/sign-release.ps1 -Files "Aurora-Viewer-$env:TAG-windows-x64.zip.sha256", aurora-update-policy.json
+        run: ./scripts/sign-release.ps1 -Files "Cypher-Viewer-$env:TAG-windows-x64.zip.sha256", Cypher-Setup.exe.sha256, aurora-update-policy.json
       - name: Publish
         shell: pwsh
         env:
@@ -221,17 +233,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           $v = $env:TAG
-          $zip = "Aurora-Viewer-$v-windows-x64.zip"
-          $symbols = "Aurora-Viewer-$v-windows-x64-symbols.zip"
+          $zip = "Cypher-Viewer-$v-windows-x64.zip"
+          $symbols = "Cypher-Viewer-$v-windows-x64-symbols.zip"
           $notes = '.github/release-notes-header.md'
           # a signed release names its signing first: the SignPath
           # Foundation's terms ask for it on the download pages
           if ($env:SIGNED -eq 'true') {
-            $line = 'The Windows executable is signed. Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Code signing policy](https://aurora-viewer.org/code-signing/)'
+            $line = 'The Windows executable is signed. Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).'
             $notes = Join-Path $env:RUNNER_TEMP 'release-notes-header.md'
             Set-Content -LiteralPath $notes -Value @($line, '', (Get-Content -Raw -LiteralPath '.github/release-notes-header.md')) -Encoding utf8NoBOM
           }
-          $ghArgs = @($v, $zip, "$zip.sha256", "$zip.sha256.sig", $symbols, "$symbols.sha256", 'aurora-update-policy.json', 'aurora-update-policy.json.sig', '--title', "Aurora Viewer $v", '--notes-file', $notes, '--generate-notes', '--verify-tag')
+          $title = if ($v -eq 'v0.1.0') { "Cypher Viewer $v — Initial Release" } else { "Cypher Viewer $v" }
+          $ghArgs = @($v, 'Cypher-Setup.exe', 'Cypher-Setup.exe.sha256', 'Cypher-Setup.exe.sha256.sig', $zip, "$zip.sha256", "$zip.sha256.sig", $symbols, "$symbols.sha256", 'aurora-update-policy.json', 'aurora-update-policy.json.sig', '--title', $title, '--notes-file', $notes, '--generate-notes', '--verify-tag')
           if ($v -match '-') { $ghArgs += '--prerelease' }   # v0.3.0-beta.1
           gh release create @ghArgs
 
@@ -268,7 +281,8 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           if [ "$TAG" != dry-run ]; then export AURORA_VERSION_TAG="$TAG"; fi
-          cargo build --release --locked -p aurora-viewer
+          cargo build --release --locked -p aurora-viewer -p folderstorm-mcp
+          pwsh ./scripts/build-tailslide.ps1
       - name: Verify compiled version
         if: env.TAG != 'dry-run'
         shell: pwsh
@@ -278,8 +292,8 @@ jobs:
         shell: pwsh
         run: |
           $v = $env:TAG
-          $dir = "Aurora-Viewer-$v-linux-x64"
-          ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out $dir
+          $dir = "Cypher-Viewer-$v-linux-x64"
+          ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out $dir -McpExe target/release/cypher-mcp
           & tar -czf "$dir.tar.gz" $dir
           if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
           $hash = (Get-FileHash -LiteralPath "$dir.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -346,17 +360,17 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_KEY_NEXT: ${{ secrets.UPDATE_SIGNING_KEY_NEXT }}
-        run: ./scripts/sign-release.ps1 -Files "Aurora-Viewer-$env:TAG-linux-x64.tar.gz.sha256"
+        run: ./scripts/sign-release.ps1 -Files "Cypher-Viewer-$env:TAG-linux-x64.tar.gz.sha256"
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          archive="Aurora-Viewer-$TAG-linux-x64.tar.gz"
+          archive="Cypher-Viewer-$TAG-linux-x64.tar.gz"
           gh release upload "$TAG" "$archive" "$archive.sha256" "$archive.sha256.sig"
 
   # The macOS application (Apple Silicon) joins the release like the Linux
-  # archive: "Aurora Viewer.app" in a disk image, next to a link to
+  # archive: "Cypher Viewer.app" in a disk image, next to a link to
   # Applications to drag it onto, as Mac applications are installed. Signed with the Developer ID, then notarized and stapled,
   # when the repository has the Apple secrets (docs/MACOS.md, "Signing");
   # signed ad hoc otherwise, which macOS opens only after "Open Anyway" in
@@ -368,7 +382,7 @@ jobs:
     runs-on: macos-15
     env:
       TAG: ${{ inputs.tag || github.event_name == 'push' && github.ref_name || 'dry-run' }}
-      APP: Aurora Viewer.app
+      APP: Cypher Viewer.app
       # never on a pull request: its dry run signs ad hoc
       SIGNED: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
     steps:
@@ -385,14 +399,15 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           if [ "$TAG" != dry-run ]; then export AURORA_VERSION_TAG="$TAG"; fi
-          cargo build --release --locked -p aurora-viewer
+          cargo build --release --locked -p aurora-viewer -p folderstorm-mcp
+          pwsh ./scripts/build-tailslide.ps1
       - name: Verify compiled version
         if: env.TAG != 'dry-run'
         shell: pwsh
         run: ./scripts/verify-version.ps1 -Exe target/release/aurora-viewer -Tag $env:TAG
       - name: Application
         shell: pwsh
-        run: ./scripts/package-macos.ps1 -Exe target/release/aurora-viewer -Out $env:APP
+        run: ./scripts/package-macos.ps1 -Exe target/release/aurora-viewer -Out $env:APP -McpExe target/release/cypher-mcp
       # the certificate lives in a keychain of this run only; the hardened
       # runtime and a secure timestamp are what the notarization requires
       - name: Sign (Developer ID) and notarize
@@ -417,6 +432,9 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) { print $2; exit }')"
           if [ -z "$identity" ]; then echo "no Developer ID Application identity of team $TEAM_ID in the certificate"; exit 1; fi
+          for tool in cypher-mcp tailslide; do
+            codesign --force --options runtime --timestamp --sign "$identity" "$APP/Contents/MacOS/$tool"
+          done
           codesign --force --options runtime --timestamp --entitlements packaging/macos/aurora-viewer.entitlements --sign "$identity" "$APP"
           printf '%s' "$API_KEY" > "$RUNNER_TEMP/notary.p8"
           ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
@@ -434,23 +452,29 @@ jobs:
           security delete-keychain "$keychain"
       - name: Sign (ad hoc)
         if: env.SIGNED != 'true'
-        run: codesign --force --sign - "$APP"
+        run: |
+          for tool in cypher-mcp tailslide; do
+            codesign --force --sign - "$APP/Contents/MacOS/$tool"
+          done
+          codesign --force --sign - "$APP"
       # the signature holds and the signed executable starts
       - name: Check the application
         run: |
-          codesign --verify --strict --verbose=2 "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           "$APP/Contents/MacOS/aurora-viewer" --version
+          "$APP/Contents/MacOS/cypher-mcp" --version
+          "$APP/Contents/MacOS/tailslide" --version
           if [ "$SIGNED" = true ]; then spctl --assess --type execute --verbose=2 "$APP"; fi
       # a compressed read-only image (UDZO); ditto copies the bundle with its
       # signature (and its stapled ticket)
       - name: Disk image
         run: |
-          dmg="Aurora-Viewer-$TAG-macos-arm64.dmg"
+          dmg="Cypher-Viewer-$TAG-macos-arm64.dmg"
           stage="$RUNNER_TEMP/dmg"
           mkdir -p "$stage"
           ditto "$APP" "$stage/$APP"
           ln -s /Applications "$stage/Applications"
-          hdiutil create -volname "Aurora Viewer" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          hdiutil create -volname "Cypher Viewer" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
           shasum -a 256 "$dmg" > "$dmg.sha256"
           echo "ARCHIVE=$dmg" >> "$GITHUB_ENV"
       - name: Release files
@@ -500,11 +524,11 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_KEY_NEXT: ${{ secrets.UPDATE_SIGNING_KEY_NEXT }}
-        run: ./scripts/sign-release.ps1 -Files "Aurora-Viewer-$env:TAG-macos-arm64.dmg.sha256"
+        run: ./scripts/sign-release.ps1 -Files "Cypher-Viewer-$env:TAG-macos-arm64.dmg.sha256"
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          dmg="Aurora-Viewer-$TAG-macos-arm64.dmg"
+          dmg="Cypher-Viewer-$TAG-macos-arm64.dmg"
           gh release upload "$TAG" "$dmg" "$dmg.sha256" "$dmg.sha256.sig"

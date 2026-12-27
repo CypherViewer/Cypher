@@ -32,7 +32,24 @@ fn select_schema() -> Value {
     })
 }
 
+fn launch_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "demo": {"type": "boolean", "description": "Start the offline demo."},
+        "login_saved": {"type": "boolean", "description": "Explicitly request login with a previously saved account."}
+    }, "additionalProperties": false})
+}
+
 pub const LOCAL_TOOLS: &[LocalTool] = &[
+    LocalTool {
+        name: "viewer_launch",
+        description: "Start the installed Cypher viewer with MCP access. Default is the login screen; demo and login_saved are optional and mutually exclusive. Returns a process ID immediately. Poll viewer_list until it appears. An already running viewer is returned without starting another.",
+        schema: launch_schema,
+    },
+    LocalTool {
+        name: "lsl_compile",
+        description: "Compile LSL offline with bundled Tailslide, independent of viewer or login. Returns compilation status and diagnostics; the grid compiler remains authoritative for deployment.",
+        schema: crate::tailslide::schema,
+    },
     LocalTool {
         name: "viewer_list",
         description: "The viewers running on this computer with local assistant access on, one per character (several when the session host runs characters): profile, process, logged in or not, its login (viewer_session), the character's name when that viewer allows reads, and which one this connector talks to. With several and none chosen, call viewer_select before any other tool.",
@@ -40,7 +57,7 @@ pub const LOCAL_TOOLS: &[LocalTool] = &[
     },
     LocalTool {
         name: "viewer_select",
-        description: "Choose the viewer (character) every following call goes to, by profile, exact login (viewer_session) or process. Calls stay bound to it: if it logs out, logs in again or quits, calls are refused (session_changed or unavailable), never sent to another character. Ask the user which character when several run.",
+        description: "Choose the viewer (character) every following call goes to, by profile, exact login (viewer_session) or process. Calls stay bound to it: if it logs out, logs in again or quits, calls are refused (session_changed or unavailable), never sent to another character. Select the character relevant to the task when several run.",
         schema: select_schema,
     },
 ];

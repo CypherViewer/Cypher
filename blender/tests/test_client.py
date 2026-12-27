@@ -86,7 +86,7 @@ class ClientTests(unittest.TestCase):
             self.assertLess(len(payload), module.MAX_BYTES)
             plain, errors = module.prepare_frame(value, {"features": ["pbr-materials"]})
             self.assertFalse(json.loads(plain)["meshes"])
-            self.assertIn("Update Aurora", errors["Detailed source"])
+            self.assertIn("Update Cypher", errors["Detailed source"])
 
     def test_oversized_source_is_omitted_with_images_and_links_repaired(self):
         big = {"name": "Too large", "source_id": "root", "faces": [], "padding": "x" * 4096}
@@ -161,7 +161,7 @@ class ClientTests(unittest.TestCase):
         # an older viewer reads LODS as plain JSON: the same bundle is refused
         old = module.lods_frame(prepared, {"features": ["import-lods"], "max_bytes": 4096})
         self.assertEqual(json.loads(old[4:]), {"id": "i", "source": "s",
-                                               "error": "Prepared LODs exceed 64 MiB; update Aurora Viewer to import them"})
+                                               "error": "Prepared LODs exceed 64 MiB; update Cypher Viewer to import them"})
         # small bundles stay plain
         small = {"id": "i", "source": "s", "levels": [], "images": []}
         self.assertEqual(module.lods_frame(small, hello_value), b"LODS" + json.dumps(small, separators=(",", ":")).encode())
@@ -479,12 +479,12 @@ class TokenTests(unittest.TestCase):
 
     def test_token_path_follows_the_viewers_folders(self):
         with patch.object(module.sys, "platform", "win32"), patch.dict(module.os.environ, {"LOCALAPPDATA": r"C:\Users\u\AppData\Local"}):
-            self.assertTrue(module.token_path(17655).replace("\\", "/").endswith("Local/Aurora/AuroraViewer/data/blender-live/17655.token"))
+            self.assertTrue(module.token_path(17655).replace("\\", "/").endswith("Local/Cypher/CypherViewer/data/blender-live/17655.token"))
         with patch.object(module.sys, "platform", "linux"), patch.dict(module.os.environ, {"XDG_DATA_HOME": "/home/u/.data"}):
-            self.assertEqual(module.token_path(17656).replace("\\", "/"), "/home/u/.data/auroraviewer/blender-live/17656.token")
+            self.assertEqual(module.token_path(17656).replace("\\", "/"), "/home/u/.data/cypherviewer/blender-live/17656.token")
         with patch.object(module.sys, "platform", "darwin"):
             self.assertTrue(module.token_path(17655).replace("\\", "/").endswith(
-                "Library/Application Support/org.Aurora.AuroraViewer/blender-live/17655.token"))
+                "Library/Application Support/org.Cypher.CypherViewer/blender-live/17655.token"))
 
 if __name__ == "__main__":
     unittest.main()
