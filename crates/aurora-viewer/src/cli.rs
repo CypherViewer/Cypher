@@ -51,6 +51,7 @@ pub struct Cli {
     pub mcp_api: bool,
     /// Log in with the currently saved account, using the native credential store.
     pub login_saved: bool,
+    pub saved_account: Option<String>,
     /// `--packaged`: what `AURORA_PACKAGED=1` says (`updater::packaged`),
     /// for the link entry a packaged viewer registers (`url_scheme.rs`): a
     /// link opened while Aurora is closed starts the executable, not the
@@ -128,6 +129,9 @@ fn parse(args: impl Iterator<Item = String>) -> Cli {
             cli.version = true;
         } else if a == "--mcp-api" {
             cli.mcp_api = true;
+        } else if let Some(name) = a.strip_prefix("--login-saved-account=") {
+            cli.login_saved = true;
+            cli.saved_account = Some(name.to_lowercase());
         } else if a == "--login-saved" {
             cli.login_saved = true;
         } else if a == "--uninstall" {

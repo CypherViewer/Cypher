@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const OBJECT_GET: &str = "build_object_get";
+pub const EDIT: &str = "build_object_edit";
 pub const TRANSFORM: &str = "build_object_transform";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
@@ -80,7 +81,7 @@ const fn change(name: &'static str, description: &'static str, class: Class, sch
 }
 
 const OBJECT_ID: &str =
-    "The exact root prim's UUID of an object you own and may modify (from world_nearby_objects): never a name or a local id.";
+    "The exact prim's UUID of an object you own and may modify (from world_nearby_objects): never a name or a local id.";
 const REVISION: &str = "The revision of a fresh build_object_get of this object (120 seconds).";
 
 fn id(description: &str) -> Value {
@@ -129,13 +130,30 @@ fn object_get_schema() -> Value {
     })
 }
 
+fn edit_schema() -> Value {
+    json!({
+        "type":"object",
+        "properties":{
+            "object_id": id(OBJECT_ID),
+            "revision":id(REVISION),
+            "action":{"type":"string","enum":["name","description","link","unlink","delete","return"]},
+            "value":{"type":"string","maxLength":127,"description":"Required only for name or description."},
+            "children":{"type":"array","minItems":1,"maxItems":15,"items":{
+                "type":"object","properties":{"object_id":id(OBJECT_ID),"revision":id(REVISION)},
+                "required":["object_id","revision"],"additionalProperties":false
+            }}
+        },
+        "required":["object_id","revision","action"],"additionalProperties":false
+    })
+}
+
 fn transform_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
             "object_id": id(OBJECT_ID),
             "revision": id(REVISION),
-            "position": position(),
+            "position": vector(3,-1.0e9,1.0e9,"Region metres for a root, parent-local metres for a child. The final position must be in your region and within 64 m of your avatar."),
             "rotation": rotation(),
             "scale": scale()
         },
@@ -248,25 +266,31 @@ fn object_next_owner_schema() -> Value {
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
     read(
         OBJECT_GET,
-        "Read one root object you own and may modify: region position, rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
+        "Read one prim you own and may modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
         object_get_schema,
         GET_WAIT,
     ),
     change(
+        EDIT,
+        "Edit one owned, movable, modifiable rezzed prim. Read build_object_get with permissions=true for each prim first. Set name or description with value. Link standalone children to this standalone root, unlink one child, delete a root to Trash or return a root to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
+        Class::Build,
+        edit_schema,
+    ),
+    change(
         TRANSFORM,
-        "Move, turn or resize one root object you own, may modify and may move, not physical, at its revision: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
+        "Move, turn or resize one rezzed prim (child position and rotation are parent local) you own, may modify and may move, not physical, at its revision: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
         Class::Build,
         transform_schema,
     ),
     change(
         SURFACE,
-        "Change one face of a root object you own and may modify, at its revision: color RGBA, glow, fullbright, uv_scale, uv_offset, uv_rotation, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
+        "Change one face of a rezzed prim you own and may modify, at its revision: color RGBA, glow, fullbright, uv_scale, uv_offset, uv_rotation, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
         Class::Build,
         surface_schema,
     ),
     change(
         MATERIAL,
-        "Put a PBR material of your inventory with full permissions on one face of a root object you own and may modify, at its revision; that face's PBR overrides are cleared. Needs a client_request_id. Look at the object again before any other change.",
+        "Put a PBR material of your inventory with full permissions on one face of a rezzed prim you own and may modify, at its revision; that face's PBR overrides are cleared. Needs a client_request_id. Look at the object again before any other change.",
         Class::Build,
         material_schema,
     ),
@@ -342,7 +366,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 9);
+        assert_eq!(BUILDING_TOOLS.len(), 10);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);

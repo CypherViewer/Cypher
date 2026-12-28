@@ -440,7 +440,7 @@ fn a_listing_asks_the_owner_then_the_contents_and_never_gives_an_asset_id() {
 }
 
 #[test]
-fn only_objects_you_own_and_may_modify_and_never_worn_ones() {
+fn only_objects_you_own_and_may_modify_including_own_attachments() {
     let mut world = plaza();
     let now = Instant::now();
     let refused = |world: &World, sim: &mut Sim, object: Uuid| {
@@ -468,13 +468,12 @@ fn only_objects_you_own_and_may_modify_and_never_worn_ones() {
     // an avatar, an unknown id
     assert_eq!(refused(&world, &mut sim, crate::demo::DEMO_LOUP).code, ErrorCode::NotAllowed);
     assert_eq!(refused(&world, &mut sim, Uuid::from_u128(1)).code, ErrorCode::NotFound);
-    // an attachment of ours, owned and modifiable: never
+    // an attachment of ours, owned and modifiable
     let item = Uuid::from_u128(8100);
     assert!(attach(&mut world, item), "the attachment is loaded");
     sim.owners.insert(item, DEMO_AGENT);
-    let e = refused(&world, &mut sim, item);
-    assert_eq!(e.code, ErrorCode::NotAllowed);
-    assert!(e.message.contains("worn"), "{e}");
+    let mut desk = desk_with(Preset::ReadOnly.permissions());
+    assert!(list(&mut desk, &world, &mut sim, item, now).is_ok());
     // ours and modifiable: listed
     let mut desk = desk_with(Preset::ReadOnly.permissions());
     assert!(list(&mut desk, &world, &mut sim, prim_id(BOX_LOCAL), now).is_ok());

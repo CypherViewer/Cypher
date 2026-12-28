@@ -4,8 +4,8 @@
 //! [`super::Desk`]:
 //!
 //! - **Which objects**: the object tools' rules (`Objects::prim`: owned,
-//!   never group-deeded, modifiable, not worn, same region, RLVa), then the
-//!   linkset's root, `OBJECT_MOVE` and not physical for a change.
+//!   never group-deeded, modifiable, same region, RLVa), then require a rezzed
+//!   movable nonphysical root for a change.
 //! - **Revisions**: a read gives a revision (120 s) holding a fingerprint
 //!   of what it showed; a change names it and is `stale` when the object
 //!   differs now or the assistant changed it since.
@@ -38,8 +38,8 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    FACES_MAX, GET_WAIT, HEIGHT_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS, REZ_INVENTORY, REZ_PRIMITIVE,
-    SCALE_MAX, SHAPES, SURFACE, TRANSFORM,
+    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS, REZ_INVENTORY,
+    REZ_PRIMITIVE, SCALE_MAX, SHAPES, SURFACE, TRANSFORM,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -263,7 +263,10 @@ fn fingerprint(world: &World, idx: usize) -> u64 {
         }
         o.rotation.to_array().iter().for_each(|c| c.to_bits().hash(&mut h));
         o.update_flags.hash(&mut h);
-        linked(world, idx).hash(&mut h);
+        o.parent_id.hash(&mut h);
+        for member in crate::build::family(world, idx) {
+            world.objects.get(member).map(|p| p.full_id).hash(&mut h);
+        }
         if let Some(te) = &o.te {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
         }
@@ -344,6 +347,13 @@ struct GetWait {
 /// What the viewer watches for once a change is sent.
 #[derive(Debug, Clone)]
 enum Expect {
+    Text {
+        description: bool,
+        value: String,
+    },
+    Linked(Vec<Uuid>),
+    Detached,
+    Removed(u64),
     NextOwner(u32),
     Transform {
         position: Option<Vec3>,
@@ -677,9 +687,6 @@ impl Building {
         now: Instant,
         permissions: bool,
     ) -> Result<Value, ToolError> {
-        if t.idx != t.root_idx {
-            return Err(invalid(format!("give the linkset's root: object_id {}", t.root)));
-        }
         let props = if permissions {
             Some(
                 objects
@@ -703,7 +710,21 @@ impl Building {
             edits: self.edits.get(&t.object).copied().unwrap_or(0),
         });
         let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object));
+        answer["root_id"] = json!(t.root);
+        answer["prim_ids"] = json!(
+            crate::build::family(world, t.root_idx)
+                .iter()
+                .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
+                .collect::<Vec<_>>()
+        );
+        if let Some(root) = world.objects.get(t.root_idx)
+            && root.is_attachment()
+        {
+            answer["attachment_point"] = json!(root.attachment_point());
+        }
         if let Some(p) = props {
+            answer["name"] = json!(shown(world, &p.name));
+            answer["description"] = json!(shown(world, &p.description));
             answer["base"] = rights(p.base_mask);
             answer["owner"] = rights(p.owner_mask);
             answer["next_owner"] = rights(p.next_owner_mask);
@@ -763,8 +784,8 @@ impl Building {
         Ok(())
     }
 
-    /// The root an edit names, as a change may touch it: the object tools'
-    /// rules, the root, may move, not physical; its revision checked.
+    /// The prim an edit names, as a change may touch it: the object tools'
+    /// rules, movable nonphysical root, and a fresh revision.
     fn editable(
         &self,
         objects: &Objects,
@@ -776,8 +797,8 @@ impl Building {
     ) -> Result<Target, ToolError> {
         let object = uuid(args, "object_id")?;
         let t = objects.prim(&cx.objects, world, object)?;
-        if t.idx != t.root_idx {
-            return Err(invalid(format!("give the linkset's root: object_id {}", t.root)));
+        if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
+            return Err(not_allowed("build edits require a rezzed object"));
         }
         let root = world
             .objects
@@ -798,6 +819,7 @@ impl Building {
     pub fn plan(&self, call: &Pending, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let args = &call.arguments;
         match call.tool.as_str() {
+            EDIT => self.plan_edit(args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
@@ -809,17 +831,190 @@ impl Building {
         }
     }
 
+    /// Use the editor's native commands, scoped to explicitly named prims and
+    /// fresh properties. Link is deliberately limited to standalone static
+    /// prims, avoiding implicit relinks and unmeasured animated mesh budgets.
+    fn plan_edit(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
+        use aurora_net::build::derez;
+        let world = world(cx)?;
+        let args = known(args, &["object_id", "revision", "action", "value", "children"])?;
+        let action = text(args, "action")?;
+        if args.contains_key("value") != matches!(action, "name" | "description") || args.contains_key("children") != (action == "link") {
+            return Err(invalid("provide value only for name or description, children only for link"));
+        }
+        let checked = |args: &Map<String, Value>| {
+            let t = self.editable(objects, cx, world, args, now, at_send)?;
+            let rev = text(args, "revision")?;
+            // RequestObjectProperties returns a family reply on the grid. Its owner
+            // and masks are authoritative; full replies additionally carry inventory data.
+            let props = objects
+                .permissions(t.object)
+                .filter(|p| p.owner_id == world.agent_id)
+                .ok_or_else(|| stale("read build_object_get with permissions=true first"))?;
+            if !self
+                .revisions
+                .iter()
+                .any(|r| r.id == rev && r.permissions == Some([props.base_mask, props.owner_mask, props.next_owner_mask]))
+            {
+                return Err(stale("request a fresh revision with permissions=true"));
+            }
+            Ok((t, props))
+        };
+        let (t, props) = checked(args)?;
+        let handle = t.handle;
+        let local_ids = vec![t.local_id];
+        let (command, expect) = match action {
+            "name" | "description" => {
+                let description = action == "description";
+                let value = args["value"].as_str().ok_or_else(|| invalid("expected text"))?;
+                if value.len() > 127 || (!description && value.trim().is_empty()) || value.chars().any(char::is_control) {
+                    return Err(invalid("use printable text, at most 127 bytes and a non-empty name"));
+                }
+                crate::text_validation::require_edit(
+                    crate::text_validation::Policy::PrintableNoPipe,
+                    if description { &props.description } else { &props.name },
+                    value,
+                )
+                .map_err(invalid)?;
+                let cmd = if description {
+                    BuildCmd::SetDescription {
+                        handle,
+                        local_ids,
+                        description: value.into(),
+                    }
+                } else {
+                    BuildCmd::SetName {
+                        handle,
+                        local_ids,
+                        name: value.into(),
+                    }
+                };
+                (
+                    cmd,
+                    Expect::Text {
+                        description,
+                        value: value.into(),
+                    },
+                )
+            }
+            "link" => {
+                let children = args["children"]
+                    .as_array()
+                    .filter(|v| (1..REVISIONS_MAX).contains(&v.len()) && v.len() < world.link_limit())
+                    .ok_or_else(|| invalid("give one to fifteen children within the region's link limit"))?;
+                let standalone = |t: &Target| {
+                    t.idx == t.root_idx
+                        && linked(world, t.idx) == 0
+                        && world.objects.get(t.idx).is_some_and(|o| {
+                            o.extra.extended_mesh_flags.unwrap_or(0) & aurora_prim::extra::EXTENDED_MESH_ANIMATED == 0
+                                && world.objects.children_of(&o.key).is_empty()
+                        })
+                };
+                if !standalone(&t) {
+                    return Err(not_allowed("link requires standalone, unoccupied, non-animated prims"));
+                }
+                let mut roots = vec![t.idx];
+                let mut ids = local_ids;
+                let mut wanted = Vec::new();
+                for child in children {
+                    let (c, _) = checked(known(child, &["object_id", "revision"])?)?;
+                    if !standalone(&c) || roots.contains(&c.idx) || c.handle != handle {
+                        return Err(not_allowed(
+                            "link requires distinct standalone, unoccupied prims in the same region",
+                        ));
+                    }
+                    roots.push(c.idx);
+                    ids.push(c.local_id);
+                    wanted.push(c.object);
+                }
+                if !world.rlva_can_link(&roots) {
+                    return Err(not_allowed("an RLV restriction forbids linking"));
+                }
+                (BuildCmd::Link { handle, local_ids: ids }, Expect::Linked(wanted))
+            }
+            "unlink" => {
+                if t.idx == t.root_idx || !world.rlva_can_unlink(t.root_idx) {
+                    return Err(not_allowed("unlink requires a child prim and permission to unlink"));
+                }
+                (BuildCmd::Delink { handle, local_ids }, Expect::Detached)
+            }
+            "delete" | "return" => {
+                if t.idx != t.root_idx
+                    || !world.rlva_can_delete_or_return(t.root_idx)
+                    || crate::build::family(world, t.idx)
+                        .iter()
+                        .filter_map(|&i| world.objects.get(i))
+                        .any(|p| {
+                            world
+                                .objects
+                                .children_of(&p.key)
+                                .iter()
+                                .any(|&i| world.objects.get(i).is_some_and(|a| a.is_avatar()))
+                        })
+                {
+                    return Err(not_allowed("requires an unoccupied root and permission to remove it"));
+                }
+                let (destination, destination_id) = if action == "return" {
+                    (derez::RETURN_TO_OWNER, Uuid::nil())
+                } else {
+                    let trash = actions::system(cx.inv, FT_TRASH)
+                        .filter(|id| !id.is_nil())
+                        .ok_or_else(|| err(ErrorCode::NotReady, "Trash is not loaded"))?;
+                    (derez::TRASH, trash)
+                };
+                (
+                    BuildCmd::DeRez {
+                        handle,
+                        local_ids,
+                        destination,
+                        destination_id,
+                        group_id: world.groups.active,
+                    },
+                    Expect::Removed(handle),
+                )
+            }
+            _ => return Err(invalid("unknown edit action")),
+        };
+        let summary = aurora_i18n::tr!(
+            "fs-mcp-ask-build-edit",
+            object = label(world, &props.name),
+            action = action.to_owned()
+        );
+        Ok(build_work(
+            Send {
+                tool: EDIT,
+                object: t.object,
+                command,
+                expect,
+            },
+            summary.to_string(),
+            json!({"object_id":t.object,"action":action}),
+        ))
+    }
+
     fn plan_transform(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
         let args = known(args, &["object_id", "revision", "position", "rotation", "scale"])?;
-        let position = place(world, args)?;
+        let t = self.editable(objects, cx, world, args, now, at_send)?;
+        let position = if t.idx == t.root_idx {
+            place(world, args)?
+        } else if let Some(offset) = numbers::<3>(args, "position", -REACH, REACH)? {
+            let root = world.objects.get(t.root_idx).ok_or_else(|| stale("missing root"))?;
+            let local = Vec3::from_array(offset);
+            let absolute = root.position + root.rotation * local;
+            let mut coords = Map::new();
+            coords.insert("position".into(), vec3(absolute));
+            place(world, &coords)?;
+            Some(local)
+        } else {
+            None
+        };
         let rotation = rotation(args)?;
         let scale = size(world, args)?;
         if position.is_none() && rotation.is_none() && scale.is_none() {
             return Err(invalid("give `position`, `rotation` or `scale`"));
         }
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
-        if scale.is_some() && linked(world, t.idx) > 0 {
+        if scale.is_some() && t.idx == t.root_idx && linked(world, t.idx) > 0 {
             return Err(not_allowed(
                 "resizing a linkset is left to the viewer's Build window: move or turn it, or resize a single prim",
             ));
@@ -861,7 +1056,7 @@ impl Building {
                         position,
                         rotation,
                         scale,
-                        linked: true,
+                        linked: t.idx == t.root_idx,
                         uniform: false,
                     }],
                 },
@@ -1167,8 +1362,8 @@ impl Building {
         let world = world(cx)?;
         let object = uuid(args, "object_id")?;
         let t = objects.prim(&cx.objects, world, object)?;
-        if t.idx != t.root_idx {
-            return Err(invalid("give the linkset root"));
+        if t.idx != t.root_idx || crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
+            return Err(invalid("give a rezzed linkset root"));
         }
         let revision = text(args, "revision")?;
         self.check_revision(revision, &t, world, now, true)?;
@@ -1276,6 +1471,11 @@ impl Building {
         if let BuildCmd::Cap { .. } = send.command {
             self.tags += 1;
         }
+        if let BuildCmd::SetName { handle, ref local_ids, .. } | BuildCmd::SetDescription { handle, ref local_ids, .. } = send.command
+            && let Some(&local_id) = local_ids.first()
+        {
+            objects.request_permissions(send.object, handle, local_id);
+        }
         if let BuildCmd::SetNewObjectNextOwner { handle, local_id, .. } = send.command {
             objects.request_permissions(send.object, handle, local_id);
         }
@@ -1325,7 +1525,18 @@ impl Building {
                     .is_some_and(|f| wanted.seen(f))
             }
             Expect::Material { face, asset } => pbr(world, idx, *face) == Some(*asset),
-            Expect::Rez { .. } | Expect::NextOwner(_) => false,
+            Expect::Detached => o.parent_id == 0,
+            Expect::Linked(children) => {
+                o.parent_id == 0
+                    && children.iter().all(|id| {
+                        world
+                            .objects
+                            .index_of_uuid(id)
+                            .and_then(|i| world.objects.get(i))
+                            .is_some_and(|child| world.objects.parent_of(child) == Some(idx))
+                    })
+            }
+            Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) => false,
         }
     }
 
@@ -1352,6 +1563,10 @@ impl Building {
         }
         for mut sent in std::mem::take(&mut self.sent) {
             let visible = match sent.expect {
+                Expect::Removed(region) => world.main_region == Some(region) && world.objects.index_of_uuid(&sent.object).is_none(),
+                Expect::Text { description, ref value } => objects
+                    .permissions(sent.object)
+                    .is_some_and(|p| p.owner_id == world.agent_id && (if description { &p.description } else { &p.name }) == value),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
                     .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == wanted),

@@ -3,7 +3,7 @@
 //! `object_touch`, `object_dialog_*`, `object_channel_send` and
 //! `script_test_*`. On the frame thread, kept by the [`super::Desk`] next
 //! to the object tools, whose rules decide which prims (`Objects::prim`:
-//! owned, modifiable, not worn, in the agent's region, RLVa).
+//! owned, modifiable, unlocked if worn by this agent, in the agent's region, RLVa).
 //!
 //! - **Touch** is the viewer's click (`NetCommand::Touch`: ObjectGrab then
 //!   ObjectDeGrab, as LLToolGrab), within 64 m and RLVa's touch rules.
@@ -191,7 +191,10 @@ fn excerpt(text: &str, chars: usize) -> String {
 
 /// How far the prim is from the avatar, in metres.
 fn distance(world: &World, target: &Target) -> Option<f32> {
-    crate::scene::Scene::object_transform_unshifted(world, target.idx, Instant::now()).map(|(p, _, _)| p.distance(world.agent.position))
+    // A HUD transform is in display space. Objects::prim has checked that
+    // the target is worn by the agent, so compare distance at its wearer.
+    crate::scene::Scene::object_transform_unshifted(world, target.idx, Instant::now())
+        .map(|(p, _, hud)| if hud { 0.0 } else { p.distance(world.agent.position) })
 }
 
 /// A touch is allowed: near enough, and RLVa's touch rules.

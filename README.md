@@ -1315,6 +1315,7 @@ exe before publishing; the local build also writes it to `version.txt`.
 | `--vr` | Enters VR once the world shows, with a headset connected (Windows and Linux) |
 | `--language <code>` | Forces the language of this instance (`en`, `fr`, `ja`, or another language added to the catalogues), without changing the saved choice |
 | `--grid <name>` | Selects the login grid: `agni`, `aditi`, a saved grid name/nickname or a login URI (`--loginuri <uri>` too) |
+| `--login-saved` / `--login-saved-account=<username>` | Use the selected saved login or an exact saved username on this grid. Quote a two-part username. Credentials stay in the viewer. |
 | `--login <first> <last>` | Logs in with this account as soon as the login screen opens, with the password remembered for it (never a password on the command line) |
 | `--packaged` | A package manager installs Cypher's updates, as `AURORA_PACKAGED=1` (`docs/LINUX.md`, *Updates*); the link entry Cypher registers passes it, before the link |
 | `<slurl>`, `--url <slurl>` | Starts at this place, or hands it to the viewer already running; must come last |

@@ -58,7 +58,7 @@ fn the_box() -> Uuid {
 
 /// The demo region and its prims, the demo inventory, the avatar next to
 /// the cut box, on a parcel of the agent's covering the region.
-fn plaza() -> World {
+pub(super) fn plaza() -> World {
     let mut world = World::new(Arc::new(crate::scene::avatar::AvatarLibrary::load()));
     world.agent_id = DEMO_AGENT;
     for ev in crate::demo::events() {
@@ -111,7 +111,7 @@ fn object_mut(world: &mut World) -> &mut crate::world::objects::Object {
     world.objects.get_mut(idx).expect("the prim")
 }
 
-fn ctx(world: &World) -> Ctx<'_> {
+pub(super) fn ctx(world: &World) -> Ctx<'_> {
     Ctx {
         inv: &world.inventory,
         session: Session::Demo,
@@ -784,6 +784,120 @@ fn permissions_are_read_with_a_revision_and_no_asset_id() {
     let (c, answer) = call(PERMISSIONS_GET, json!({"item_id": NO_TRANSFER.to_string()}));
     desk.take(c, &ctx(&world), now);
     assert_eq!(answered(&answer).expect("read")["next_owner_editable"], false);
+}
+
+#[test]
+fn link_edit_child_and_unlink_through_the_demo_simulator() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let mut world = plaza();
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let object = the_box();
+    let child = world
+        .objects
+        .slots
+        .iter()
+        .flatten()
+        .find(|o| {
+            o.full_id != object
+                && o.parent_id == 0
+                && o.pcode == aurora_prim::params::LL_PCODE_VOLUME
+                && o.update_flags == world.objects.get(index(&world)).expect("box").update_flags
+                && world.objects.children_of(&o.key).is_empty()
+        })
+        .expect("another standalone prim")
+        .full_id;
+    let get = |desk: &mut Desk, world: &World, id: Uuid| {
+        let (get, read) = call(OBJECT_GET, json!({"object_id":id,"permissions":true}));
+        desk.take(get, &ctx(world), now);
+        serve(desk, world, DEMO_AGENT, now);
+        answered(&read).expect("permission read")
+    };
+    let mut edit = |desk: &mut Desk, world: &mut World, tool: &str, args: Value| {
+        let (change, answer) = call(tool, args);
+        desk.take(change, &ctx(world), now);
+        let command = sent(run(desk, world, now)).command;
+        for ev in sim.reply(world, &command) {
+            let _ = world.apply(ev);
+        }
+        desk.tick_reads(world, now);
+        assert_eq!(answered(&answer).expect("edit")["done"], true);
+        command
+    };
+    let root_rev = get(&mut desk, &world, object);
+    let child_rev = get(&mut desk, &world, child);
+    edit(
+        &mut desk,
+        &mut world,
+        EDIT,
+        json!({"action":"link","object_id":object,"revision":root_rev["revision"],
+        "children":[{"object_id":child,"revision":child_rev["revision"]}],"client_request_id":"link"}),
+    );
+    let linked = get(&mut desk, &world, child);
+    assert_eq!(linked["root_id"], json!(object));
+    let command = edit(
+        &mut desk,
+        &mut world,
+        TRANSFORM,
+        json!({"object_id":child,"revision":linked["revision"],"position":[0.25,0.0,0.0],"client_request_id":"child"}),
+    );
+    assert!(matches!(&command,BuildCmd::Transform{updates,..} if !updates[0].linked && updates[0].position==Some(Vec3::X*0.25)));
+    let updated = get(&mut desk, &world, child);
+    edit(
+        &mut desk,
+        &mut world,
+        EDIT,
+        json!({"action":"unlink","object_id":child,"revision":updated["revision"],"client_request_id":"unlink"}),
+    );
+    assert_eq!(get(&mut desk, &world, child)["root_id"], json!(child));
+}
+
+#[test]
+fn single_prim_edits_require_fresh_properties_and_valid_arguments() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let world = plaza();
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let object = the_box();
+    let old = revision(&mut desk, &world, now);
+    assert!(
+        plan(
+            &mut desk,
+            &world,
+            EDIT,
+            json!({"object_id":object,"revision":old,"action":"name","value":"Box","client_request_id":"old"}),
+            now
+        )
+        .is_err()
+    );
+    let (get, read) = call(OBJECT_GET, json!({"object_id":object,"permissions":true}));
+    desk.take(get, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let read = answered(&read).expect("properties");
+    assert_eq!(read["root_id"], json!(object));
+    let rev = &read["revision"];
+    for (i, args) in [
+        json!({"action":"name","value":"bad|name"}),
+        json!({"action":"description","value":"bad\nline"}),
+        json!({"action":"unlink"}),
+        json!({"action":"link","children":[{"object_id":object,"revision":rev}]}),
+        json!({"action":"delete","value":"unexpected"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = args;
+        args["object_id"] = json!(object);
+        args["revision"] = rev.clone();
+        args["client_request_id"] = json!(format!("refuse-{i}"));
+        assert!(plan(&mut desk, &world, EDIT, args, now).is_err());
+    }
+    let args = json!({"object_id":object,"revision":rev,"action":"name","value":"Relay","client_request_id":"name"});
+    assert!(plan(&mut desk, &world, EDIT, args, now).is_ok());
+    assert!(
+        matches!(run(&mut desk,&world,now),Some(Work::Build(send)) if matches!(&send.command,BuildCmd::SetName{name,..} if name=="Relay"))
+    );
 }
 
 #[test]

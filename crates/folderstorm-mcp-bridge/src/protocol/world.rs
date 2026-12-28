@@ -70,7 +70,7 @@ pub const WORLD_TOOLS: &[ToolSpec] = &[
     ),
     read(
         "world_nearby_objects",
-        "Rezzed objects the viewer has loaded around the avatar (whole linksets, not attachments or avatars), nearest first: id, distance, prim count, and the name and whose it is (you, your group, a group or someone else: never who) once the viewer knows them (Area Search loads them). No contents, scripts or asset ids; never fetches anything. Empty does not prove absence.",
+        "Rezzed objects the viewer has loaded around the avatar (whole linksets, not attachments or avatars), nearest first: id, distance, prim count, root scale in metres and rotation [x,y,z,w], and the name and whose it is (you, your group, a group or someone else: never who) once the viewer knows them (Area Search loads them). No contents, scripts or asset ids; never fetches anything. Empty does not prove absence.",
         nearby_schema,
     ),
     read(

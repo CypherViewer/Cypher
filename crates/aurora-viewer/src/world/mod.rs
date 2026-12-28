@@ -961,6 +961,9 @@ pub struct World {
     pub balance_changes: Vec<(Option<i32>, i32)>,
     /// Health changes (previous, new), for the hurt sounds.
     pub health_changes: Vec<(f32, f32)>,
+    /// Recent simulator health transitions for session-bound observations.
+    /// The sound queue above is drained separately by the frame loop.
+    pub health_history: VecDeque<(SystemTime, f32, f32)>,
     /// Avatars that just started typing (typing sound, LLVOAvatar::startMotion).
     pub typing_started: Vec<Uuid>,
     /// Avatars whose viewer said they type in the nearby chat
@@ -1372,6 +1375,7 @@ impl World {
             attention: Vec::new(),
             balance_changes: Vec::new(),
             health_changes: Vec::new(),
+            health_history: VecDeque::new(),
             typing_started: Vec::new(),
             nearby_typing: HashSet::new(),
             login: None,
@@ -5284,6 +5288,12 @@ impl World {
             NetEvent::Health(health) => {
                 // the app compares with UISndHealthReductionThreshold
                 self.health_changes.push((self.health, health));
+                if self.health != health {
+                    if self.health_history.len() >= 128 {
+                        self.health_history.pop_front();
+                    }
+                    self.health_history.push_back((SystemTime::now(), self.health, health));
+                }
                 self.health = health;
                 None
             }

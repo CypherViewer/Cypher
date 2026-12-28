@@ -192,6 +192,10 @@ fn a_login_or_a_process_can_be_chosen_exactly() {
     assert_eq!(search(&mut v).expect("runs")["character"], "Main Resident");
     // a login that is gone: refused, nothing changes
     main.bridge.set_login(5, true);
+    for _ in 0..2 {
+        assert_eq!(search(&mut v).expect_err("explicit login ended").code, ErrorCode::SessionChanged);
+    }
+    assert_eq!(main.reached(), 1);
     assert_eq!(
         v.select(&json!({"viewer_session": session})).expect_err("stale").code,
         ErrorCode::NotFound
@@ -288,4 +292,34 @@ fn the_host_s_controller_is_found_pinned_and_never_confused_with_a_viewer() {
     );
     assert_eq!(main.reached(), 0, "nothing reached the viewer");
     main.stop();
+}
+
+#[test]
+fn simultaneous_standalone_viewers_are_addressed_by_login() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let first = Character::start(dir.path(), 421, None, "First");
+    let second = Character::start(dir.path(), 422, None, "Second");
+    let mut viewer = Viewer::new(Some(dir.path().to_owned()), None);
+    assert_eq!(
+        viewer.select(&json!({"profile":"main"})).unwrap_err().code,
+        ErrorCode::TargetRequired
+    );
+    viewer.select(&json!({"pid":422})).unwrap();
+    let job = |s: String| json!({"viewer_session":s,"tool":"inventory_search","arguments":{"query":"boot"}});
+    for invalid in [
+        json!([]),
+        json!([job(first.session()), job(first.session())]),
+        json!([job(first.session()), job("gone".into())]),
+    ] {
+        assert!(viewer.dispatch(&json!({"calls":invalid})).is_err());
+    }
+    assert_eq!(first.reached(), 0);
+    let reply = viewer
+        .dispatch(&json!({"calls":[job(first.session()),job(second.session())]}))
+        .unwrap();
+    assert_eq!(reply["results"][0]["result"]["character"], "First");
+    assert_eq!(reply["results"][1]["result"]["character"], "Second");
+    assert_eq!(viewer.pinned(), Some(second.session().as_str()));
+    first.stop();
+    second.stop();
 }

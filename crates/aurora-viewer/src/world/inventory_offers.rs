@@ -118,6 +118,9 @@ pub enum Answer {
 
 #[derive(Debug, Clone)]
 pub struct Offer {
+    /// Resident offer transaction, distinct from the delivered inventory UUID.
+    pub transaction: Uuid,
+    pub requires_confirmation: bool,
     pub id: u64,
     pub from: Uuid,
     /// The item's or folder's name, as the offer gives it.
@@ -171,6 +174,9 @@ const REVEAL_WAIT: Duration = Duration::from_secs(120);
 const QUIET_FOLDERS: [i32; 4] = [14, 16, 46, 48];
 
 pub struct InventoryOffers {
+    /// Auto-kept gifts have no conversation card. Keep a bounded session-only
+    /// history so a recipient can verify them just like a manually kept gift.
+    pub auto_kept: std::collections::VecDeque<Offer>,
     pub list: Vec<Offer>,
     next: u64,
     /// AutoAcceptNewInventory, off by default.
@@ -191,6 +197,7 @@ impl Default for InventoryOffers {
         Self {
             list: Vec::new(),
             next: 0,
+            auto_kept: Default::default(),
             auto_accept: false,
             auto_accept_chat: true,
             auto_accept_notify: true,
@@ -202,12 +209,22 @@ impl Default for InventoryOffers {
 }
 
 impl InventoryOffers {
-    fn push(&mut self, from: Uuid, item: String, object: Uuid, asset_type: i8, notification: u64, named: bool) -> u64 {
+    fn push(
+        &mut self,
+        im: &InstantMessage,
+        object: Uuid,
+        asset_type: i8,
+        notification: u64,
+        named: bool,
+        requires_confirmation: bool,
+    ) -> u64 {
         self.next += 1;
         self.list.push(Offer {
+            transaction: im.session_id,
+            requires_confirmation,
             id: self.next,
-            from,
-            item,
+            from: im.from_agent_id,
+            item: im.message.clone(),
             object,
             asset_type,
             answer: Answer::Pending,
@@ -376,6 +393,24 @@ impl World {
         let feedback = (self.inventory_offers.auto_accept_chat || self.inventory_offers.auto_accept_notify)
             .then(|| self.auto_accepted_inventory_text(im, id))
             .flatten();
+        if !from_object && let Some((asset_type, object)) = super::notifications::offered_object(&im.binary_bucket) {
+            let recent = &mut self.inventory_offers.auto_kept;
+            recent.push_back(Offer {
+                id: 0,
+                transaction: im.session_id,
+                requires_confirmation: false,
+                from: im.from_agent_id,
+                item: im.message.clone(),
+                object,
+                asset_type,
+                answer: Answer::Kept,
+                notification: id,
+                named,
+            });
+            if recent.len() > MAX_OFFERS {
+                recent.pop_front();
+            }
+        }
         let (commands, _) = self.respond_notification(id, Response::Accept);
         self.groups.out.extend(commands);
         if let Some(text) = feedback {
@@ -586,9 +621,10 @@ impl World {
         // shows and logs the one notification text, with the link of the
         // name or the `rlvanonym` one
         let named = self.notifications.names_resident(notification);
+        let needs_confirmation = self.rlva_inventory_offer_needs_confirmation(im);
         let offer = self
             .inventory_offers
-            .push(im.from_agent_id, im.message.clone(), object, asset_type, notification, named);
+            .push(im, object, asset_type, notification, named, needs_confirmation);
         let (giver, logged) = if named {
             (from.to_string(), super::teleport_invites::agent_link(im.from_agent_id))
         } else {
@@ -1251,6 +1287,10 @@ mod tests {
                         im::TASK_INVENTORY_ACCEPTED
                     };
                     assert_eq!(answers(&commands), [expected], "{dialog}/{asset_type}/{offline}");
+                    if dialog == im::INVENTORY_OFFERED {
+                        let kept = w.inventory_offers.auto_kept.back().expect("resident delivery receipt");
+                        assert_eq!((kept.transaction, kept.object, kept.answer), (TX, ITEM, Answer::Kept));
+                    }
                     assert!(commands.iter().any(|c| matches!(c,
                         NetCommand::SendImDialog { bucket, .. } if bucket == w.inventory.root.as_bytes()
                     )));
@@ -1504,6 +1544,7 @@ mod tests {
         let v = w.inventory_offers.list[0].clone();
         assert!(matches!(&s.lines.iter().map(|l| l.kind).collect::<Vec<_>>()[..], [ChatKind::InventoryOffer(o)] if *o == v.id));
         assert_eq!((v.item.as_str(), v.asset_type, v.notification), ("Welcome note", 7, entry.id));
+        assert_eq!((v.transaction, v.object), (TX, ITEM));
         assert!(w.chat.is_empty());
         // the entry is known with its giver, for the toast to stay quiet
         // while the conversation is in sight

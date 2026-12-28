@@ -188,6 +188,7 @@ fn sitting_flying_and_the_viewer_s_own_walks() {
     c.nav.native = Native {
         pilot: false,
         blocks_walk: true,
+        mouselook: false,
     };
     assert_eq!(
         super::changes::plan(MOVE_TO, &walk, &c).expect_err("held").code,
@@ -969,4 +970,49 @@ fn an_assistant_walks_and_teleports_through_the_sidecar() {
     assert_eq!(two["operation_id"], one["operation_id"]);
     assert_eq!(submitted, 1, "never sent twice");
     bridge.stop();
+}
+
+#[test]
+fn navigation_controls_are_bounded_and_session_local() {
+    use folderstorm_mcp_bridge::protocol::navigation::{CONTROL, MESSAGE, PERMISSION};
+    let (mut world, _) = plaza();
+    assert!(plan(&world, CONTROL, json!({"action":"face","yaw_degrees":90,"pitch_degrees":-10})).is_ok());
+    assert!(plan(&world, CONTROL, json!({"action":"stand"})).is_ok());
+    for bad in [
+        json!({"action":"sit"}),
+        json!({"action":"face","yaw_degrees":361}),
+        json!({"action":"stand","enabled":true}),
+        json!({"action":"mouselook","enabled":"true"}),
+    ] {
+        assert_eq!(refused(&world, CONTROL, bad), ErrorCode::InvalidArguments);
+    }
+    assert_eq!(refused(&world, CONTROL, json!({"action":"fire"})), ErrorCode::NotAllowed);
+    assert_eq!(
+        refused(&world, MESSAGE, json!({"message":"/9 unexpected channel"})),
+        ErrorCode::InvalidArguments
+    );
+    assert_eq!(
+        refused(
+            &world,
+            PERMISSION,
+            json!({"notification_id":1,"object_id":DEMO_AGENT,"questions":2,"allow":true})
+        ),
+        ErrorCode::NotAllowed
+    );
+    let _ = world.apply(NetEvent::Health(75.0));
+    let _ = world.apply(NetEvent::Health(0.0));
+    let inv = demo_inventory();
+    let observed = navigation::events(&cx(&inv, &world), &json!({})).expect("events");
+    assert_eq!(observed["health_changes"][0]["after"], 75.0);
+    assert_eq!(observed["health_changes"][1]["after"], 0.0);
+    assert!(observed["health_changes"][1]["time_ms"].as_u64().is_some_and(|t| t > 0));
+    assert!(navigation::events(&cx(&inv, &world), &json!({"source_id":"bogus"})).is_err());
+}
+
+#[test]
+fn script_permission_grants_are_strictly_limited() {
+    assert!(navigation::grantable(0x4 | 0x10));
+    for mask in [0, -1, 0x2, 0x6, 0x40, 0x1000, 0x2000, 0x4000, 0x10000, 0x80000] {
+        assert!(!navigation::grantable(mask));
+    }
 }

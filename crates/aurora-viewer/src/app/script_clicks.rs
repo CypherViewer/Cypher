@@ -65,9 +65,38 @@ pub(super) fn gun_acts_on(action: Action) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct ScriptClicks {
     up: Option<u32>,
+    assistant_release: Option<(uuid::Uuid, std::time::Instant)>,
 }
 
 impl App {
+    /// A single captured click. The network session ORs one-shot bits until
+    /// its next AgentUpdate, so never submit down and up in the same frame.
+    pub(super) fn assistant_fire(&mut self) -> bool {
+        if self.left_down
+            || self.script_clicks.up.is_some()
+            || !self.camera.mouselook()
+            || !self.world.script_controls.left_button_grabbed(true)
+        {
+            return false;
+        }
+        self.mouselook_press();
+        self.script_clicks.assistant_release = Some((
+            self.world.agent_id,
+            std::time::Instant::now() + std::time::Duration::from_millis(150),
+        ));
+        true
+    }
+
+    pub(super) fn assistant_release_due(&mut self) {
+        if let Some((agent, when)) = self.script_clicks.assistant_release {
+            if self.world.agent_id != agent {
+                self.script_clicks = ScriptClicks::default();
+            } else if std::time::Instant::now() >= when {
+                self.script_click_up();
+            }
+        }
+    }
+
     /// Left press in mouselook.
     pub(super) fn mouselook_press(&mut self) {
         let gun = Gun::of(self.world.script_controls.left_button_grabbed(true));
@@ -82,11 +111,13 @@ impl App {
     /// A press scripts hear: its bit now, its release on the button's.
     pub(super) fn script_click_down(&mut self, (down, up): (u32, u32)) {
         self.send(NetCommand::OneShotControl(down));
+        self.script_clicks.assistant_release = None;
         self.script_clicks.up = Some(up);
     }
 
     /// The left button released: the release of a press scripts heard.
     pub(super) fn script_click_up(&mut self) {
+        self.script_clicks.assistant_release = None;
         if let Some(up) = self.script_clicks.up.take() {
             self.send(NetCommand::OneShotControl(up));
         }

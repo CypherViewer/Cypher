@@ -36,6 +36,7 @@ pub enum Work {
     Nothing,
     /// An inventory change, sent as the window sends it.
     Inventory(Mutation),
+    Distribution(super::distribution::Distribution),
     /// An outfit change, through `App::apply_appearance_action`.
     Outfit(Action),
     /// A camera move (phase 3, `camera`).
@@ -103,7 +104,7 @@ fn not_allowed(message: impl Into<String>) -> ToolError {
     err(ErrorCode::NotAllowed, message)
 }
 
-fn known(args: &Value, keys: &[&str]) -> Result<(), ToolError> {
+pub(super) fn known(args: &Value, keys: &[&str]) -> Result<(), ToolError> {
     match args.as_object() {
         Some(a) if a.keys().all(|k| keys.contains(&k.as_str())) => Ok(()),
         _ => Err(err(ErrorCode::InvalidArguments, "unknown argument")),
@@ -162,7 +163,7 @@ fn outfit_arg(args: &Value, inv: &Inventory) -> Result<Uuid, ToolError> {
 }
 
 /// The Marketplace Listings folder and what it holds stay out of reach.
-fn marketplace_guard(inv: &Inventory, ids: impl IntoIterator<Item = Uuid>) -> Result<(), ToolError> {
+pub(super) fn marketplace_guard(inv: &Inventory, ids: impl IntoIterator<Item = Uuid>) -> Result<(), ToolError> {
     if let Some(root) = crate::world::marketplace::root(inv)
         && ids.into_iter().any(|id| actions::under(inv, id, root))
     {
@@ -199,6 +200,7 @@ pub fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
     }
     ready(cx)?;
     match tool {
+        "inventory_offer" | "inventory_offer_respond" => super::distribution::plan(tool, args, cx),
         "inventory_create_folder" => create_folder(args, cx),
         "inventory_rename" => rename(args, cx),
         "inventory_describe" => describe(args, cx),
@@ -458,7 +460,14 @@ fn outfit(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
 fn items(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
     let inv = cx.inv;
     let wear = tool == "items_wear";
-    known(args, if wear { &["item_ids", "mode"] } else { &["item_ids"] })?;
+    known(
+        args,
+        if wear {
+            &["item_ids", "mode", "attachment_point"]
+        } else {
+            &["item_ids"]
+        },
+    )?;
     let given = ids_arg(args, "item_ids", inv)?;
     let mut ids = Vec::with_capacity(given.len());
     for id in given {
@@ -497,13 +506,30 @@ fn items(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
             Value::String(m) if m == "replace" => true,
             _ => return Err(err(ErrorCode::InvalidArguments, "`mode` is `add` or `replace`")),
         };
+        let point = match args.get("attachment_point") {
+            None => 0,
+            Some(value) => {
+                let point = value
+                    .as_u64()
+                    .and_then(|v| u8::try_from(v).ok())
+                    .filter(|p| *p != 0 && usize::from(*p) < crate::world::rlva::POINTS.len())
+                    .ok_or_else(|| err(ErrorCode::InvalidArguments, "unknown attachment point"))?;
+                if ids.len() != 1 || inv.items.get(&ids[0]).is_none_or(|item| item.asset_type != 6) {
+                    return Err(err(ErrorCode::InvalidArguments, "attachment_point requires a single object"));
+                }
+                if cx.objects.world.is_some_and(|world| !world.rlva_can_attach_object(point)) {
+                    return Err(not_allowed("an RLV restriction forbids attaching at this point"));
+                }
+                point
+            }
+        };
         let summary = aurora_i18n::tr!("fs-mcp-ask-wear", what = what(inv, &ids));
         return outfit_work(
             cx,
             Action::WearItems {
                 items: ids,
                 replace,
-                point: 0,
+                point,
             },
             summary,
             reply,

@@ -7,18 +7,18 @@ use std::process::{Child, Command, Stdio};
 
 #[derive(Default)]
 pub struct Launcher {
-    child: Option<Child>,
+    children: std::collections::HashMap<String, Child>,
 }
 
-fn options(arguments: &Value) -> Result<(bool, bool), ToolError> {
+fn options(arguments: &Value) -> Result<(bool, bool, Option<String>), ToolError> {
     let invalid = || {
         ToolError::new(
             ErrorCode::InvalidArguments,
-            "viewer_launch accepts demo and login_saved booleans (mutually exclusive)",
+            "Use demo or login_saved. Optional account requires login_saved and an exact saved username.",
         )
     };
     let fields = arguments.as_object().ok_or_else(invalid)?;
-    if fields.keys().any(|key| key != "demo" && key != "login_saved") {
+    if fields.keys().any(|key| key != "demo" && key != "login_saved" && key != "account") {
         return Err(invalid());
     }
     let flag = |name: &str| fields.get(name).map_or(Ok(false), |value| value.as_bool().ok_or_else(invalid));
@@ -26,7 +26,24 @@ fn options(arguments: &Value) -> Result<(bool, bool), ToolError> {
     if demo && login_saved {
         return Err(invalid());
     }
-    Ok((demo, login_saved))
+    let account = fields
+        .get("account")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|name| login_saved && valid_account(name))
+                .map(str::to_ascii_lowercase)
+                .ok_or_else(invalid)
+        })
+        .transpose()?;
+    Ok((demo, login_saved, account))
+}
+
+fn valid_account(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.trim() == name
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_'))
 }
 
 fn companion(directory: &Path) -> Option<PathBuf> {
@@ -40,7 +57,7 @@ fn companion(directory: &Path) -> Option<PathBuf> {
 
 impl Launcher {
     pub fn launch(&mut self, viewer: &Viewer, scope: &Scope, dir: Option<&Path>, arguments: &Value) -> Result<Value, ToolError> {
-        let (demo, login_saved) = options(arguments)?;
+        let (demo, login_saved, account) = options(arguments)?;
         if !matches!(scope, Scope::Any) && !matches!(scope, Scope::Profile(name) if name.eq_ignore_ascii_case("main")) {
             return Err(ToolError::new(
                 ErrorCode::NotAllowed,
@@ -48,13 +65,22 @@ impl Launcher {
             ));
         }
         let list = viewer.list()?;
-        if list["count"].as_u64().unwrap_or_default() > 0 {
+        let key = account.clone().unwrap_or_default();
+        self.children.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_))));
+        let matches = list["viewers"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                account
+                    .as_ref()
+                    .is_none_or(|name| row["character"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(name)))
+            })
+        });
+        if matches {
             return Ok(json!({"started": false, "state": "already_running", "viewers": list["viewers"]}));
         }
-        if let Some(child) = self.child.as_mut() {
+        if let Some(child) = self.children.get_mut(&key) {
             match child.try_wait() {
                 Ok(None) => return Ok(json!({"started": false, "state": "starting", "pid": child.id()})),
-                Ok(Some(_)) => self.child = None,
+                Ok(Some(_)) => {}
                 Err(error) => {
                     return Err(ToolError::new(
                         ErrorCode::Failed,
@@ -89,14 +115,18 @@ impl Launcher {
         } else {
             command.env_remove("AURORA_DEMO");
             if login_saved {
-                command.arg("--login-saved");
+                if let Some(name) = account {
+                    command.arg(format!("--login-saved-account={name}"));
+                } else {
+                    command.arg("--login-saved");
+                }
             }
         }
         let child = command
             .spawn()
             .map_err(|error| ToolError::new(ErrorCode::Failed, format!("Cannot start Cypher: {error}")))?;
         let pid = child.id();
-        self.child = Some(child);
+        self.children.insert(key, child);
         Ok(json!({"started": true, "state": "starting", "pid": pid, "demo": demo, "login_saved": login_saved}))
     }
 }
@@ -107,8 +137,17 @@ mod tests {
 
     #[test]
     fn launch_requires_explicit_valid_options() {
-        assert_eq!(options(&json!({})).unwrap(), (false, false));
-        assert_eq!(options(&json!({"demo": true})).unwrap(), (true, false));
+        assert_eq!(options(&json!({})).unwrap(), (false, false, None));
+        assert_eq!(options(&json!({"demo": true})).unwrap(), (true, false, None));
+        assert!(options(&json!({"account":"Test Resident"})).is_err());
+        assert!(options(&json!({"login_saved":true,"account":"--grid"})).is_err());
+        assert_eq!(
+            options(&json!({"login_saved":true,"account":"Test Resident"}))
+                .unwrap()
+                .2
+                .as_deref(),
+            Some("test resident")
+        );
         assert!(options(&json!({"demo": true, "login_saved": true})).is_err());
         assert!(options(&json!({"path": "anything"})).is_err());
         assert!(options(&json!({"login_saved": "true"})).is_err());

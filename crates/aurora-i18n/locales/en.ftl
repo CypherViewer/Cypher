@@ -18876,6 +18876,7 @@ fs-mcp-test-step-assert-running = { $n }. Check that the script “{ $name }” 
 fs-mcp-test-step-assert-stopped = { $n }. Check that the script “{ $name }” in “{ $object }” is stopped
 fs-mcp-test-step-delay = { $n }. Wait { $seconds } s
 fs-mcp-test-errors-allowed = Script errors do not fail this test.
+fs-mcp-ask-build-edit = Apply { $action } to the object “{ $object }”
 fs-mcp-ask-build-transform = Change the object “{ $object }”: { $change }
 fs-mcp-build-move = move it to { $position }
 fs-mcp-build-turn = turn it

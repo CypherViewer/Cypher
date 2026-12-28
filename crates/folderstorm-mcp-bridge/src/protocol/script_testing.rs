@@ -94,7 +94,7 @@ pub fn extra_classes(tool: &str, arguments: &Value) -> Vec<Class> {
     classes
 }
 
-const OBJECT_ID: &str = "The exact prim's UUID (from world_nearby_objects, or a linked child): a prim you own and may modify, never an attachment, never a name.";
+const OBJECT_ID: &str = "The exact prim's UUID (from world_nearby_objects, or a linked child): a prim you own and may modify, including your unlocked attachments from worn_items, never a name.";
 
 fn string(description: &str) -> Value {
     json!({"type": "string", "description": description})

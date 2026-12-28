@@ -31,6 +31,8 @@ pub const LOGIN_BINDING: &str = "login_binding";
 pub const CAMERA: &str = "camera";
 /// Phase 3, part 2: the inventory gaps (#25).
 pub const INVENTORY_GAPS: &str = "inventory_gaps";
+/// Resident lookup and inventory gifts, including receiving-side confirmation.
+pub const DISTRIBUTION: &str = "distribution";
 /// Phase 3, part 3: the world observations (#27).
 pub const WORLD: &str = "world";
 /// Session routing (folderstorm/plans/mcp-routing.md): the shared
@@ -79,21 +81,22 @@ pub const UPLOADS: &str = "uploads";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
-    (INVENTORY, 1),
+    (INVENTORY, 2),
     (CAMERA, 1),
     (INVENTORY_GAPS, 1),
+    (DISTRIBUTION, 1),
     (WORLD, 1),
     (LOGIN_BINDING, 1),
     (SESSIONS, 1),
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 1),     // Folderstorm: navigation (phase 3, part 4)
+    (NAVIGATION, 2),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 1),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 1),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 1),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 1),       // Folderstorm: building (mcp-building.md)
+    (BUILDING, 2),       // Folderstorm: building (mcp-building.md)
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
@@ -117,7 +120,11 @@ pub fn assumed() -> Capabilities {
 /// Whether a viewer implementing `viewer` has `spec` (version 1 of its
 /// group, or later).
 pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
-    viewer.get(spec.group).is_some_and(|version| *version >= 1)
+    let minimum = match spec.name {
+        "build_object_edit" | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
+        _ => 1,
+    };
+    viewer.get(spec.group).is_some_and(|version| *version >= minimum)
 }
 
 /// The groups this build implements that `other` lacks, or knows only in
@@ -188,6 +195,13 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == "items_wear" && arguments.get("attachment_point").is_some() && viewer.get(INVENTORY).is_none_or(|version| *version < 2)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for targeted attachment placement",
+        ));
+    }
     if arguments.get(crate::receipts::CLIENT_REQUEST_ID).is_some() && !viewer.contains_key(RECEIPTS) {
         let product = folderstorm_brand::PRODUCT;
         return Err(ToolError::new(
@@ -277,11 +291,22 @@ mod tests {
         );
         assert!(!protocol::all().all(|t| supports(&assumed(), t)), "not the later groups");
         assert!(missing(&mine).is_empty());
+        let mut previous = capabilities();
+        previous.insert(NAVIGATION.to_owned(), 1);
+        previous.insert(BUILDING.to_owned(), 1);
+        previous.insert(INVENTORY.to_owned(), 1);
+        assert!(!supports(&previous, protocol::tool("build_object_edit").unwrap()));
+        assert!(!supports(&previous, protocol::tool("navigation_control").unwrap()));
+        assert!(supports(&previous, protocol::tool("navigation_status").unwrap()));
+        let wear = protocol::tool("items_wear").unwrap();
+        assert!(check_arguments(&previous, wear, &serde_json::json!({"attachment_point":31})).is_err());
         assert_eq!(
             missing(&assumed()),
             vec![
+                INVENTORY,
                 CAMERA,
                 INVENTORY_GAPS,
+                DISTRIBUTION,
                 WORLD,
                 LOGIN_BINDING,
                 SESSIONS,

@@ -24,6 +24,16 @@ use crate::theme::Palette;
 use egui::{Color32, Frame, Margin, RichText, Sense, Stroke, TextEdit, Vec2};
 mod camera_limits_notice;
 mod carousel;
+
+/// Select through the account card so no password or MFA state follows from another login.
+pub(crate) fn select_saved(settings: &mut Settings, form: &mut LoginForm, name: &str) -> bool {
+    let wanted = (settings.login_uri(), name.to_owned());
+    let Some(index) = form.accounts.iter().position(|account| account.key() == wanted) else {
+        return false;
+    };
+    carousel::select(settings, form, index);
+    true
+}
 mod chrome;
 mod cover;
 mod credentials_form;

@@ -22,7 +22,7 @@ See the [quick-start](QUICKSTART.md) for installation, Codex setup and basic usa
 | Uploads | `inventory_upload_preview`, `inventory_upload_execute`, `inventory_upload_status`, `inventory_upload_cancel`, `inventory_upload_mesh_preview`, `inventory_upload_mesh_review`, `inventory_snapshot_upload` |
 | Session host | `host_characters`, `host_activate`, `host_background_mode`, `host_open_login`, `host_monitor`, `host_restart`, `host_logout`, `host_stop_managing` |
 
-The session-host tools require a compatible running session host. The standalone Windows viewer and sidecar support selecting among discoverable viewer processes, while multi-avatar session-host management and remote avatar viewing are future integration work.
+The session-host tools require a compatible running session host. Standalone viewers support named saved-account launch, selection and concurrent calls without a session host. Remote avatar viewing is outside this interface.
 
 ## Example tool calls
 
@@ -60,6 +60,19 @@ These examples use the MCP tool name followed by its JSON arguments. In a client
 - If the viewer logs out or changes accounts, bound calls return `session_changed`. Call `viewer_status` again and inspect the new session before continuing. If several viewers are running, call `viewer_list` then use `viewer_select` with one `pid`, `profile` or `viewer_session` from its results.
 - On an `unsupported` result, check the installed viewer and sidecar versions. Keep the executables from the same release together.
 
+## Multiple viewers
+
+To open a specific saved account on the selected grid, call
+`viewer_launch` with `{"login_saved":true,"account":"Example Resident"}`.
+Use the exact saved username. The viewer handles credentials and any MFA
+challenge. Check the returned viewer with `viewer_list` and `viewer_status`.
+
+Several viewers can share the profile `main`. Select one by its
+`viewer_session` for interactive calls. Use `viewer_dispatch` for concurrent
+calls to separate logins. Each call stays bound to its target and the
+interactive selection stays in place. After a login changes, check the
+new session and refresh object revisions before submitting any changes.
+
 ## Debug the MCP transport
 
 `cypher-mcp --help` shows its supported command-line arguments. `--diagnose` tests discovery and the running viewer. `--profile main`, `--viewer-pid <pid>` and `--discovery <directory>` allow explicit selection when troubleshooting. Do not use profile and PID selectors together.
@@ -77,7 +90,7 @@ $cypherMcp = Join-Path $env:LOCALAPPDATA 'Programs\Cypher\cypher-mcp.exe'
 ) | & $cypherMcp
 ```
 
-## Initial release limits
+## Limits
 
 - Native object, inventory and asset permission checks, land permissions and grid restrictions apply. MCP execution itself does not use an interactive per-call approval prompt. Paid uploads require an available configured allowance.
 - Inventory trash and restore are supported. Permanent inventory deletion, purge and emptying Trash are excluded from MCP. Removing an item's contents from an object can be permanent.
