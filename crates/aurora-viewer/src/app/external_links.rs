@@ -294,6 +294,13 @@ impl App {
             None => {}
         }
         if std::mem::take(&mut self.external.login_saved) && self.external.login.is_none() {
+            if let Some(name) = crate::cli::get().saved_account.as_deref()
+                && !crate::ui::login::select_saved(&mut self.settings, &mut self.login_form, name)
+            {
+                log::warn!("requested saved account unavailable on this grid");
+                return;
+            }
+            let shown = (self.settings.login_uri(), self.settings.username.trim().to_lowercase());
             if self.login_form.block_reason.is_none() && self.login_form.accounts.iter().any(|account| account.key() == shown) {
                 self.login_form.auto_login = Some(shown.clone());
                 self.login_form.auto_login_refused = false;

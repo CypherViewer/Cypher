@@ -35,14 +35,28 @@ fn select_schema() -> Value {
 fn launch_schema() -> Value {
     json!({"type": "object", "properties": {
         "demo": {"type": "boolean", "description": "Start the offline demo."},
+        "account": {"type":"string","minLength":1,"maxLength":64,"description":"Exact saved username on the selected grid. Requires login_saved. Allows another viewer alongside running accounts."},
         "login_saved": {"type": "boolean", "description": "Explicitly request login with a previously saved account."}
     }, "additionalProperties": false})
 }
 
+fn dispatch_schema() -> Value {
+    let names: Vec<_> = protocol::all().map(|t| t.name).collect();
+    json!({"type":"object","properties":{"calls":{"type":"array","minItems":1,"maxItems":8,"items":{
+        "type":"object","properties":{"viewer_session":{"type":"string","minLength":1},"tool":{"type":"string","enum":names},"arguments":{"type":"object"}},
+        "required":["viewer_session","tool","arguments"],"additionalProperties":false
+    }}},"required":["calls"],"additionalProperties":false})
+}
+
 pub const LOCAL_TOOLS: &[LocalTool] = &[
     LocalTool {
+        name: "viewer_dispatch",
+        description: "Run one native viewer call per distinct exact login concurrently without changing viewer_select. Use each tool's ordinary arguments and permissions. Non-atomic. Inspect each result or error in request order and reconcile uncertain writes before retrying.",
+        schema: dispatch_schema,
+    },
+    LocalTool {
         name: "viewer_launch",
-        description: "Start the installed Cypher viewer with MCP access. Default is the login screen; demo and login_saved are optional and mutually exclusive. Returns a process ID immediately. Poll viewer_list until it appears. An already running viewer is returned without starting another.",
+        description: "Start the installed Cypher viewer with MCP access. Default is the login screen; demo and login_saved are optional and mutually exclusive. Returns a process ID immediately. Poll viewer_list until it appears. Without account, reuses any running viewer. For another character specify account with login_saved. Verify PID and character before use.",
         schema: launch_schema,
     },
     LocalTool {

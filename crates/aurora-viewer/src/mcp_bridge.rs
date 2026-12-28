@@ -46,6 +46,7 @@ pub mod content; // Folderstorm: content editing (mcp-content.md)
 #[cfg(test)]
 mod content_tests;
 pub mod desk;
+pub mod distribution;
 #[cfg(test)]
 mod gap_tests; // Folderstorm: phase 3, part 2 (inventory gaps)
 #[cfg(test)]

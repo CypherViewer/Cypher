@@ -18515,6 +18515,7 @@ fs-mcp-test-step-assert-running = { $n }. 「{ $object }」のスクリプト「
 fs-mcp-test-step-assert-stopped = { $n }. 「{ $object }」のスクリプト「{ $name }」が停止中か確認
 fs-mcp-test-step-delay = { $n }. { $seconds } 秒待つ
 fs-mcp-test-errors-allowed = スクリプトエラーではこのテストは失敗しません。
+fs-mcp-ask-build-edit = オブジェクト「{ $object }」に { $action } を適用
 fs-mcp-ask-build-transform = オブジェクト「{ $object }」を変更：{ $change }
 fs-mcp-build-move = { $position } へ移動
 fs-mcp-build-turn = 回転

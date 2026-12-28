@@ -489,6 +489,10 @@ impl Desk {
         } else if spec.class.is_some() && protocol::always_asks(&call.tool, &call.arguments) {
             call.ask = true;
         }
+        if call.tool == nav_tools::EVENTS {
+            let result = navigation::events(cx, &call.arguments);
+            return call.answer(result);
+        }
         if call.tool == nav_tools::STATUS {
             let ours = self.nav.moving_tool().is_some();
             let result = navigation::status(cx, &self.nav, ours, now);

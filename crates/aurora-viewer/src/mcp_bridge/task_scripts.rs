@@ -2,7 +2,7 @@
 //! (folderstorm/plans/mcp-task-scripts.md), after Folderstorm (C++)'s
 //! `object_script_*` tools. On the frame thread, kept by the
 //! [`super::Desk`] next to the object tools, whose rules decide which prims
-//! (`Objects::prim`, `Objects::task_item`: owned, modifiable, not worn,
+//! (`Objects::prim`, `Objects::task_item`: owned, modifiable, unlocked if worn by this agent,
 //! RLVa).
 //!
 //! - **Reads** go through the object's script editor's own requests

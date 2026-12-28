@@ -98,6 +98,7 @@ fn refused(inv: &Inventory, tool: &str, args: Value) -> ErrorCode {
 /// Run a planned change as the demo's server would.
 fn apply(inv: &mut Inventory, planned: Planned) {
     match planned.work {
+        Work::Distribution(_) => panic!("requires a receiving world (distribution tests)"),
         Work::Nothing => {}
         Work::Inventory(change) => {
             actions::demo_mutate(inv, AGENT, change).expect("applied");
@@ -461,6 +462,21 @@ fn wear_and_take_off_outfits_and_items() {
     assert!(worn.contains(&SILHOUETTE), "body parts stay");
     assert!(!worn.contains(&JACKET), "clothing comes off");
 
+    for bad in [0, 56, -1] {
+        assert_eq!(
+            refused(&inv, "items_wear", json!({"item_ids":[OBJECT],"attachment_point":bad})),
+            ErrorCode::InvalidArguments
+        );
+    }
+    assert_eq!(
+        refused(&inv, "items_wear", json!({"item_ids":[SPARE_SHIRT],"attachment_point":35})),
+        ErrorCode::InvalidArguments
+    );
+    let hud = planned(&inv, "items_wear", json!({"item_ids":[OBJECT],"attachment_point":35}));
+    assert!(matches!(
+        hud.work,
+        Work::Outfit(crate::world::appearance::Action::WearItems { point: 35, .. })
+    ));
     // items, through their links too
     let p = planned(&inv, "items_wear", json!({"item_ids": [SPARE_SHIRT.to_string()]}));
     apply(&mut inv, p);

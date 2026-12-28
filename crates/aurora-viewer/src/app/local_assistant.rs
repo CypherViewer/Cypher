@@ -46,6 +46,7 @@ impl App {
             // phase 3, part 4: what the viewer itself does with the avatar
             navigation: crate::mcp_bridge::navigation::Native {
                 pilot: self.autopilot.is_some(),
+                mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
             },
             content_open: self.local_assistant_open_documents(),
@@ -83,6 +84,7 @@ impl App {
 
     /// Once per frame: the bridge's calls, then the changes due now.
     pub(super) fn local_assistant_frame(&mut self) {
+        self.assistant_release_due();
         // Folderstorm: content editing: the demo's fixtures, and the scripts
         // the assistant saved (their new asset held on the inventory)
         if self.demo
@@ -493,6 +495,27 @@ impl App {
                         handle,
                         local_ids: vec![local_id],
                     }));
+                } else if let Some(idx) = self.world.objects.index_of_uuid(&object)
+                    && self
+                        .world
+                        .objects
+                        .get(idx)
+                        .is_some_and(|prim| prim.parent_id != 0 && prim.key.region == handle && prim.key.local_id == local_id)
+                {
+                    // A family request may return only the root. Inspect the
+                    // exact child or HUD as the viewer's Inspect window does.
+                    let selected = self.build.highlighted(&self.world).iter().any(|(i, _)| *i == idx)
+                        || self.inspect_outline().iter().any(|(i, _)| *i == idx);
+                    self.send(NetCommand::Build(BuildCmd::Select {
+                        handle,
+                        local_ids: vec![local_id],
+                    }));
+                    if !selected {
+                        self.send(NetCommand::Build(BuildCmd::Deselect {
+                            handle,
+                            local_ids: vec![local_id],
+                        }));
+                    }
                 } else {
                     self.send(NetCommand::RequestObjectProperties { handle, object });
                 }
@@ -562,6 +585,20 @@ impl App {
         };
         match planned.work.clone() {
             Work::Nothing => call.answer(Ok(planned.reply)),
+            Work::Distribution(action) => {
+                if self.inventory_ui.pending.is_some() || self.appearance_ui.pending.is_some() {
+                    return call.answer(Err(busy("an inventory or outfit change")));
+                }
+                match action.dispatch(&mut self.world) {
+                    Err(error) => call.answer(Err(error)),
+                    Ok((commands, reply)) => {
+                        for command in commands {
+                            self.send(command);
+                        }
+                        call.answer(Ok(reply));
+                    }
+                }
+            }
             Work::Inventory(change) => {
                 if self.inventory_ui.pending.is_some() {
                     return call.answer(Err(busy("an inventory change")));
@@ -645,6 +682,76 @@ impl App {
 
     /// Phase 3, part 4: walk or fly to a point, take off or land, teleport,
     /// each checked again for what the dialog's time may have changed.
+    fn local_assistant_control(&mut self, action: navigation::Control) -> Result<(), ToolError> {
+        use navigation::Control;
+        let denied = || ToolError::new(ErrorCode::NotAllowed, "control unavailable or restricted");
+        let command = match action {
+            Control::Stand => NetCommand::OneShotControl(aurora_net::control::STAND_UP),
+            Control::Sit(handle, target) => NetCommand::RequestSit {
+                handle,
+                target,
+                offset: glam::Vec3::ZERO,
+            },
+            Control::Face(yaw, pitch) => {
+                if self.autopilot.is_some() || self.vr_mode.is_some() || self.world.agent.is_sitting() {
+                    return Err(denied());
+                }
+                if self.camera.mouselook() {
+                    self.world.agent.yaw = yaw;
+                } else {
+                    self.world.agent.yaw_by(yaw - self.world.agent.yaw);
+                }
+                if let Some(pitch) = pitch {
+                    self.world.agent.pitch = crate::agent::clamp_pitch(pitch);
+                }
+                return Ok(());
+            }
+            Control::Mouselook(enabled) => {
+                if self.vr_mode.is_some() || self.avatar_studio.active || self.camera.flycam.is_some() {
+                    return Err(denied());
+                }
+                if self.camera.mouselook() != enabled {
+                    self.toggle_mouselook();
+                }
+                return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
+            }
+            Control::Fire => return self.assistant_fire().then_some(()).ok_or_else(denied),
+            Control::Message(None, message) => NetCommand::Chat {
+                message,
+                channel: 0,
+                chat_type: aurora_net::ChatType::Normal,
+            },
+            Control::Message(Some(to), message) => NetCommand::SendIm { to, message },
+            Control::Permission {
+                id,
+                object,
+                questions,
+                allow,
+            } => {
+                use crate::world::notifications::Response;
+                navigation::check_permission(&self.world, id, object, questions, allow)?;
+                let (commands, _) = self
+                    .world
+                    .respond_notification(id, if allow { Response::Accept } else { Response::Decline });
+                if commands.is_empty() {
+                    return Err(denied());
+                }
+                for command in commands {
+                    self.send(command);
+                }
+                return Ok(());
+            }
+        };
+        if !self.world.rlva_allows_command(&command, Uuid::nil()) {
+            return Err(denied());
+        }
+        if let NetCommand::SendIm { to, message } = &command {
+            self.world.own_im(*to, message);
+        }
+        self.send(command);
+        Ok(())
+    }
+
     fn local_assistant_navigate(&mut self, call: Pending, work: navigation::Work) {
         use crate::autopilot::{AutoPilot, FlightTarget};
         let busy = || {
@@ -654,6 +761,9 @@ impl App {
             )
         };
         match work {
+            navigation::Work::Control(action) => {
+                call.answer(self.local_assistant_control(action).map(|()| serde_json::json!({"submitted":true})))
+            }
             navigation::Work::Move(mv) => {
                 let agent = &self.world.agent;
                 if self.autopilot.is_some() {

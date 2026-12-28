@@ -21,8 +21,8 @@ use super::changes::{Planned, Work as ChangeWork};
 use super::tools::{Ctx, Session, err};
 use crate::world::World;
 use folderstorm_mcp_bridge::protocol::navigation::{
-    FLYING_SET, HEIGHT_MAX, MOVE_DISTANCE_MAX, MOVE_TIMEOUT_DEFAULT, MOVE_TIMEOUT_MAX, MOVE_TO, STOP_DISTANCE, STOP_DISTANCE_DEFAULT,
-    TELEPORT, TELEPORT_INTERVAL, TELEPORT_WAIT,
+    CONTROL, FLYING_SET, HEIGHT_MAX, MESSAGE, MOVE_DISTANCE_MAX, MOVE_TIMEOUT_DEFAULT, MOVE_TIMEOUT_MAX, MOVE_TO, PERMISSION,
+    STOP_DISTANCE, STOP_DISTANCE_DEFAULT, TELEPORT, TELEPORT_INTERVAL, TELEPORT_WAIT,
 };
 use folderstorm_mcp_bridge::receipts::{Receipt, State};
 use folderstorm_mcp_bridge::server::Pending;
@@ -48,6 +48,7 @@ pub struct Native {
     /// An autopilot runs: a double-click walk, Go to, follow, or the
     /// assistant's own move.
     pub pilot: bool,
+    pub mouselook: bool,
     /// The viewer holds the avatar where it is (a seat or the movelock's
     /// anchor, `movelock::blocks_walk`).
     pub blocks_walk: bool,
@@ -118,6 +119,7 @@ pub enum Work {
     /// Take off (true) or land.
     Flying(bool),
     Teleport(Teleport),
+    Control(Control),
 }
 
 fn invalid(message: impl Into<String>) -> ToolError {
@@ -196,6 +198,7 @@ fn place_label(region: Option<&str>, at: DVec3) -> String {
 /// Plan one navigation change, checking it as the viewer would.
 pub fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
     match tool {
+        CONTROL | MESSAGE | PERMISSION => plan_control(tool, args, cx),
         MOVE_TO => plan_move(args, cx),
         FLYING_SET => plan_flying(args, cx),
         TELEPORT => plan_teleport(args, cx),
@@ -1039,9 +1042,260 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
         Err(e) => json!({"error": e.code, "message": e.message}),
     };
     out["teleporting"] = json!(world.teleporting);
+    out["observed_ms"] = json!(millis(std::time::SystemTime::now()));
+    out["health"] = json!(world.health);
+    out["mouselook"] = json!(cx.nav.native.mouselook);
+    out["yaw_degrees"] = json!(world.agent.yaw.to_degrees());
+    out["pitch_degrees"] = json!(world.agent.pitch.to_degrees());
     out["flying"] = json!(world.agent.flying);
     out["sitting"] = json!(world.agent.is_sitting());
     out["can_take_off"] = json!(world.agent.flying || crate::autopilot::can_takeoff(world));
     out["native_movement"] = json!(cx.nav.native.pilot && !ours);
     Ok(out)
+}
+/// Commands submitted through the viewer's ordinary input and network paths.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Control {
+    Sit(u64, Uuid),
+    Stand,
+    Face(f32, Option<f32>),
+    Mouselook(bool),
+    Fire,
+    Message(Option<Uuid>, String),
+    Permission {
+        id: u64,
+        object: Uuid,
+        questions: i32,
+        allow: bool,
+    },
+}
+
+fn id(args: &Value, key: &str) -> Result<Uuid, ToolError> {
+    args[key]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .filter(|v| !v.is_nil())
+        .ok_or_else(|| invalid(format!("expected a nonzero UUID for {key}")))
+}
+
+fn permission_target(world: &World, object: Uuid) -> bool {
+    let Some(idx) = world.objects.index_of_uuid(&object) else {
+        return false;
+    };
+    let Some((root, _)) = crate::build::contents_drop::linkset(world, idx) else {
+        return false;
+    };
+    world
+        .objects
+        .get(root)
+        .is_some_and(|o| Some(o.key.region) == world.main_region && o.update_flags & crate::ui::context::flags::OBJECT_YOU_OWNER != 0)
+}
+
+// Only ordinary avatar-control, animation and camera bits. Never infer
+// approval from the absence of a caution prompt (which is configurable).
+pub(super) fn grantable(questions: i32) -> bool {
+    questions > 0 && questions & !0x8c1c == 0
+}
+
+pub fn check_permission(world: &World, id: u64, object: Uuid, questions: i32, allow: bool) -> Result<(), ToolError> {
+    use crate::world::notifications::Data;
+    let prompt = world.notifications.list.iter().find(|n| n.id == id);
+    if let Some(Data::Permissions {
+        task,
+        questions: mask,
+        region,
+        caution,
+        experience,
+        ..
+    }) = prompt.map(|n| &n.data)
+        && *task == object
+        && *mask == questions
+        && Some(*region) == world.main_region
+        && permission_target(world, object)
+        && (!allow || (grantable(questions) && caution.is_none() && experience.is_none()))
+    {
+        return Ok(());
+    }
+    Err(not_allowed("missing, changed, foreign or sensitive permission request"))
+}
+
+fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
+    let world = place(cx)?;
+    let action = match tool {
+        MESSAGE => {
+            known(args, &["message", "avatar_id"])?;
+            let to = args.get("avatar_id").map(|_| id(args, "avatar_id")).transpose()?;
+            let message = args["message"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 1023 && !s.trim_start().starts_with('/') && !s.chars().any(char::is_control))
+                .ok_or_else(|| invalid("expected a literal chat line, 1 to 1023 UTF-8 bytes"))?;
+            if to.is_some_and(|v| v == world.agent_id || world.is_group_session(&v) || world.mutes.is_muted_id(&v)) {
+                return Err(not_allowed("expected another unblocked resident"));
+            }
+            Control::Message(to, message.to_owned())
+        }
+        PERMISSION => {
+            known(args, &["notification_id", "object_id", "questions", "allow"])?;
+            let object = id(args, "object_id")?;
+            let id = args["notification_id"]
+                .as_u64()
+                .ok_or_else(|| invalid("expected notification_id"))?;
+            let questions = args["questions"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .filter(|v| *v > 0)
+                .ok_or_else(|| invalid("expected positive questions"))?;
+            let allow = args["allow"].as_bool().ok_or_else(|| invalid("expected allow boolean"))?;
+            check_permission(world, id, object, questions, allow)?;
+            Control::Permission {
+                id,
+                object,
+                questions,
+                allow,
+            }
+        }
+        _ => match args["action"].as_str() {
+            Some("sit") => {
+                known(args, &["action", "object_id"])?;
+                let object = id(args, "object_id")?;
+                let idx = world
+                    .objects
+                    .index_of_uuid(&object)
+                    .ok_or_else(|| err(ErrorCode::NotFound, "seat not in view"))?;
+                let seat = world.objects.get(idx).ok_or_else(|| err(ErrorCode::NotFound, "seat unavailable"))?;
+                if Some(seat.key.region) != world.main_region
+                    || seat.pcode != aurora_prim::params::LL_PCODE_VOLUME
+                    || !matches!(crate::build::contents_drop::linkset(world, idx), Some((_, false)))
+                    || !crate::scene::Scene::object_transform_unshifted(world, idx, Instant::now())
+                        .is_some_and(|(p, _, _)| p.distance(world.agent.position) <= MOVE_DISTANCE_MAX as f32)
+                {
+                    return Err(not_allowed("expected an in-region seat within 64 metres"));
+                }
+                Control::Sit(seat.key.region, object)
+            }
+            Some("stand") => {
+                known(args, &["action"])?;
+                Control::Stand
+            }
+            Some("face") => {
+                known(args, &["action", "yaw_degrees", "pitch_degrees"])?;
+                let angle = |key: &str, limit: f64| {
+                    args[key]
+                        .as_f64()
+                        .filter(|v| (-limit..=limit).contains(v))
+                        .map(|v| v.to_radians() as f32)
+                        .ok_or_else(|| invalid(format!("invalid {key}")))
+                };
+                Control::Face(
+                    angle("yaw_degrees", 360.0)?,
+                    args.get("pitch_degrees").map(|_| angle("pitch_degrees", 89.0)).transpose()?,
+                )
+            }
+            Some("mouselook") => {
+                known(args, &["action", "enabled"])?;
+                Control::Mouselook(args["enabled"].as_bool().ok_or_else(|| invalid("expected enabled boolean"))?)
+            }
+            Some("fire") => {
+                known(args, &["action"])?;
+                if !cx.nav.native.mouselook || !world.script_controls.left_button_grabbed(true) {
+                    return Err(not_allowed("requires a script capturing the mouselook button"));
+                }
+                Control::Fire
+            }
+            _ => return Err(invalid("unknown navigation action")),
+        },
+    };
+    if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire) && super::camera::rlva_locked(&world.rlva) {
+        return Err(not_allowed("camera restricted"));
+    }
+    Ok(planned(Work::Control(action), tool.to_owned(), json!({"submitted":true})))
+}
+
+fn millis(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+pub fn events(cx: &Ctx, args: &Value) -> Result<Value, ToolError> {
+    use crate::world::{ChatKind, Origin, notifications::Data};
+    known(args, &["source_id", "since_ms"])?;
+    let world = place(cx)?;
+    let since = args
+        .get("since_ms")
+        .map(|v| v.as_u64().ok_or_else(|| invalid("expected since_ms")))
+        .transpose()?
+        .unwrap_or(0);
+    let mut messages = Vec::new();
+    if args.get("source_id").is_some() {
+        let source = id(args, "source_id")?;
+        if world.rlva.has("shownames")
+            || world.rlva.has("shownearby")
+            || world.rlva.has("shownametags")
+            || world.mutes.is_muted_id(&source)
+            || world.is_group_session(&source)
+        {
+            return Err(not_allowed("source unavailable"));
+        }
+        let direct = world
+            .social
+            .ims
+            .iter()
+            .filter(|im| im.other == source)
+            .flat_map(|im| im.lines.iter());
+        for line in world.chat.iter().chain(direct) {
+            if line.source != source
+                || line.blocked
+                || line.anonymous()
+                || !matches!(line.origin, Origin::Live)
+                || millis(line.time) < since
+            {
+                continue;
+            }
+            let kind = match line.kind {
+                ChatKind::Local(_) => "local",
+                ChatKind::Object(_) => "object",
+                ChatKind::Im => "im",
+                ChatKind::ObjectIm => "object_im",
+                _ => continue,
+            };
+            messages.push(json!({"time_ms":millis(line.time),"kind":kind,"text":world.rlva_privacy.apply(&line.text).to_string()}));
+        }
+        messages.sort_by_key(|v| v["time_ms"].as_u64());
+        if messages.len() > 100 {
+            messages.drain(..messages.len() - 100);
+        }
+    }
+    let health: Vec<_> = world
+        .health_history
+        .iter()
+        .filter(|(t, _, _)| millis(*t) >= since)
+        .map(|(t, before, after)| json!({"time_ms":millis(*t),"before":before,"after":after}))
+        .collect();
+    let permissions: Vec<_> = world
+        .notifications
+        .list
+        .iter()
+        .filter_map(|n| {
+            if let Data::Permissions {
+                task,
+                questions,
+                region,
+                experience,
+                caution,
+                ..
+            } = &n.data
+                && Some(*region) == world.main_region
+                && permission_target(world, *task)
+            {
+                Some(
+                    json!({"notification_id":n.id,"time_ms":millis(n.time),"object_id":task,"questions":questions,
+                "can_grant":grantable(*questions) && caution.is_none() && experience.is_none()}),
+                )
+            } else {
+                None
+            }
+        })
+        .collect();
+    Ok(
+        json!({"observed_ms":millis(std::time::SystemTime::now()),"health":world.health,"health_changes":health,"messages":messages,"permissions":permissions}),
+    )
 }

@@ -91,6 +91,7 @@ impl Backend for Live {
     fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, ToolError> {
         match tool {
             "viewer_list" => self.viewer.list(),
+            "viewer_dispatch" => self.viewer.dispatch(&arguments),
             "viewer_select" => self.viewer.select(&arguments),
             "viewer_launch" => self.launcher.launch(&self.viewer, &self.scope, self.dir.as_deref(), &arguments),
             "lsl_compile" => folderstorm_mcp::tailslide::check(arguments),

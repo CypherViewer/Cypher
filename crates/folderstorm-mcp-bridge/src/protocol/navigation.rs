@@ -26,6 +26,10 @@ pub const STATUS: &str = "navigation_status";
 pub const MOVE_TO: &str = "navigation_move_to";
 pub const FLYING_SET: &str = "navigation_flying_set";
 pub const TELEPORT: &str = "navigation_teleport";
+pub const CONTROL: &str = "navigation_control";
+pub const MESSAGE: &str = "navigation_message";
+pub const EVENTS: &str = "navigation_events";
+pub const PERMISSION: &str = "navigation_permission_reply";
 pub const STOP: &str = "navigation_stop";
 
 /// The farthest point a move goes to, in metres (flat for a walk, in 3D for
@@ -54,7 +58,7 @@ pub fn always_asks(tool: &str) -> bool {
 /// whose effect cannot be looked at afterwards (decision 3 of
 /// folderstorm/plans/mcp-receipts.md).
 pub fn needs_client_request_id(tool: &str) -> bool {
-    tool == TELEPORT
+    matches!(tool, TELEPORT | CONTROL | MESSAGE | PERMISSION)
 }
 
 /// Whether a call of `tool` answers as soon as the viewer took it.
@@ -137,6 +141,61 @@ const fn change(name: &'static str, description: &'static str, schema: fn() -> V
 /// The navigation tools.
 pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
     ToolSpec {
+        also: Some(Class::Interact),
+        ..change(
+            CONTROL,
+            "Control this avatar. sit requires a nearby object_id. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Verify with navigation_status. Requires client_request_id.",
+            || {
+                json!({
+                    "type":"object", "additionalProperties":false, "required":["action"],
+                    "properties":{"action":{"type":"string","enum":["sit","stand","face","mouselook","fire"]},
+                    "object_id":{"type":"string","format":"uuid"},"enabled":{"type":"boolean"},
+                    "yaw_degrees":{"type":"number","minimum":-360,"maximum":360},
+                    "pitch_degrees":{"type":"number","minimum":-89,"maximum":89}}
+                })
+            },
+            Duration::from_secs(10),
+        )
+    },
+    ToolSpec {
+        class: Some(Class::Interact),
+        ..change(
+            MESSAGE,
+            "Send a literal local chat line, or a private message to avatar_id. No commands. Requires client_request_id.",
+            || {
+                json!({
+                    "type":"object","additionalProperties":false,"required":["message"],
+                    "properties":{"message":{"type":"string","minLength":1,"maxLength":1023},"avatar_id":{"type":"string","format":"uuid"}}
+                })
+            },
+            Duration::from_secs(10),
+        )
+    },
+    ToolSpec {
+        class: Some(Class::Scripts),
+        also: Some(Class::Interact),
+        ..change(
+            PERMISSION,
+            "Answer a pending script permission dialog for your own object. Only control, animation and camera permissions can be granted. Caution and experience requests cannot be granted. Requires client_request_id.",
+            || {
+                json!({
+                    "type":"object","additionalProperties":false,"required":["notification_id","object_id","questions","allow"],
+                    "properties":{"notification_id":{"type":"integer","minimum":0},"object_id":{"type":"string","format":"uuid"},"questions":{"type":"integer","minimum":1},"allow":{"type":"boolean"}}
+                })
+            },
+            Duration::from_secs(10),
+        )
+    },
+    ToolSpec {
+        name: EVENTS,
+        description: "Recent timestamped health changes and pending script permissions. With source_id, include visible live local and private messages for that source. Times are Unix milliseconds.",
+        class: Some(Class::Read),
+        also: None,
+        group: binding::NAVIGATION,
+        wait: Duration::from_secs(5),
+        schema: || json!({"type":"object","additionalProperties":false,"properties":{"source_id":{"type":"string","format":"uuid"},"since_ms":{"type":"integer","minimum":0}}}),
+    },
+    ToolSpec {
         name: STATUS,
         description: "Where the avatar is (as world_location), whether it flies, sits or teleports, whether a walk of the viewer's own runs, the assistant's move or teleport under way, and how the last one ended (arrived, or why it stopped). Changes nothing.",
         class: Some(Class::Read),
@@ -182,7 +241,11 @@ mod tests {
 
     #[test]
     fn the_catalogue_has_its_classes_and_bounds() {
-        assert_eq!(NAVIGATION_TOOLS.len(), 5);
+        assert_eq!(NAVIGATION_TOOLS.len(), 9);
+        for name in [CONTROL, MESSAGE, PERMISSION] {
+            assert!(needs_client_request_id(name));
+            assert!(protocol::tool(name).expect("registered").changes());
+        }
         for t in NAVIGATION_TOOLS {
             assert!(t.name.starts_with("navigation_"), "{}", t.name);
             assert_eq!(t.group, binding::NAVIGATION);

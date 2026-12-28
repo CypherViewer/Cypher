@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 // Folderstorm: phase 3, part 2 (inventory gaps), its own catalogue
+pub mod distribution;
 pub mod inventory;
 
 // Folderstorm: phase 3, part 3 (world observation), its own catalogue
@@ -344,7 +345,8 @@ impl ToolSpec {
     /// whose effect cannot be looked at afterwards (mcp-receipts.md,
     /// decision 3), so that a retry after a lost answer is never sent twice.
     pub fn needs_client_request_id(&self) -> bool {
-        navigation::needs_client_request_id(self.name)
+        matches!(self.name, "inventory_offer" | "inventory_offer_respond")
+            || navigation::needs_client_request_id(self.name)
             // Folderstorm: a gesture played, a pose file saved (mcp-gestures.md)
             || gestures::needs_client_request_id(self.name)
             || posing::needs_client_request_id(self.name)
@@ -544,7 +546,10 @@ fn items_schema(modes: bool) -> Value {
 }
 
 fn items_wear_schema() -> Value {
-    items_schema(true)
+    let mut schema = items_schema(true);
+    schema["properties"]["attachment_point"] = json!({"type":"integer","minimum":1,"maximum":55,
+        "description":"Explicit point for one inventory object. HUD points 31 through 38. Omit for the saved point."});
+    schema
 }
 
 fn items_take_off_schema() -> Value {
@@ -885,6 +890,7 @@ pub fn all() -> impl Iterator<Item = &'static ToolSpec> {
     TOOLS
         .iter()
         .chain(inventory::INVENTORY_TOOLS)
+        .chain(distribution::TOOLS)
         .chain(world::WORLD_TOOLS) // Folderstorm: phase 3 groups
         .chain(assistant::ASSISTANT_TOOLS) // Folderstorm: receipts, plans, operations
         .chain(navigation::NAVIGATION_TOOLS) // Folderstorm: navigation

@@ -3,7 +3,7 @@
 //! `object_*` tools. On the frame thread, kept by the [`super::Desk`]:
 //!
 //! - **Which objects** ([`target`]): a loaded volume prim of the agent's
-//!   region, not worn, whose root the agent owns (`OBJECT_YOU_OWNER` and
+//!   region, worn only by this agent for contents and scripts, whose root the agent owns (`OBJECT_YOU_OWNER` and
 //!   the owner the server gave, so never a group-deeded object) and may
 //!   modify; take and take copy also want the root, `OBJECT_MOVE`, nobody
 //!   seated, and `OBJECT_COPY` for a copy. RLVa as the viewer applies it
@@ -307,11 +307,6 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
         return Err(not_allowed("this is not an object prim"));
     }
     let (root_idx, worn) = contents_drop::linkset(world, idx).ok_or_else(|| not_allowed("this is not an object prim"))?;
-    if worn {
-        return Err(not_allowed(
-            "a worn object (an attachment or a HUD) is not available to an assistant",
-        ));
-    }
     if Some(o.key.region) != world.main_region {
         return Err(not_allowed("the object is in another region than the avatar"));
     }
@@ -319,6 +314,18 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
         .objects
         .get(root_idx)
         .ok_or_else(|| not_allowed("the object's root is not loaded"))?;
+    if worn
+        && (take.is_some()
+            || root.is_client_preview()
+            || world.rlva_locked_attachment(idx)
+            || world
+                .objects
+                .parent_of(root)
+                .and_then(|i| world.objects.get(i))
+                .is_none_or(|a| a.full_id != world.agent_id))
+    {
+        return Err(not_allowed("a worn object must be yours, unlocked and cannot be taken"));
+    }
     let need = flags::OBJECT_YOU_OWNER | flags::OBJECT_MODIFY;
     if root.update_flags & need != need {
         return Err(not_allowed("only objects you own and may modify: not this one"));
@@ -332,13 +339,10 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
     if world.rlva.enabled() && world.rlva.has("interact") {
         return Err(not_allowed("an RLV restriction forbids interacting with objects (@interact)"));
     }
-    let reach = world.rlva.distance_limit("fartouch", 1.5, Uuid::nil());
-    if reach.is_finite() {
-        let near = crate::scene::Scene::object_transform_unshifted(world, idx, Instant::now())
-            .is_some_and(|(p, _, _)| p.distance(world.agent.position) <= reach);
-        if !near {
-            return Err(not_allowed("an RLV restriction keeps this object out of reach (@fartouch)"));
-        }
+    if !world.rlva_within_fartouch(idx) || world.rlva_restrained_seat(idx) {
+        return Err(not_allowed(
+            "an RLV restriction keeps this object out of reach (@fartouch) or locks this seat",
+        ));
     }
     let target = Target {
         idx,
@@ -721,6 +725,15 @@ impl Objects {
                 }
                 Ok(Found::Ok(t)) => {
                     wait.root = t.root;
+                    // Async script readback rechecks ownership without the UI
+                    // property maps. Preserve the same confirmed owner that
+                    // allowed this list, just as an explicit property reply does.
+                    if let Some(props) = scene.props(&t.root).filter(|p| p.owner_id == world.agent_id) {
+                        if self.owners.len() > 256 {
+                            self.owners.clear();
+                        }
+                        self.owners.insert(t.root, (props.owner_id, props.name.clone()));
+                    }
                     if wait.asked.is_none() {
                         wait.asked = Some(now);
                         self.want_contents(t.handle, t.local_id, t.object);

@@ -175,6 +175,9 @@ pub struct Viewer {
     scope: Scope,
     /// The profile chosen (as its viewer names it).
     choice: Option<String>,
+    selected_pid: Option<u32>,
+    /// An explicit login selection cannot silently follow the next login.
+    exact_login: bool,
     link: Option<Link>,
     /// The MCP client's own name, for the viewer's Ask dialog.
     name: Option<String>,
@@ -229,6 +232,8 @@ impl Viewer {
             dir,
             scope,
             choice: None,
+            selected_pid: None,
+            exact_login: false,
             link: None,
             name: None,
             pinned: None,
@@ -280,13 +285,23 @@ impl Viewer {
         };
         let found = match &self.choice {
             // that character only: a restart of it is found, another never
-            Some(choice) => all
-                .into_iter()
-                .find(|f| same_profile(profile_of(&f.health), choice))
-                .ok_or_else(|| choice_gone(choice))?,
+            Some(choice) => {
+                let mut matching = all.iter().filter(|f| same_profile(profile_of(&f.health), choice));
+                let candidate = matching.next().ok_or_else(|| choice_gone(choice))?;
+                if matching.next().is_some() {
+                    return Err(target_required(&all));
+                }
+                if self.selected_pid.is_some_and(|pid| pid != candidate.pid) && (self.exact_login || self.pinned.is_none()) {
+                    return Err(choice_gone(choice));
+                }
+                all.into_iter()
+                    .find(|f| same_profile(profile_of(&f.health), choice))
+                    .ok_or_else(|| choice_gone(choice))?
+            }
             None if all.len() == 1 => all.into_iter().next().ok_or_else(choice_gone_any)?,
             None => return Err(target_required(&all)),
         };
+        self.selected_pid = Some(found.pid);
         self.choice = Some(profile_of(&found.health).to_owned());
         let link = self.link_of(&found);
         self.link = Some(link.clone());
@@ -297,7 +312,7 @@ impl Viewer {
     /// login): pin its login now, or keep the old pin while it is logged
     /// out, so that the next login is reported as well.
     fn repin(&mut self, current: Option<String>) {
-        if current.is_some() {
+        if current.is_some() && !self.exact_login {
             self.pinned = current;
         }
     }
@@ -326,7 +341,9 @@ impl Viewer {
 
     fn row(&self, f: &Found) -> Value {
         let profile = profile_of(&f.health);
-        let chosen = self.choice.as_deref().is_some_and(|c| same_profile(c, profile));
+        let chosen = self.selected_pid == Some(f.pid)
+            && self.choice.as_deref().is_some_and(|c| same_profile(c, profile))
+            && (!self.exact_login || self.pinned == f.health.viewer_session);
         let mut row = json!({
             "profile": profile,
             "pid": f.pid,
@@ -381,6 +398,9 @@ impl Viewer {
             Err(NotFound::NoFolder) => return Err(ToolError::new(ErrorCode::Unavailable, NotFound::NoFolder.to_string())),
             Err(_) => Vec::new(),
         };
+        if profile.is_some_and(|p| found.iter().filter(|f| same_profile(profile_of(&f.health), p)).count() > 1) {
+            return Err(target_required(&found));
+        }
         let wanted = found.into_iter().find(|f| {
             profile.is_some_and(|p| same_profile(profile_of(&f.health), p))
                 || session.is_some_and(|s| f.health.viewer_session.as_deref() == Some(s))
@@ -397,12 +417,88 @@ impl Viewer {
                 format!("no running viewer has that profile, login or process{limited}: call viewer_list; nothing changed"),
             ));
         };
-        self.choice = Some(profile_of(&found.health).to_owned());
         let link = self.link_of(&found);
+        if session.is_some() && !link.binding {
+            return Err(ToolError::new(ErrorCode::NotAllowed, "login binding required"));
+        }
+        self.exact_login = session.is_some();
+        self.selected_pid = Some(found.pid);
+        self.choice = Some(profile_of(&found.health).to_owned());
         // the login it is on now (logged out: the first login seen)
         self.pinned = if link.binding { found.health.viewer_session.clone() } else { None };
         self.link = Some(link);
         Ok(self.row(&found))
+    }
+
+    /// Prepare every unique login before starting any action. A race after
+    /// preflight is caught by the native bridge's login binding on each call.
+    pub fn dispatch(&self, arguments: &Value) -> Result<Value, ToolError> {
+        let invalid = || {
+            ToolError::new(
+                ErrorCode::InvalidArguments,
+                "give one viewer tool and arguments per distinct viewer_session (1..8)",
+            )
+        };
+        let input = arguments.as_object().filter(|o| o.len() == 1).ok_or_else(invalid)?;
+        let calls = input
+            .get("calls")
+            .and_then(Value::as_array)
+            .filter(|a| (1..=8).contains(&a.len()))
+            .ok_or_else(invalid)?;
+        let mut sessions = std::collections::HashSet::new();
+        let mut batch = Vec::new();
+        for entry in calls {
+            let session = entry["viewer_session"].as_str().filter(|s| !s.is_empty()).ok_or_else(invalid)?;
+            let tool = entry["tool"].as_str().ok_or_else(invalid)?;
+            let args = &entry["arguments"];
+            if !entry.as_object().is_some_and(|o| o.len() == 3)
+                || !args.is_object()
+                || protocol::tool(tool).is_none()
+                || !sessions.insert(session)
+                || protocol::NEVER.contains(&tool)
+            {
+                return Err(invalid());
+            }
+            batch.push((session, tool, args.clone()));
+        }
+        let mut jobs = Vec::new();
+        for (session, tool, args) in batch {
+            let mut target = Self::scoped(self.dir.clone(), self.scope.clone());
+            target.name.clone_from(&self.name);
+            target.select(&json!({"viewer_session":session}))?;
+            if target.pinned() != Some(session) {
+                return Err(ToolError::new(ErrorCode::NotAllowed, "login binding required"));
+            }
+            jobs.push((target, session, tool, args));
+        }
+        let results = std::thread::scope(|scope| {
+            let threads: Vec<_> = jobs
+                .into_iter()
+                .map(|(mut target, session, tool, args)| {
+                    scope.spawn(move || {
+                        let start = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis();
+                        let mut row = json!({"viewer_session":session,"tool":tool,"started_ms":start});
+                        match target.call(tool, args) {
+                            Ok(result) => row["result"] = result,
+                            Err(error) => row["error"] = json!(error),
+                        }
+                        row
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|_| json!({"error":{"message":"worker failed, reconcile before retry"}}))
+                })
+                .collect::<Vec<_>>()
+        });
+        Ok(json!({"results":results,"all_succeeded":results.iter().all(|r|r.get("error").is_none())}))
     }
 
     /// Call a tool. A connection that fails or a refused token makes it look
@@ -430,6 +526,9 @@ impl Viewer {
                 Some(link) => (link.clone(), None),
                 None => self.connect()?,
             };
+            if self.exact_login && !link.binding {
+                return Err(ToolError::new(ErrorCode::NotAllowed, "lost login binding"));
+            }
             if fresh || self.pinned.is_none() {
                 match &self.pinned {
                     Some(pin) if current.as_deref() != Some(pin.as_str()) => {

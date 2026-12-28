@@ -365,6 +365,10 @@ fn objects(obs: &Observation, bounds: Bounds) -> Value {
             "offset": offset(position - me),
             "prims": prims,
         });
+        // Only dimensions and orientation of the visible root, never an
+        // absolute location or an inferred bounding box for a linkset.
+        row["rotation"] = json!(o.rotation.to_array());
+        row["scale"] = json!(o.scale.to_array());
         if o.is_tree() {
             row["tree"] = json!(true);
         }

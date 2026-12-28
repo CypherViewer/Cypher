@@ -93,6 +93,7 @@ pub fn answer(tool: &str, args: &Value, cx: &Ctx) -> Result<Value, ToolError> {
     }
     ready(cx)?;
     match tool {
+        "avatar_resolve" | "inventory_offers_list" => super::distribution::read(tool, args, cx),
         "inventory_search" => search(args, cx),
         "inventory_list_folder" => list_folder(args, cx),
         "inventory_item" => item(args, cx),
@@ -110,6 +111,8 @@ fn known_argument(tool: &str, key: &str) -> bool {
                 || folderstorm_mcp_bridge::protocol::inventory::SEARCH_FILTERS.contains(&key);
         }
         "inventory_list_folder" => &["folder_id", "path"],
+        "avatar_resolve" => &["avatar_id", "name"],
+        "inventory_offers_list" => &["transaction_id"],
         "inventory_item" => &["item_id"],
         _ => return super::inventory_reads::known_argument(tool, key).unwrap_or(false),
     };
@@ -641,6 +644,12 @@ fn worn(cx: &Ctx) -> Value {
                 let mut entry = item_entry(cx, item);
                 if let Some(point) = cx.attachment_points.get(id) {
                     entry["attachment_point"] = json!(point);
+                    if let Some(world) = cx.objects.world
+                        && let Some(root) = world.worn_attachment(id).and_then(|idx| world.objects.get(idx))
+                        && !root.is_client_preview()
+                    {
+                        entry["object_id"] = json!(root.full_id);
+                    }
                 }
                 let order = match item.asset_type {
                     13 => 0,

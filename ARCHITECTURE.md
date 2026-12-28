@@ -4377,6 +4377,17 @@ target is checked again on submission. Delete never purges from Places.
 frame on demand for the Legacy controls; `Facts::from_world` uses the same
 constructor and adds presentation data for Inventory and fresh execution checks.
 
+### Multi-viewer MCP routing
+
+`folderstorm-mcp/src/connect.rs` routes viewer calls. A concurrent dispatch
+prepares a separate login-bound connection for each target, leaving the
+interactive selection unchanged. `folderstorm-mcp-bridge/src/protocol/distribution.rs`
+defines avatar and gift tools. `aurora-viewer/src/mcp_bridge/distribution.rs`
+uses the world's resident-name cache, inventory share checks and offer state.
+The receiving inventory establishes delivery. Navigation, object and build
+operations use the existing viewer bridge modules and native commands.
+See [Multiple viewers](docs/MCP.md#multiple-viewers).
+
 ## Life of a frame
 
 For dense blended geometry, `aurora-render/src/depth_commands.rs` filters
