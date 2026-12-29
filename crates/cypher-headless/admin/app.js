@@ -431,6 +431,10 @@ function updateShell() {
   )
     location.append($("settings"));
   document.body.classList.toggle("worldActive", active);
+  document.body.classList.toggle(
+    "nativeWindowsAvailable",
+    active && !!current.status.desktop,
+  );
   $("worldClock").textContent =
     window.cypherClock?.() ?? slt.format(new Date()) + " SLT";
   $("takeStill").disabled = false;
@@ -592,6 +596,13 @@ addViewerCommand("weather", "camera", "Camera Controls", "video-filled", true);
 addViewerCommand("camera", "move", "Movement Controls", "walk", true);
 addViewerCommand("folders", "ao", "Animation Override", "walk", true);
 addViewerCommand(
+  "folders",
+  "nativeInventory",
+  "Viewer Inventory",
+  "briefcase-filled",
+  true,
+);
+addViewerCommand(
   "people",
   "notifications",
   "Notifications",
@@ -601,6 +612,13 @@ addViewerCommand(
 addViewerCommand("move", "photo", "Snapshot", "camera-filled", true);
 addViewerCommand("photo", "director", "Director", "video-filled", true);
 const viewerActions = createViewerActions(command, notice);
+addViewerCommand(
+  "prefs",
+  "nativePreferences",
+  "Viewer Preferences",
+  "settings-filled",
+  false,
+);
 addViewerCommand("prefs", "sound", "Sound", "volume", false);
 addViewerCommand(
   "prefs",
@@ -985,6 +1003,11 @@ const specs = {
     ["quickPreferences"],
     [560, 490, 310, 245, "right", 60, false, "adjustments-filled"],
   ],
+  nativePreferences: [
+    "Viewer Preferences",
+    ["panel-nativePreferences"],
+    [1120, 720, 640, 420, "center", 60, false, "settings-filled"],
+  ],
   prefs: [
     "Preferences",
     ["prefs"],
@@ -1004,6 +1027,11 @@ const specs = {
     "Mini-Map",
     ["miniMap"],
     [220, 228, 172, 184, "right", 56, false, "compass-filled"],
+  ],
+  nativeInventory: [
+    "Viewer Inventory",
+    ["panel-nativeInventory"],
+    [460, 570, 320, 270, "right", 56, false, "briefcase-filled"],
   ],
   folders: [
     "Inventory",
@@ -1083,6 +1111,32 @@ const specs = {
 };
 for (const [name, [title, source, settings]] of Object.entries(specs))
   desktop.add(name, title, source, settings);
+// Raise the companion without closing either window. The web search,
+// settings draft and inventory selection belong to the existing floater.
+for (const [web, native] of [
+  ["prefs", "nativePreferences"],
+  ["folders", "nativeInventory"],
+]) {
+  for (const [from, to] of [
+    [web, native],
+    [native, web],
+  ]) {
+    const button = document.createElement("button");
+    const label = to === native ? "Native" : "Web";
+    button.type = "button";
+    button.className = "windowSwitch";
+    button.title = "Open " + label + " " + specs[web][0];
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-controls", "window-" + to);
+    button.append($("floater-exchange").content.cloneNode(true), label);
+    button.onclick = () => {
+      if (!inManager || !online(current) || !current.status.desktop) return;
+      if (to === "prefs" && !preferences) showPreferences(true);
+      else openTool(to);
+    };
+    $("windowTitle-" + from).after(button);
+  }
+}
 const nativePanels = createNativePanels(command, openTool, (key) =>
   desktop.close(key),
 );
@@ -1188,6 +1242,63 @@ function clearForms() {
   $("login").reset();
   conversations.reset();
   replace = false;
+}
+// Only the foreground session can claim a request. The host binds a
+// single-use key to the current login and rejects late or duplicate claims.
+const presentableWindows = new Set([
+  "nativeInventory",
+  "nativePreferences",
+  "map",
+  "minimap",
+  "search",
+  "area",
+  "people",
+  "cameraPosition",
+  "ownedLand",
+  "regionTracker",
+  "beacons",
+  "lighting",
+  "environment",
+  "soundExplorer",
+  "groupTitles",
+  "omniFilter",
+  "assetBlacklist",
+  "avatarRender",
+  "bumps",
+  "streamTitle",
+  "streamHistory",
+  "director",
+]);
+let claimingWindow = "";
+async function presentWindow(offer, profile, instance) {
+  if (
+    !offer ||
+    !presentableWindows.has(offer.window) ||
+    !offer.key ||
+    claimingWindow ||
+    document.hidden
+  )
+    return;
+  claimingWindow = offer.key;
+  try {
+    const reply = await command("viewer", {
+      action: "window_claim",
+      target: offer.key,
+    });
+    if (
+      reply.key !== offer.key ||
+      reply.window !== offer.window ||
+      document.hidden ||
+      current?.name !== profile ||
+      current?.status.instance !== instance
+    )
+      return;
+    openTool(reply.window);
+  } catch {
+    // Another tab may have collected it. Never replay input on a new profile.
+  } finally {
+    claimingWindow = "";
+  }
 }
 function render(state) {
   latest = state;
@@ -1398,6 +1509,8 @@ function render(state) {
   viewerActions.update(
     attached && s.desktop ? selected + "/" + s.instance : "",
   );
+  if (attached && s.desktop)
+    void presentWindow(s.window_offer, selected, s.instance);
   buildTools.update(
     activeTools,
     attached ? selected + "/" + s.instance : "",

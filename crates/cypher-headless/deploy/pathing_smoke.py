@@ -29,6 +29,12 @@ def check(page):
         window.calls = [];
         const ui = createPathing(async (op, data) => {
             calls.push([op, data]);
+            if (op === 'routes') {
+                if (window.deferLibrary) return new Promise(resolve => window.finishLibrary = resolve);
+                if (data.action === "save") window.copies = [structuredClone(data.route)];
+                if (data.action === "delete") window.copies = [];
+                return {routes: window.copies || [], revision: "rev"};
+            }
             if (op === 'map') return {results:[],cells:[{grid:[13,13],name:'East',allowed:true}]};
             if (op === 'stop') return {moving:false};
             if (window.deferStart) return new Promise(resolve => window.finish = resolve);
@@ -117,6 +123,46 @@ def check(page):
     )
     expect(start).to_be_disabled()
     expect(progress).to_contain_text("adjoining")
+    # Saving a snapshot does not sync future edits, importing keeps the
+    # original local set, and profile changes discard in-flight library reads.
+    page.evaluate("window.calls=[];show({},'pathing','library')")
+    button("#pathHere").click()
+    assert page.evaluate("calls") == []
+    button("#pathHost summary").click()
+    expect(button("#pathStorage")).to_contain_text("No host copies")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    button("#pathSave").click()
+    assert page.evaluate("window.copies") is None
+    page.once("dialog", lambda dialog: dialog.accept())
+    button("#pathSave").click()
+    expect(button("#pathStorage")).to_contain_text("Saved a copy")
+    page.evaluate("p=>add(p)", SECOND)
+    expect(button("#pathList > div")).to_have_count(2)
+    page.once("dialog", lambda dialog: dialog.accept("Another copy"))
+    button("#pathImport").click()
+    expect(button("#pathList > div")).to_have_count(1)
+    expect(button("#pathSet option")).to_have_count(2)
+    page.once("dialog", lambda dialog: dialog.accept())
+    button("#pathRemove").click()
+    expect(button("#pathLibrary option")).to_have_count(0)
+    expect(button("#pathSet option")).to_have_count(2)
+    assert page.evaluate("calls.map(c=>[c[0],c[1].action])") == [
+        ["routes", "list"],
+        ["routes", "save"],
+        ["routes", "delete"],
+    ]
+    page.evaluate("window.deferLibrary = true")
+    button("#pathRefresh").click()
+    page.evaluate(
+        """point => {
+            show({instance:'elsewhere'}, 'pathing', 'other');
+            finishLibrary({routes:[{name:'Prior',points:[point]}],revision:'old'});
+        }""",
+        FIRST,
+    )
+    expect(button("#pathLibrary option")).to_have_count(0)
+    expect(button("#pathImport")).not_to_be_visible()
+    assert page.evaluate("calls.every(c => c[0] === 'routes')")
     assert not errors, errors
 
 
@@ -128,5 +174,5 @@ if __name__ == "__main__":
         check(browser.new_page(viewport={"width": 320, "height": 780}))
         browser.close()
     print(
-        "PASS: opt-in walking, route limits, interruption, Stop and session isolation"
+        "PASS: host snapshots, opt-in walking, route limits, interruption, Stop and session isolation"
     )

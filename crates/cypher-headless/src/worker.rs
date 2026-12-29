@@ -532,6 +532,19 @@ impl Worker {
                 Ok(json!({"moving":false}))
             }
             _ if !matches!(self.phase, "demo" | "in_world") => Err("no active session"),
+            // Private to the admin service. Never include this account key in
+            // status, which is also returned to browsers and the SSH MCP.
+            "route_owner" => {
+                if args.get("instance").is_none() {
+                    return Err("worker changed");
+                }
+                if self.demo {
+                    return Ok(json!("demo"));
+                }
+                // Hosted and standalone logins above both use SL_MAIN_GRID.
+                let agent = self.agent.filter(|id| !id.is_nil()).ok_or("avatar unavailable")?;
+                Ok(json!(format!("agni:{agent}")))
+            }
             "search" | "area" | "experiences" => self
                 .controller
                 .discovery(&self.net, self.region, self.position, op, args, self.demo),
@@ -790,6 +803,17 @@ mod tests {
         worker.observe(&NetEvent::ScriptControlChange(vec![(true, control::AT_POS, false)]));
         assert!(worker.walk.is_none());
         assert!(worker.call("walk", &args).is_err());
+    }
+
+    #[test]
+    fn private_route_store_requires_the_active_instance() {
+        let mut worker = Worker::new(true).expect("worker");
+        let status = worker.call("status", &Value::Null).expect("status");
+        assert!(status.get("route_owner").is_none());
+        assert!(worker.call("route_owner", &json!({})).is_err());
+        assert!(worker.call("route_owner", &json!({"instance":"stale"})).is_err());
+        let request = json!({"instance": status["instance"]});
+        assert_eq!(worker.call("route_owner", &request), Ok(json!("demo")));
     }
 
     #[test]

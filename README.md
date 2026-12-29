@@ -1480,6 +1480,12 @@ Build the viewer and sidecar with `cargo build -p aurora-viewer -p folderstorm-m
 
 See [quick-start](docs/QUICKSTART.md) for the installed Windows package and autonomous sessions, and [Updates](docs/UPDATES.md) for release channel details.
 
+For a persistent Debian session, see [hosted components](crates/cypher-headless/README.md#native-assistant).
+`cypher-mcp --hosted --discovery DIR` is the profile-specific transport
+used by the installed `cypher-host-mcp PROFILE` wrapper. Use the wrapper
+over SSH. It selects the viewer discovery directory for the requested
+profile without launching a viewer or logging in again.
+
 ### Cypher session host (development preview)
 
 Build both binaries with `cargo build -p aurora-viewer -p folderstorm-mcp --locked`.

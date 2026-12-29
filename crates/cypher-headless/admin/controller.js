@@ -3841,6 +3841,9 @@ function createController(command, notice) {
   document.addEventListener("cypher-inventory-gesture", (event) =>
     revealCatalog("search", event.detail || {}),
   );
+  document.addEventListener("cypher-inventory-native", (event) =>
+    revealCatalog("search", event.detail || {}, "native"),
+  );
   document.addEventListener("cypher-inventory-landmark", (event) =>
     revealCatalog("search", event.detail || {}, "landmark"),
   );

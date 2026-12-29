@@ -210,6 +210,103 @@ def validate_options(data):
     return data
 
 
+def validate_route(route):
+    """Check saved editor data independently of the worker's walk validation."""
+
+    def text(value, limit, *, optional=False):
+        return (
+            isinstance(value, str)
+            and (optional or value.strip())
+            and not re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", value)
+            and len(value.encode("utf-16-le")) <= 2 * limit
+        )
+
+    if (
+        not isinstance(route, dict)
+        or set(route) != {"name", "points"}
+        or not text(route["name"], 64)
+        or not isinstance(route["points"], list)
+        or not 1 <= len(route["points"]) <= 32
+    ):
+        raise Refused("Choose a named set of 1 to 32 waypoints.")
+    for point in route["points"]:
+        if (
+            not isinstance(point, dict)
+            or point.keys() - {"region", "position", "label", "grid"}
+            or not text(point.get("region"), 64)
+            or not text(point.get("label", ""), 48, optional=True)
+            or not isinstance(point.get("position"), list)
+            or len(point["position"]) != 3
+            or any(
+                type(v) not in (int, float)
+                or not (0 <= v <= 4096 if i == 2 else 0 <= v < 256)
+                for i, v in enumerate(point["position"])
+            )
+        ):
+            raise Refused("Check waypoint labels, regions and coordinates.")
+        if "grid" in point and (
+            not isinstance(point["grid"], list)
+            or len(point["grid"]) != 2
+            or any(type(v) is not int or not 0 <= v <= 65535 for v in point["grid"])
+        ):
+            raise Refused("Check waypoint grid coordinates.")
+        point.setdefault("label", "")
+    return route["name"].strip().lower()
+
+
+def saved_routes(profile, owner, request):
+    # Fleet holds this profile's lock. The worker supplies the account key
+    # privately. Neither the request nor the profile's display name selects it.
+    if not NAME.fullmatch(profile) or not isinstance(owner, str) or not owner:
+        raise Refused("Waypoint storage unavailable.")
+    path = STATE / f"routes-{profile}-{digest(owner)}.json"
+    if path.is_symlink():
+        raise Refused("Waypoint storage unavailable.")
+    raw = b""
+    routes = []
+    if path.exists():
+        with path.open("rb") as file:
+            raw = file.read(524289)
+        if not raw or len(raw) > 524288:
+            raise Refused("Check the host waypoint store.")
+        document = json.loads(raw)
+        if not isinstance(document, dict) or document.get("version") != 1:
+            raise Refused("Unsupported waypoint store.")
+        routes = document.get("routes")
+    if not isinstance(routes, list) or len(routes) > 32:
+        raise Refused("Check the host waypoint store.")
+    names = [validate_route(route) for route in routes]
+    if len(set(names)) != len(names):
+        raise Refused("Duplicate waypoint sets on the host.")
+    revision = hashlib.sha256(raw).hexdigest()
+    action = request.get("action")
+    if action == "list":
+        return {"routes": routes, "revision": revision}
+    if request.get("revision") != revision:
+        raise Refused("Host copies changed. Refresh and review them again.")
+    if action == "save":
+        route = request.get("route")
+        key = validate_route(route)
+        if key in names:
+            routes[names.index(key)] = route
+        elif len(routes) >= 32:
+            raise Refused("Up to 32 waypoint sets can be saved on the host.")
+        else:
+            routes.append(route)
+    elif action == "delete":
+        names = [route["name"] for route in routes]
+        if request.get("routeName") not in names:
+            raise Refused("Host copy unavailable.")
+        routes.pop(names.index(request["routeName"]))
+    else:
+        raise Refused("Unknown waypoint action.")
+    raw = json.dumps({"version": 1, "routes": routes}, ensure_ascii=False).encode()
+    if len(raw) > 524288:
+        raise Refused("Waypoint storage full.")
+    write_private(path, raw)
+    return {"routes": routes, "revision": hashlib.sha256(raw).hexdigest()}
+
+
 class Fleet:
     def __init__(self):
         path = STATE / "profiles.json"
@@ -442,6 +539,11 @@ class Fleet:
             instance = s.get("instance")
             if a.get("instance") != instance:
                 raise Refused("Session changed. Refresh before retrying.")
+            if op == "routes":
+                if not instance or s.get("phase") not in ("in_world", "demo"):
+                    raise Refused("Connect an avatar before using host copies.")
+                owner = await command(name, "route_owner", {"instance": instance})
+                return await asyncio.to_thread(saved_routes, name, owner, a)
             if op in ALLOWED:
                 # Native ui/chat.rs redirects numeric IM prefixes to a
                 # channel. Keep the recipient explicit on the remote client.

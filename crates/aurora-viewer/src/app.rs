@@ -231,6 +231,10 @@ mod ao;
 mod ao_preview;
 mod app_links;
 mod area_search;
+mod assistant_preferences;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod assistant_routes;
+mod assistant_windows;
 mod attention;
 mod audio_mute;
 mod avatar_render_settings;
@@ -251,7 +255,6 @@ mod host_controls;
 mod host_director;
 #[cfg(all(target_os = "linux", feature = "cypher-host"))]
 mod host_gestures;
-#[cfg(all(target_os = "linux", feature = "cypher-host"))]
 mod host_graphics;
 #[cfg(all(target_os = "linux", feature = "cypher-host"))]
 mod host_ground;
@@ -673,6 +676,10 @@ pub struct App {
     net: std::sync::Arc<NetClient>,
     #[cfg(all(target_os = "linux", feature = "cypher-host"))]
     hosted: Option<cypher_headless::Hosted>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    route_query: Option<assistant_routes::Query>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    window_request: Option<assistant_windows::Offer>,
     #[cfg(all(target_os = "linux", feature = "cypher-host"))]
     host_panels: host_panels::Panels,
     #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -2590,6 +2597,10 @@ impl App {
             disk_cache,
             skin,
             palette,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            route_query: None,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            window_request: None,
             #[cfg(all(target_os = "linux", feature = "cypher-host"))]
             host_panels: Default::default(),
             #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -4719,6 +4730,9 @@ impl App {
             self.host_hover = None;
             self.host_video.invalidate();
             self.host_items = Default::default();
+            self.host_panels = Default::default();
+            self.window_request = None;
+            self.host_build = Default::default();
             self.cancel_hosted_pick();
             self.end_hosted_gesture();
         }
@@ -13057,13 +13071,16 @@ impl App {
                 "camera" => self.hosted_camera(args),
                 "seat" | "touch" => self.hosted_contact(method, args),
                 "avatar" => self.hosted_avatar(args),
-                "panel" => self.hosted_panel(args),
+                "panel" => self
+                    .hosted_panel(args)
+                    .inspect(|reply| changed |= args["target"] == "nativePreferences" && reply["adjusted"] == true),
                 "items" => self.hosted_items(args),
                 "ground" => self.hosted_ground(args),
                 "audio" => self.hosted_audio(args),
                 "build" => self.hosted_build(args),
                 "director" => self.hosted_director(args),
                 "notifications" => self.hosted_notifications(args),
+                "window_offer" => Ok(self.window_offer().unwrap_or_default()),
                 "viewer" => self.hosted_viewer(args),
                 "social" => self.hosted_social(args),
                 "places" => self.hosted_places(args),

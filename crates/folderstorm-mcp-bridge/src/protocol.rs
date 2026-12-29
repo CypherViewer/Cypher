@@ -52,6 +52,7 @@ pub mod posing;
 
 // Folderstorm: the camera read and file uploads (mcp-uploads.md)
 pub mod camera_read;
+pub mod preferences;
 pub mod uploads;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -902,6 +903,7 @@ pub fn all() -> impl Iterator<Item = &'static ToolSpec> {
         .chain(gestures::GESTURE_TOOLS) // Folderstorm: gestures
         .chain(posing::POSE_TOOLS) // Folderstorm: own posing
         .chain(camera_read::CAMERA_READ_TOOLS) // Folderstorm: camera read
+        .chain(preferences::TOOLS)
         .chain(uploads::UPLOAD_TOOLS) // Folderstorm: file uploads
 }
 

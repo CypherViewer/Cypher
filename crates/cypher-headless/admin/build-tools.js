@@ -75,6 +75,7 @@ function createBuildTools(command, notice, monitor) {
     fields = {},
     shape = null,
     vectors = {},
+    faceState = null,
     decimals = 5,
     panel = "transform",
     frame = "region",
@@ -113,11 +114,13 @@ function createBuildTools(command, notice, monitor) {
   }
   function clear(text) {
     closeCalculation();
+    body.inert = false;
     clearTimeout(refreshTimer);
     serial++;
     geometryMode = false;
     verifying = stale = false;
     data = basis = null;
+    faceState = null;
     frame = "region";
     fields = {};
     shape = null;
@@ -151,6 +154,7 @@ function createBuildTools(command, notice, monitor) {
   }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && active && !busy && !data) {
+      pickRoot = false;
       monitor.pickBuild(null);
       idle();
     }
@@ -197,6 +201,8 @@ function createBuildTools(command, notice, monitor) {
     } else return;
     if (!discard()) return;
     const stepping = payload.action === "part";
+    const adding = pickRoot && !create;
+    pickRoot = false;
     const space = stepping ? frame : "region";
     const focus =
       stepping && root.contains(document.activeElement)
@@ -232,9 +238,11 @@ function createBuildTools(command, notice, monitor) {
         reply,
         stepping
           ? panel
-          : ["general", "contents"].includes(tab)
-            ? tab
-            : "transform",
+          : adding
+            ? "links"
+            : ["general", "contents"].includes(tab)
+              ? tab
+              : "transform",
         space,
       );
       // Keep keyboard navigation in the floater, but never steal focus
@@ -743,6 +751,21 @@ function createBuildTools(command, notice, monitor) {
     );
   }
   function dirty() {
+    if (panel === "texture" && data?.object) {
+      const inputs = fields.face || [];
+      const locked =
+        !faceState?.editable || !inputs.length || busy || stale || verifying;
+      footer.hidden = !faceState?.editable;
+      reset.disabled = locked || !changed(inputs);
+      apply.disabled =
+        reset.disabled ||
+        inputs.some(
+          (input) =>
+            !input.validity.valid ||
+            (input.type === "number" && !Number.isFinite(input.valueAsNumber)),
+        );
+      return;
+    }
     if (panel === "features" && data?.object) {
       const features = data.object.features;
       const material = fields.material[0],
@@ -1105,6 +1128,266 @@ function createBuildTools(command, notice, monitor) {
     }
     return row;
   }
+  // The Texture tab edits a numbered face of the chosen prim. Whole
+  // linkset mode addresses its root only, never its children's surfaces.
+  const hasFaces = (o) =>
+    o?.editable &&
+    !o.changed &&
+    Number.isInteger(o.faceCount) &&
+    o.faceCount > 0 &&
+    o.faceCount <= 64;
+  function tintHex(rgb) {
+    return "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+  }
+  const transparency = (alpha) => Number(((1 - alpha) * 100).toFixed(2));
+  function textureForm(info, initial) {
+    const n = serial;
+    const o = info.object;
+    const wrap = node("div", "buildFace");
+    const row = node("div", "buildShape buildParts");
+    const select = node("select");
+    select.setAttribute("aria-label", "Texture face");
+    for (let i = 0; i < o.faceCount; i++)
+      select.add(new Option("Face " + i, String(i)));
+    row.append(
+      node(
+        "span",
+        "",
+        o.part ? "Child " + o.part : o.parts > 1 ? "Root only" : "Select face",
+      ),
+      select,
+    );
+    const detail = node("div");
+    wrap.append(row, detail);
+    const valid = () =>
+      n === serial && active && !busy && !stale && info === data;
+    function step(dir) {
+      if (
+        valid() &&
+        !verifying &&
+        !select.disabled &&
+        o.faceCount > 1 &&
+        discard()
+      )
+        read((faceState.index + dir + o.faceCount) % o.faceCount);
+    }
+    for (const [dir, glyph, title] of [
+      [-1, "caret-left", "Previous face"],
+      [1, "caret-right", "Next face"],
+    ]) {
+      const b = button("", glyph, () => step(dir));
+      b.setAttribute("aria-label", title);
+      b.title = title + (dir > 0 ? " (Ctrl+.)" : " (Ctrl+,)");
+      row.append(b);
+    }
+    wrap.onkeydown = (e) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        !e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.altKey ||
+        ![",", "."].includes(e.key)
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) step(e.key === "." ? 1 : -1);
+    };
+    select.onchange = () => {
+      const index = Number(select.value);
+      select.value = String(faceState.index);
+      if (
+        valid() &&
+        !verifying &&
+        !select.disabled &&
+        index !== faceState.index &&
+        discard()
+      )
+        read(index);
+    };
+    async function read(index) {
+      faceState = { index };
+      fields = {};
+      select.value = String(index);
+      row
+        .querySelectorAll("select,button")
+        .forEach((el) => (el.disabled = true));
+      detail.replaceChildren(node("small", "", "Reading face properties…"));
+      hint.textContent = "";
+      dirty();
+      try {
+        const reply = await command("build", {
+          action: "face_read",
+          target: info.target,
+          input: { face: index },
+        });
+        if (!valid()) return;
+        if (
+          reply.face !== index ||
+          reply.count !== o.faceCount ||
+          !reply.revision ||
+          !reply.values
+        )
+          throw Error("Face selection changed. Select the object again.");
+        const form = node("dl", "buildGeneral");
+        const editable = reply.editable === true && !reply.water && !reply.pbr;
+        const values = reply.values;
+        const tint = node("input");
+        tint.type = "color";
+        tint.value = tint.defaultValue = tintHex(values.rgb);
+        const amount = number(
+          "Transparency (%)",
+          transparency(values.alpha),
+          2,
+          !editable,
+        );
+        amount.min = 0;
+        amount.max = 100;
+        const glow = number(
+          "Glow",
+          Number(values.glow.toFixed(3)),
+          0.1,
+          !editable,
+        );
+        glow.min = 0;
+        glow.max = 1;
+        const full = node("input");
+        full.type = "checkbox";
+        full.checked = full.defaultChecked = values.fullbright;
+        const output = node("output", "", tint.value);
+        function field(name, input) {
+          const cell = node("dd");
+          cell.append(input);
+          input.disabled = !editable;
+          input.setAttribute("aria-label", name);
+          if (input === tint) cell.append(output);
+          form.append(node("dt", "", name), cell);
+        }
+        tint.oninput = () => {
+          output.textContent = tint.value;
+          dirty();
+        };
+        full.onchange = dirty;
+        field("Tint", tint);
+        field("Transparency (%)", amount);
+        field("Fullbright", full);
+        field("Glow", glow);
+        fields.face = [tint, amount, full, glow];
+        faceState = { index, revision: reply.revision, editable };
+        detail.replaceChildren(form);
+        hint.textContent = reply.pbr
+          ? "Read only. This face uses a PBR material."
+          : reply.water
+            ? "Read only. This face is used to occlude water."
+            : editable
+              ? "Only this face will change. Texture and material assets stay in the viewer."
+              : "This face is read only.";
+        dirty();
+      } catch (error) {
+        if (valid()) detail.replaceChildren(node("small", "", error.message));
+      } finally {
+        if (valid())
+          row
+            .querySelectorAll("select,button")
+            .forEach((el) => (el.disabled = o.faceCount < 2));
+      }
+    }
+    read(initial < o.faceCount ? initial : 0);
+    return wrap;
+  }
+  async function reviewFace() {
+    if (!faceState?.editable || verifying || stale || calculation) return;
+    const n = serial,
+      generation = epoch,
+      target = data.target,
+      object = data.object;
+    const { index, revision } = faceState;
+    const [tint, amount, full, glow] = fields.face;
+    const patch = {};
+    if (changed([tint]))
+      patch.rgb = tint.value
+        .slice(1)
+        .match(/../g)
+        .map((v) => parseInt(v, 16));
+    if (changed([amount])) patch.alpha = (100 - amount.valueAsNumber) / 100;
+    if (changed([full])) patch.fullbright = full.checked;
+    if (changed([glow])) patch.glow = glow.valueAsNumber;
+    body.inert = verifying = choose.disabled = place.disabled = true;
+    dirty();
+    try {
+      const reply = await command("build", {
+        action: "face_review",
+        target,
+        input: { face: index, revision },
+        changes: patch,
+      });
+      if (n !== serial || !active || stale || generation !== epoch) return;
+      if (
+        !reply.review ||
+        reply.face !== index ||
+        !reply.before ||
+        !reply.after
+      )
+        throw Error("Cannot review that face. Select it again.");
+      const { before, after } = reply;
+      const lines = [
+        "Apply changes to face " +
+          index +
+          " of " +
+          (object.name || "this object") +
+          "?",
+        data.region +
+          (object.part
+            ? " · Child " + object.part
+            : object.parts > 1
+              ? " · Root only"
+              : ""),
+      ];
+      function compare(label, a, b) {
+        if (a !== b) lines.push(label + "   " + a + " → " + b);
+      }
+      compare("Tint", tintHex(before.rgb), tintHex(after.rgb));
+      compare(
+        "Transparency",
+        transparency(before.alpha) + "%",
+        transparency(after.alpha) + "%",
+      );
+      compare(
+        "Fullbright",
+        before.fullbright ? "On" : "Off",
+        after.fullbright ? "On" : "Off",
+      );
+      compare("Glow", before.glow.toFixed(3), after.glow.toFixed(3));
+      if (lines.length === 2)
+        return notice("No change at simulator precision.");
+      if (
+        !window.confirm(lines.join("\n")) ||
+        n !== serial ||
+        stale ||
+        generation !== epoch
+      )
+        return;
+      await sendEdit(
+        generation,
+        {
+          action: "face_apply",
+          target,
+          input: { face: index, review: reply.review },
+          enabled: true,
+        },
+        "Face confirmed.",
+      );
+    } catch (error) {
+      if (n === serial) notice(error.message);
+    } finally {
+      if (n === serial) {
+        body.inert = verifying = choose.disabled = place.disabled = false;
+        dirty();
+      }
+    }
+  }
   function featuresForm(object) {
     const f = object.features;
     const form = node("dl", "buildGeneral");
@@ -1333,6 +1616,246 @@ function createBuildTools(command, notice, monitor) {
     load(0);
     return container;
   }
+  // A root gets into this list only through a confirmed viewer property
+  // read. The browser never constructs an object ID from a pick or name.
+  const roots = new Map();
+  let rootToken = null,
+    rootRegion = "",
+    pickRoot = false;
+  function forgetLinks() {
+    roots.clear();
+    rootToken = null;
+    rootRegion = "";
+    pickRoot = false;
+  }
+  function rootDescription(row) {
+    const xyz = row.position.map((v) => Number(v.toFixed(3))).join(", ");
+    return (
+      (row.name || "Object").replace(/[\r\n]/g, " ") +
+      " · " +
+      row.parts +
+      (row.parts === 1 ? " prim" : " prims") +
+      " · " +
+      xyz +
+      " m"
+    );
+  }
+  function linkEditor(info) {
+    const object = info.object,
+      container = node("div", "buildLinkEditor");
+    const n = serial;
+    function valid() {
+      return active && !busy && !stale && n === serial && data === info;
+    }
+    function control(text, run) {
+      const b = node("button", "", text);
+      b.type = "button";
+      b.onclick = () => {
+        if (valid() && !verifying) run();
+      };
+      return b;
+    }
+    async function review(action, input) {
+      if (!valid() || verifying) return;
+      const target = info.target;
+      body.inert = verifying = choose.disabled = place.disabled = true;
+      try {
+        const reply = await command("build", { action, target, input });
+        if (!valid()) return;
+        if (action === "link_add") {
+          if (!reply.token || !Array.isArray(reply.position))
+            throw Error("Cannot inspect this root.");
+          if (roots.has(reply.token))
+            return notice("This object is already selected.");
+          roots.set(reply.token, reply);
+          rootRegion = JSON.stringify(info.gridCell);
+          draw(info, "links");
+          return;
+        }
+        const linking = action === "link_review";
+        const items = reply.roots;
+        if (
+          !reply.review ||
+          !Array.isArray(items) ||
+          !items.length ||
+          (linking &&
+            (items.length !== roots.size ||
+              items[0].token !== rootToken ||
+              items.some(
+                (item, i) => item.token !== [input.root, ...input.others][i],
+              ))) ||
+          (!linking &&
+            (items.length !== 1 ||
+              reply.detached !==
+                (input.all ? object.parts - 1 : input.children.length)))
+        )
+          throw Error("Selection changed. Choose the objects again.");
+        const lines = linking
+          ? [
+              "Link these objects into " + reply.parts + " prims?",
+              "Root · " + rootDescription(items[0]),
+              ...items.slice(1).map((row) => "Add · " + rootDescription(row)),
+              "All linked parts of each source will move into this linkset.",
+            ]
+          : [
+              input.all
+                ? "Unlink all " + object.parts + " prims?"
+                : "Unlink the selected children?",
+              "Root · " + rootDescription(items[0]),
+              input.all
+                ? "Every prim will become an independent object."
+                : "Detach children " +
+                  input.children.join(", ") +
+                  ". The root will retain " +
+                  reply.parts +
+                  (reply.parts === 1 ? " prim." : " prims."),
+            ];
+        if (!window.confirm([info.region, ...lines].join("\n")) || !valid())
+          return;
+        await sendEdit(
+          epoch,
+          {
+            action: "link_apply",
+            target,
+            input: { review: reply.review },
+            enabled: true,
+          },
+          linking ? "Link confirmed." : "Unlink confirmed.",
+        );
+      } catch (error) {
+        if (valid()) notice(error.message);
+      } finally {
+        if (n === serial)
+          body.inert = verifying = choose.disabled = place.disabled = false;
+      }
+    }
+    const total = [...roots.values()].reduce(
+      (sum, item) => sum + item.parts,
+      0,
+    );
+    const heading = node(
+      "strong",
+      "",
+      "Selection · " +
+        roots.size +
+        (roots.size === 1 ? " object" : " objects") +
+        " · " +
+        total +
+        (total === 1 ? " prim" : " prims"),
+    );
+    const tools = node("div", "buildBar");
+    const add = control("Add selected", () => review("link_add", {}));
+    add.disabled = !!object.part || !object.editable || object.changed;
+    const another = control("Pick another", () => {
+      pickRoot = true;
+      arm(false);
+    });
+    const clearList = control("Clear", () => {
+      forgetLinks();
+      draw(info, "links");
+    });
+    clearList.disabled = !roots.size;
+    tools.append(add, another, clearList);
+    container.append(heading, tools);
+    const help = node(
+      "small",
+      "",
+      object.part
+        ? "Select Whole linkset to add this object."
+        : "Add each object, then choose its destination root. Selections expire after two minutes.",
+    );
+    container.append(help);
+    const list = node("div", "buildLinkList");
+    for (const [token, row] of roots) {
+      const entry = node("div", "buildLinkRow");
+      const label = node("label");
+      const radio = node("input");
+      radio.type = "radio";
+      radio.name = "buildLinkRoot";
+      radio.checked = rootToken === token;
+      radio.setAttribute("aria-label", "Use as root · " + rootDescription(row));
+      radio.onchange = () => {
+        if (valid() && !verifying && radio.checked) {
+          rootToken = token;
+          updateLink();
+        }
+      };
+      const name = node("span", "", row.name || "Object");
+      name.append(
+        node(
+          "small",
+          "",
+          row.parts +
+            (row.parts === 1 ? " prim" : " prims") +
+            " · " +
+            row.position.map((v) => Number(v.toFixed(3))).join(", ") +
+            " m",
+        ),
+      );
+      label.append(radio, name);
+      const remove = control("Remove", () => {
+        roots.delete(token);
+        if (rootToken === token) rootToken = null;
+        draw(info, "links");
+      });
+      entry.append(label, remove);
+      list.append(entry);
+    }
+    const link = control("Link", () =>
+      review("link_review", {
+        root: rootToken,
+        others: [...roots.keys()].filter((t) => t !== rootToken),
+      }),
+    );
+    function updateLink() {
+      link.disabled = roots.size < 2 || !roots.has(rootToken) || total > 256;
+    }
+    updateLink();
+    if (roots.size) {
+      const destination = node("div", "buildBar buildRootChoice");
+      destination.append(node("strong", "", "Choose root"), link);
+      container.append(destination, list);
+      if (total > 256)
+        container.append(node("small", "", "Select at most 256 prims."));
+    }
+    if (object.parts > 1) {
+      const selected = new Set();
+      const parts = node("div", "buildDetachList");
+      const unlink = control("Unlink selected", () =>
+        review("unlink_review", {
+          children: [...selected].sort((a, b) => a - b),
+        }),
+      );
+      unlink.disabled = true;
+      for (let i = 1; i < object.parts; i++) {
+        const label = node("label");
+        const box = node("input");
+        box.type = "checkbox";
+        box.onchange = () => {
+          if (box.checked) selected.add(i);
+          else selected.delete(i);
+          unlink.disabled = !selected.size;
+        };
+        if (i === object.part) {
+          box.checked = true;
+          box.onchange();
+        }
+        label.append(box, "Child " + i);
+        parts.append(label);
+      }
+      const buttons = node("div", "buildBar");
+      buttons.append(
+        unlink,
+        control("Unlink all", () => review("unlink_review", { all: true })),
+      );
+      container.append(
+        node("strong", "", "Unlink · current linkset"),
+        parts,
+        buttons,
+      );
+    }
+    return container;
+  }
   function tabs(info) {
     const tabs = node("div", "buildBar buildTabs");
     const list = ["transform"],
@@ -1340,6 +1863,8 @@ function createBuildTools(command, notice, monitor) {
     if (o.general) list.unshift("general");
     if (o.geometry && o.editable && o.parts === 1) list.push("shape");
     if (o.features) list.push("features");
+    if (hasFaces(o)) list.push("texture");
+    if (o.links && o.editable && !o.changed) list.push("links");
     if (o.general?.contents && o.editable) list.push("contents");
     for (const value of list) {
       const tab = node("button", "", value[0].toUpperCase() + value.slice(1));
@@ -1407,10 +1932,18 @@ function createBuildTools(command, notice, monitor) {
   }
   function draw(info, requested = "transform", space = "region") {
     if (!info) return;
+    const face = info.target === data?.target ? (faceState?.index ?? 0) : 0;
+    if (roots.size && rootRegion !== JSON.stringify(info.gridCell))
+      forgetLinks();
     clear("");
     panel = requested;
     if (
       (panel === "general" && !info.object?.general) ||
+      (panel === "texture" && !hasFaces(info.object)) ||
+      (panel === "links" &&
+        (!info.object?.links ||
+          !info.object.editable ||
+          info.object.changed)) ||
       (panel === "features" && !info.object?.features) ||
       (panel === "contents" &&
         !(info.object?.general?.contents && info.object.editable)) ||
@@ -1519,6 +2052,8 @@ function createBuildTools(command, notice, monitor) {
       )
         body.append(tabs(info));
       if (panel === "general") body.append(generalForm(object));
+      else if (panel === "texture") body.append(textureForm(info, face));
+      else if (panel === "links") body.append(linkEditor(info));
       else if (panel === "features") body.append(featuresForm(object));
       else if (panel === "contents") body.append(contents(info));
       else if (geometryMode) body.append(geometryForm(object.geometry));
@@ -1574,9 +2109,14 @@ function createBuildTools(command, notice, monitor) {
         ? "Physics material affects collisions and sounds. Textures stay unchanged."
         : "Read only. Material changes require a single stationary, editable prim.";
     }
+    if (panel === "texture") hint.textContent = "";
+    if (panel === "links")
+      hint.textContent =
+        "Review the selection before confirming. Link and unlink cannot be undone here.";
     footer.hidden =
       !ground &&
       (!object.editable ||
+        panel === "links" ||
         panel === "contents" ||
         (panel === "features" && !object.features.canMaterial));
     apply.replaceChildren(
@@ -1623,6 +2163,7 @@ function createBuildTools(command, notice, monitor) {
   }
   async function commit() {
     if (!active || busy || !data || apply.disabled) return;
+    if (panel === "texture") return reviewFace();
     const payload = changes(),
       target = data.target,
       generation = epoch;
@@ -1758,11 +2299,9 @@ function createBuildTools(command, notice, monitor) {
       generation !== epoch
     )
       return;
-    busy = true;
-    idle();
-    // Retries only poll the receipt. Never resubmit an uncertain write.
-    try {
-      const { ticket } = await command("build", {
+    await sendEdit(
+      generation,
+      {
         action: light
           ? "light"
           : material
@@ -1777,7 +2316,27 @@ function createBuildTools(command, notice, monitor) {
         target,
         enabled: true,
         changes: payload,
-      });
+      },
+      light
+        ? "Light confirmed."
+        : material
+          ? "Material confirmed."
+          : create
+            ? "Primitive created."
+            : property
+              ? "Property confirmed."
+              : geometry
+                ? "Shape confirmed."
+                : "Transform confirmed.",
+    );
+  }
+  async function sendEdit(generation, request, success) {
+    busy = true;
+    forgetLinks();
+    idle();
+    // Retries only poll the receipt. Never resubmit an uncertain write.
+    try {
+      const { ticket } = await command("build", request);
       if (!ticket)
         throw Error(
           "No edit receipt received. Check the object before trying again.",
@@ -1792,19 +2351,7 @@ function createBuildTools(command, notice, monitor) {
         if (generation !== epoch) return;
         if (reply.pending) continue;
         if (!reply.confirmed) break;
-        notice(
-          light
-            ? "Light confirmed."
-            : material
-              ? "Material confirmed."
-              : create
-                ? "Primitive created."
-                : property
-                  ? "Property confirmed."
-                  : geometry
-                    ? "Shape confirmed."
-                    : "Transform confirmed.",
-        );
+        notice(success);
         return;
       }
       throw Error(
@@ -1823,6 +2370,7 @@ function createBuildTools(command, notice, monitor) {
     update(tools, key, current) {
       const visible = !!key && !!current && tools.has("build");
       if (key !== scope) {
+        forgetLinks();
         epoch++;
         busy = false;
         scope = key;
@@ -1831,6 +2379,7 @@ function createBuildTools(command, notice, monitor) {
         idle();
       }
       if (active && !visible) {
+        forgetLinks();
         release();
         monitor.pickBuild(null);
         clear("");

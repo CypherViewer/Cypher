@@ -26,6 +26,11 @@ pub trait Backend {
     /// The name the MCP client gave at `initialize` (`clientInfo.name`),
     /// which the viewer's Ask dialog shows.
     fn client_name(&mut self, _name: &str) {}
+
+    /// A supervisor owns the process and login for hosted connections.
+    fn hosted(&self) -> bool {
+        false
+    }
 }
 
 pub struct Server<B: Backend> {
@@ -81,10 +86,16 @@ impl<B: Backend> Server<B> {
                 if let Some(name) = params["clientInfo"]["name"].as_str() {
                     self.backend.client_name(name);
                 }
-                result(id, initialize(&params))
+                result(id, initialize(&params, self.backend.hosted()))
             }
             "ping" => result(id, json!({})),
-            "tools/list" => result(id, tools_list()),
+            "tools/list" => {
+                let mut catalogue = tools_list();
+                if let Some(tools) = catalogue["tools"].as_array_mut() {
+                    tools.retain(|t| t["name"].as_str().is_some_and(|name| available(name, self.backend.hosted())));
+                }
+                result(id, catalogue)
+            }
             "tools/call" => match self.tools_call(&params) {
                 Ok(value) => result(id, value),
                 Err(message) => error(id, INVALID_PARAMS, &message),
@@ -104,7 +115,7 @@ impl<B: Backend> Server<B> {
             );
             return Ok(json!({"content": [{"type": "text", "text": refused.to_string()}], "isError": true}));
         }
-        if !crate::routing::known(name) {
+        if !crate::routing::known(name) || !available(name, self.backend.hosted()) {
             return Err(format!("unknown tool: {name}"));
         }
         let arguments = match &params["arguments"] {
@@ -143,7 +154,16 @@ fn take_image(value: &mut Value) -> Option<(String, String)> {
     Some((mime.to_owned(), data.to_owned()))
 }
 
-fn initialize(params: &Value) -> Value {
+fn available(name: &str, hosted: bool) -> bool {
+    if !hosted {
+        return name != protocol::preferences::ROUTES;
+    }
+    // No routing to a different process, local launcher, or host controller.
+    // Tailslide is a separate desktop installation, not a worker dependency.
+    (name == "viewer_list" || protocol::tool(name).is_some()) && name != "viewer_shutdown"
+}
+
+fn initialize(params: &Value, hosted: bool) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or_default();
     let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
     let mut answer = json!({
@@ -155,6 +175,11 @@ fn initialize(params: &Value) -> Value {
             folderstorm_brand::PRODUCT
         )
     });
+    if hosted {
+        answer["instructions"] = json!(
+            "Controls one persistent Cypher Host profile only. Start with viewer_status. Verify the current login before acting. On session_changed inspect the new state and never repeat uncertain writes blindly. File paths refer to the host. The supervisor owns login and shutdown."
+        );
+    }
     // Folderstorm: receipts, plans and operations (mcp-receipts.md)
     if let Some(text) = answer["instructions"].as_str() {
         answer["instructions"] = json!(format!(
@@ -264,6 +289,45 @@ mod tests {
         serde_json::from_str(&server.handle_line(line).expect("an answer")).expect("json")
     }
 
+    #[test]
+    fn hosted_connections_exclude_process_and_profile_control() {
+        struct Hosted;
+        impl Backend for Hosted {
+            fn hosted(&self) -> bool {
+                true
+            }
+            fn call(&mut self, _: &str, _: Value) -> Result<Value, ToolError> {
+                panic!("blocked before dispatch")
+            }
+        }
+        let mut s = Server::new(Hosted);
+        let list: Value =
+            serde_json::from_str(&s.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).expect("reply")).expect("json");
+        let tools = list["result"]["tools"].as_array().expect("catalogue");
+        for tool in [
+            "viewer_status",
+            "viewer_preferences_get",
+            "viewer_preferences_set",
+            "build_object_link",
+            "build_object_unlink",
+            "viewer_list",
+        ] {
+            assert!(tools.iter().any(|t| t["name"] == tool), "{tool}");
+        }
+        for tool in [
+            "viewer_shutdown",
+            "viewer_launch",
+            "viewer_dispatch",
+            "viewer_select",
+            "host_list",
+            "lsl_compile",
+        ] {
+            assert!(!tools.iter().any(|t| t["name"] == tool));
+            let req = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool}});
+            let answer: Value = serde_json::from_str(&s.handle_line(&req.to_string()).expect("reply")).expect("json");
+            assert_eq!(answer["error"]["code"], INVALID_PARAMS);
+        }
+    }
     #[test]
     fn initialize_negotiates_the_version() {
         let mut s = Server::new(Fake(Vec::new()));
@@ -633,7 +697,7 @@ mod task_script_tests {
 
     #[test]
     fn lists_the_task_script_tools_with_their_hints() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(
             instructions.contains("object_script_get") && instructions.contains("script_debug_poll"),
@@ -676,7 +740,7 @@ mod object_tests {
 
     #[test]
     fn lists_the_object_tools_with_their_hints() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("object_contents_list first"), "{instructions}");
         let list = tools_list();
@@ -711,7 +775,7 @@ mod script_testing_tests {
 
     #[test]
     fn lists_the_script_testing_tools_with_their_hints() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(
             instructions.contains("object_touch") && instructions.contains("script_test_begin") && instructions.contains("L$"),
@@ -749,7 +813,7 @@ mod building_tests {
 
     #[test]
     fn lists_the_building_tools_with_their_hint() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(
             [
@@ -810,7 +874,7 @@ mod gesture_tests {
 
     #[test]
     fn lists_the_gesture_and_pose_tools_with_their_hint() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(
             instructions.contains("gesture_play") && instructions.contains("pose_save"),
@@ -865,7 +929,7 @@ mod upload_tests {
 
     #[test]
     fn lists_the_upload_tools_with_their_hint() {
-        let a = initialize(&json!({}));
+        let a = initialize(&json!({}), false);
         let instructions = a["instructions"].as_str().expect("instructions");
         assert!(
             instructions.contains("inventory_upload_execute") && instructions.contains("camera_get"),

@@ -220,6 +220,9 @@ Actual grid login and teleporting are performed by the human.
 | Variable | Effect |
 |---|---|
 | `AURORA_DEMO=1` | Offline demo mode |
+| `CYPHER_HOST_MCP=1` | Opt the hosted profile into the native assistant at startup |
+| `CYPHER_ROUTE_HOME=<directory>` | Supervisor directory for private host waypoint snapshots |
+| `CYPHER_DEMO_BUILD_SMOKE=1` | Enable the isolated build fixture in the offline hosted viewer |
 | `CYPHER_DESKTOP_PROFILE=<profile>` | Enable private Linux viewer control and scene capture with the cypher-host feature |
 | `AURORA_DEMO_AVATAR_RENDER_SETTINGS=1\|empty` | Open the avatar display-exceptions editor |
 | `AURORA_DEMO_POS="x,y"` | Start position |
@@ -477,6 +480,14 @@ display of another scale recomputes the percentage without a restart. With
 FSR as the anti-aliasing, FSR's mode sets the world's size instead. RLVa's
 resolution divisor takes precedence; saved photos ignore the user scale.
 `AURORA_TEXTURE_BUDGET_MB` selects a manual texture budget (256–32768 MB).
+The Linux desktop wrapper uses `CYPHER_HOST_MCP=1` to start the native bridge
+in a private profile directory. It sets `CYPHER_ROUTE_HOME` before switching
+the viewer home. Use the `desktopdemo` service with the default offline
+plaza and `CYPHER_DEMO_BUILD_SMOKE=1` to run `deploy/build_demo_smoke.py`.
+Only the known synthetic panels are eligible for fixture selection.
+`deploy/assistant_demo_smoke.py` verifies the hosted catalogue, login,
+native window claim and conditional Preferences edits on the demo.
+
 On Linux, test `CYPHER_DESKTOP_PROFILE` under a separate user service
 instance with `AURORA_DEMO=1`, `AURORA_RENDER_THREAD=0` and a private display
 as described in crates/cypher-headless/README.md. Verify that control.sock

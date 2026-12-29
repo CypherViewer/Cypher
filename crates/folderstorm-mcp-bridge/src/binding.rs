@@ -75,6 +75,8 @@ pub const GESTURES: &str = "gestures";
 pub const POSING: &str = "posing";
 /// Folderstorm: the camera read (mcp-uploads.md): `camera_get`.
 pub const CAMERA_READ: &str = "camera_read";
+/// Native display preference snapshots and conditional edits.
+pub const PREFERENCES: &str = "preferences";
 /// Folderstorm: file uploads (mcp-uploads.md): the `inventory_upload_*`
 /// tools, `inventory_snapshot_upload` and the `upload` class.
 pub const UPLOADS: &str = "uploads";
@@ -100,7 +102,8 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
-    (UPLOADS, 1),        // Folderstorm: file uploads (mcp-uploads.md)
+    (PREFERENCES, 1),
+    (UPLOADS, 1), // Folderstorm: file uploads (mcp-uploads.md)
 ];
 
 /// [`CAPABILITIES`] as a map.
@@ -375,6 +378,7 @@ mod tests {
                 GESTURES,
                 POSING,
                 CAMERA_READ,
+                PREFERENCES,
                 UPLOADS
             ]
         );

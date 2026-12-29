@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
-pub(super) struct Topology {
+pub(crate) struct Topology {
     pub root: Uuid,
     pub linked: Vec<Uuid>,
     pub detached: Vec<Uuid>,

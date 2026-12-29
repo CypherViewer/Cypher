@@ -1,6 +1,8 @@
 //! A separate egui context per remote tool. Only explicitly enrolled window
 //! bodies run here. The desktop, login UI, user textures, OS clipboard, links,
 //! file drops and native platform output never cross the transport.
+mod inventory;
+mod preferences;
 use super::App;
 use crate::ui;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -55,10 +57,14 @@ struct Window {
     hover: ui::hover_height::HoverHeightUi,
     follow: ui::follow::FollowUi,
     omni: ui::omnifilter::OmnifilterUi,
+    inventory: Option<Box<inventory::State>>,
+    preferences: Option<Box<preferences::State>>,
 }
 
 fn identity(tool: &str) -> Result<&'static str> {
     match tool {
+        "nativeInventory" => Ok("nativeInventory"),
+        "nativePreferences" => Ok(ui::options::WINDOW),
         "cameraPosition" => Ok(ui::camera_position::WINDOW),
         "ownedLand" => Ok(ui::owned_land::WINDOW),
         "groupTitles" => Ok(ui::group_titles::WINDOW),
@@ -258,6 +264,9 @@ impl App {
         if name == "follow" && !self.renew_host_follow(&request["lease"]) {
             return Ok(json!({"generation":generation.saturating_add(1),"open":false}));
         }
+        if name == "nativeInventory" && !inventory::available(self) {
+            return Err("Inventory unavailable.");
+        }
         let windows = &mut self.host_panels.0;
         windows.retain(|w| w.owner == owner && w.seen.elapsed() < TTL);
         let mut win = if let Some(i) = windows.iter().position(|w| w.key == key && w.tool == tool) {
@@ -268,6 +277,14 @@ impl App {
         } else {
             if generation != 0 || !request["events"].as_array().is_some_and(Vec::is_empty) {
                 return Err(RESET);
+            }
+            // The desktop search index can be large. Bound concurrent copies
+            // without two browsers repeatedly evicting each other's panel.
+            if name == "nativeInventory" {
+                windows.retain(|w| w.inventory.is_none() || w.seen.elapsed() < Duration::from_secs(3));
+                if windows.iter().filter(|w| w.inventory.is_some()).count() >= 2 {
+                    return Err("Inventory is busy. Close another inventory window and retry.");
+                }
             }
             if windows.len() >= MAX {
                 let index = windows
@@ -306,6 +323,8 @@ impl App {
                 hover: Default::default(),
                 follow: Default::default(),
                 omni: Default::default(),
+                inventory: None,
+                preferences: None,
             }
         };
         let ctx = win.ctx.clone();
@@ -318,11 +337,23 @@ impl App {
         let mut group = None;
         let mut destination = None;
         let mut adjusted = false;
+        let mut reveal = None;
+        let mut preferences_changed = false;
         if name == "ownedLand" && (self.world.rlva.has("showloc") || self.world.rlva.has("shownames")) {
             return Err("Land information unavailable.");
         }
         let output = ui::icons::tool_icons(&ctx, || {
             ctx.run_pass(raw, |ctx| match name {
+                "nativeInventory" => {
+                    let state = win.inventory.get_or_insert_with(Default::default);
+                    if let Some(token) = state.draw(ctx, self) {
+                        reveal = Some(token);
+                    }
+                }
+                "nativePreferences" => {
+                    let state = win.preferences.get_or_insert_with(Default::default);
+                    preferences_changed = state.draw(ctx, self);
+                }
                 "follow" => {
                     std::mem::swap(&mut self.follow_ui, &mut win.follow);
                     self.follow_ui.open = true;
@@ -528,8 +559,11 @@ impl App {
         let cursor = format!("{:?}", output.platform_output.cursor_icon);
         let keyboard = ctx.egui_wants_keyboard_input();
         let packet = packed(&ctx, output, &mut win.digest)?;
+        if preferences_changed && let Some(state) = win.preferences.as_ref() {
+            adjusted = state.apply(self)?;
+        }
         win.generation += 1;
-        let reply = json!({"group":group,"destination":destination,"adjusted":adjusted,"generation":win.generation,"open":win.open,"launch":launch,"tracked":tracked,"cursor":cursor,"keyboard":keyboard,"packet":packet});
+        let reply = json!({"reveal":reveal,"group":group,"destination":destination,"adjusted":adjusted,"generation":win.generation,"open":win.open,"launch":launch,"tracked":tracked,"cursor":cursor,"keyboard":keyboard,"packet":packet});
         if win.open {
             self.host_panels.0.push(win)
         }
@@ -544,6 +578,7 @@ mod tests {
     fn rejects_platform_access_and_unknown_panels() {
         assert!(identity("login").is_err());
         assert!(identity("beacons").is_ok());
+        assert_eq!(identity("nativePreferences"), Ok(ui::options::WINDOW));
         let mut v = json!({"width":400,"height":550,"events":[{"t":"text","value":"x"}]});
         assert_eq!(input(&v).expect("text").events.len(), 2);
         v["events"] = json!([{"t":"file"}]);

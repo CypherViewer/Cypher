@@ -1,6 +1,9 @@
 //! Browser adapter for Cypher's native Build picker and numeric transform editor.
 //! A private tool keeps browser edits separate from desktop multi-selection.
 //! Browser tokens name a short-lived snapshot, never a local or asset ID.
+mod faces;
+mod links;
+
 use super::App;
 use crate::build::ui::object::{types, ui_from_volume, volume_from_ui};
 use crate::{
@@ -99,6 +102,7 @@ struct Selection {
     seen: Instant,
     requested: Option<(Instant, u64)>,
     text: Vec<ContentGrant>,
+    face: Option<faces::Revision>,
 }
 
 // Never accept a raw inventory item ID or use a mutable row index. A new
@@ -113,6 +117,14 @@ struct ContentGrant {
 }
 
 enum Pending {
+    Face {
+        key: ObjKey,
+        id: Uuid,
+        parent: u32,
+        count: usize,
+        expected: Vec<u8>,
+    },
+    Links(crate::mcp_bridge::building::Topology),
     Text {
         key: ObjKey,
         id: Uuid,
@@ -152,6 +164,7 @@ struct Receipt {
 pub(super) struct State {
     selection: Option<Selection>,
     receipt: Option<Receipt>,
+    links: links::Pool,
 }
 impl State {
     // The streamed viewer hides all desktop UI. Draw the normal Cypher
@@ -192,6 +205,7 @@ impl State {
     }
 
     pub(super) fn observe(&mut self, ev: &NetEvent) {
+        self.links.observe(ev);
         match ev {
             NetEvent::LoggedIn(_)
             | NetEvent::LoggedOut
@@ -236,6 +250,23 @@ impl State {
             return;
         };
         receipt.confirmed = match (&receipt.pending, ev) {
+            (
+                Pending::Face {
+                    key,
+                    id,
+                    parent,
+                    count,
+                    expected,
+                },
+                NetEvent::ObjectUpdates { handle, objects },
+            ) if key.region == *handle => objects.iter().any(|o| {
+                o.local_id == key.local_id
+                    && o.full_id == *id
+                    && o.parent_id == *parent
+                    && o.texture_entry
+                        .as_deref()
+                        .is_some_and(|te| aurora_prim::te::pack_texture_entry(te, *count) == *expected)
+            }),
             (
                 Pending::Text {
                     id, description, expected, ..
@@ -292,6 +323,7 @@ impl State {
     }
     fn begin(&mut self, agent: Uuid, pending: Pending) -> Value {
         self.selection = None;
+        self.links = links::Pool::default();
         let ticket = Uuid::new_v4();
         self.receipt = Some(Receipt {
             agent,
@@ -586,10 +618,39 @@ fn reshape(volume: &VolumeParams, changes: &Value) -> ResultOf<VolumeParams> {
 impl App {
     pub(super) fn hosted_build(&mut self, args: &Value) -> ResultOf<Value> {
         let w = &self.world;
-        if self.demo || self.settings.rlva_enabled || w.agent_id.is_nil() || !self.in_world() || w.teleporting || !w.movement_complete {
+        let action = args["action"].as_str().unwrap_or("");
+        // Only a specifically launched offline plaza can accept these
+        // tagged requests. The marker itself is refused on every live grid.
+        let fixture = args["preset"] == "offline-links";
+        if fixture != self.demo
+            || (action == "demo_link_pick" && !fixture)
+            || (fixture
+                && (w.agent_id != crate::demo::DEMO_AGENT
+                    || w.main_region != Some(crate::demo::HANDLE)
+                    || w.login.as_ref().is_some_and(|login| !login.session_id.is_nil())
+                    || !std::env::var("CYPHER_DEMO_BUILD_SMOKE").is_ok_and(|v| v == "1")
+                    || !matches!(
+                        action,
+                        "demo_link_pick"
+                            | "link_add"
+                            | "link_review"
+                            | "unlink_review"
+                            | "link_apply"
+                            | "status"
+                            | "inspect"
+                            | "clear"
+                            | "face_read"
+                            | "face_review"
+                            | "face_apply"
+                    )))
+            || self.settings.rlva_enabled
+            || w.agent_id.is_nil()
+            || !self.in_world()
+            || w.teleporting
+            || !w.movement_complete
+        {
             return Err("Build is unavailable in this session.");
         }
-        let action = args["action"].as_str().unwrap_or("");
         let token = || args["target"].as_str().and_then(|s| Uuid::parse_str(s).ok()).ok_or(STALE);
         if action == "status" {
             let ticket = token()?;
@@ -599,6 +660,33 @@ impl App {
                 .as_mut()
                 .filter(|r| r.ticket == ticket && r.agent == w.agent_id)
                 .ok_or(STALE)?;
+            if let Pending::Links(topology) = &receipt.pending
+                && receipt.at.elapsed() < WAIT
+                && topology.seen(w)
+            {
+                receipt.confirmed = true;
+            }
+            // Demo builds consume their local simulator replies directly in
+            // App::send. Live edits always need the incoming full update above.
+            if fixture
+                && let Pending::Face {
+                    key,
+                    id,
+                    parent,
+                    count,
+                    expected,
+                } = &receipt.pending
+                && receipt.at.elapsed() < WAIT
+                && w.objects.index_of_uuid(id).and_then(|i| w.objects.get(i)).is_some_and(|o| {
+                    o.key == *key
+                        && o.parent_id == *parent
+                        && o.te
+                            .as_deref()
+                            .is_some_and(|te| aurora_prim::te::pack_texture_entry(te, *count) == *expected)
+                })
+            {
+                receipt.confirmed = true;
+            }
             if receipt.confirmed {
                 return Ok(json!({"pending":false,"confirmed":true}));
             }
@@ -607,7 +695,10 @@ impl App {
             }
             if !receipt.readback
                 && receipt.at.elapsed() > Duration::from_secs(2)
-                && let Pending::Edit { key, id, .. } | Pending::Light { key, id, .. } | Pending::Text { key, id, .. } = &receipt.pending
+                && let Pending::Edit { key, id, .. }
+                | Pending::Light { key, id, .. }
+                | Pending::Text { key, id, .. }
+                | Pending::Face { key, id, .. } = &receipt.pending
             {
                 let key = *key;
                 if w.objects
@@ -637,6 +728,15 @@ impl App {
             .is_some_and(|r| !r.confirmed && r.at.elapsed() < WAIT)
         {
             return Err("Waiting for the simulator to confirm the previous edit.");
+        }
+        if action == "demo_link_pick" {
+            // demo.rs::alpha_panels in the default plaza. Never accept
+            // arbitrary IDs or positions through this offline selector.
+            let slot = args["input"]["panel"].as_u64().filter(|slot| *slot < 6).ok_or(INVALID)?;
+            let id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0000_0000 | u128::from(120 + slot));
+            let idx = w.objects.index_of_uuid(&id).ok_or(STALE)?;
+            let root = self.hosted_select_root(idx)?;
+            return self.begin_build_selection(Focus::Object(Box::new(root)), crate::demo::HANDLE);
         }
         if action == "area" {
             let sel = &args["selection"];
@@ -695,6 +795,12 @@ impl App {
             return self.hosted_build_pick(screen(&args["input"])?, action == "terrain");
         }
         let selected = self.host_build.selection(token()?, w)?;
+        if matches!(action, "face_read" | "face_review" | "face_apply") {
+            return self.hosted_face(action, args);
+        }
+        if matches!(action, "link_add" | "link_review" | "unlink_review" | "link_apply") {
+            return self.hosted_links(action, args);
+        }
         if action == "clear" {
             self.host_build.selection = None;
             return Ok(json!({"cleared":true}));
@@ -833,6 +939,23 @@ impl App {
             child: None,
         };
         self.hosted_root(&o)?;
+        if self.demo {
+            // DemoSim replies synchronously, before a pending selection
+            // can listen for the normal network ObjectProperties event.
+            let mut o = o;
+            let request = BuildCmd::Select {
+                handle: o.key.region,
+                local_ids: vec![o.key.local_id],
+            };
+            o.properties = self.build_demo.reply(&self.world, &request).into_iter().find_map(|ev| match ev {
+                NetEvent::ObjectProperties(rows) => rows.into_iter().find(|p| p.full && p.object_id == o.id),
+                _ => None,
+            });
+            if o.properties.is_none() {
+                return Err(STALE);
+            }
+            return Ok(o);
+        }
         self.hosted_query_prim(o.key, o.id);
         Ok(o)
     }
@@ -889,6 +1012,7 @@ impl App {
             seen: Instant::now(),
             requested: None,
             text: Vec::new(),
+            face: None,
         };
         let response = self.hosted_inspect(&selection)?;
         self.host_build.selection = Some(selection);
@@ -1012,6 +1136,7 @@ impl App {
                   "changed":changed,"part":n,"general":general
                 });
                 reply["object"]["frames"] = json!(true);
+                reply["object"]["links"] = json!(editable && o.members.len() < folderstorm_mcp_bridge::protocol::building::LINK_MAX);
                 if o.child.is_some() {
                     reply["object"]["local"] = json!({
                         "position":prim.position.to_array(),
@@ -1021,6 +1146,12 @@ impl App {
                 // Same physical presets as build::ui::features. No texture,
                 // projector or PBR asset identifiers cross the bridge.
                 use build::edits::{FLAGS_PHANTOM, FLAGS_TEMPORARY_ON_REZ, FLAGS_USE_PHYSICS};
+                if editable
+                    && (flags | prim.update_flags) & FLAGS_USE_PHYSICS == 0
+                    && let Some(count) = self.hosted_face_count(idx)
+                {
+                    reply["object"]["faceCount"] = json!(count);
+                }
                 let light = prim.extra.light.map(
                     |p| json!({"color":light_color(p),"intensity":p.color[3],"radius":p.radius,"falloff":p.falloff,"projector":prim.extra.light_image.is_some()}),
                 );

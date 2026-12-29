@@ -9,12 +9,64 @@ use serde_json::{Value, json};
 
 type Reply = Result<Value, &'static str>;
 
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(super) fn panel_group(group: &str, field: &str) -> bool {
+    matches!(group, "camera" | "build" | "hover_tips") && !matches!(field, "disable_constraints" | "ignore_sim_constraints")
+}
+
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(super) fn panel_root(field: &str) -> bool {
+    !matches!(field, "antialiasing" | "fsr_quality" | "fsr_sharpness")
+}
+
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(super) fn panel_effect(group: &str) -> bool {
+    matches!(group, "motion_blur" | "water_effects" | "dof")
+}
+
 macro_rules! controls {
     (viewer { $($option:ident : $check:expr),* $(,)? }
      nested { $($id:ident => $group:ident.$field:ident : $bounds:expr),* $(,)? }
      colors { $($color:ident),* $(,)? }
      graphics { $($key:ident : $valid:expr),* $(,)? }
      effects { $($effect:ident => $panel:ident.$param:ident : $allowed:expr),* $(,)? }) => {
+        // A hosted Preferences panel borrows the desktop's own controls.
+        // Share the graphics registry, but never the full live Settings:
+        // a new row may refer to host files or other private state.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        pub(super) fn panel_draft(live:&Settings, draft:&mut Settings) -> &'static [&'static str] {
+            $(draft.$key=live.$key;)*
+            $(draft.$panel.$param=live.$panel.$param;)*
+            $(if panel_group(stringify!($group),stringify!($field)){
+                draft.$group.$field=live.$group.$field;
+            })*
+            draft.camera.fov=live.camera.fov;
+            draft.camera.smoothing=live.camera.smoothing;
+            const FIELDS: &[&str] = &[
+                $(stringify!($key),)*
+                $(concat!(stringify!($panel),".",stringify!($param)),)*
+                $(concat!(stringify!($group),".",stringify!($field)),)*
+                "camera.fov","camera.smoothing",
+            ];
+            FIELDS
+        }
+
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        pub(super) fn panel_diff(live:&Settings,draft:&Settings)->Value {
+            let mut patch=serde_json::Map::new();
+            $(if panel_root(stringify!($key)) && live.$key!=draft.$key {
+                patch.insert(stringify!($key).into(),json!(draft.$key));
+            })*
+            $(if panel_effect(stringify!($panel)) && live.$panel.$param!=draft.$panel.$param {
+                patch.insert(stringify!($effect).into(),json!(draft.$panel.$param));
+            })*
+            $(if panel_group(stringify!($group),stringify!($field)) && live.$group.$field!=draft.$group.$field {
+                patch.insert(stringify!($id).into(),json!(draft.$group.$field));
+            })*
+            if live.camera.fov!=draft.camera.fov {patch.insert("camera_fov".into(),json!(draft.camera.fov));}
+            if live.camera.smoothing!=draft.camera.smoothing {patch.insert("camera_smoothing".into(),json!(draft.camera.smoothing));}
+            Value::Object(patch)
+        }
         fn values(s:&Settings)->Value {
             let mut out=serde_json::Map::new();
             $(out.insert(stringify!($key).into(),json!(s.$key));)*
@@ -698,6 +750,7 @@ pub(super) fn command(s: &mut Settings, gpu: &aurora_render::GpuInfo, args: &Val
 
 // Keep status polling independent of the large graphics settings response.
 // State changes go through the same requests as the native Performance window.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
 impl super::App {
     pub(super) fn hosted_autotune(&mut self, args: &Value, watching: bool) -> Reply {
         use crate::ui::monitor::autotune::Request;

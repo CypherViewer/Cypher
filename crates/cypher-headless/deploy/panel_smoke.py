@@ -66,7 +66,7 @@ def check(page, proc, names):
             raise RuntimeError("Demo peer closed.")
         return json.loads(payload)
 
-    calls, errors, failures = [], [], []
+    calls, errors, failures, catalog = [], [], [], []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
 
     def respond(route):
@@ -78,6 +78,33 @@ def check(page, proc, names):
             return route.fulfill(json=STATE)
         if path == "/api/action":
             body = req.post_data_json
+            if not proc and body["op"] == "items" and body["action"] == "catalog":
+                catalog.append(body["input"])
+                return route.fulfill(
+                    json={"rows": [], "count": 0, "limit": 64, "offset": 0}
+                )
+            if (
+                not proc
+                and body["op"] == "panel"
+                and body["target"] in {"nativePreferences", "nativeInventory"}
+            ):
+                data = body["input"]
+                events = data["events"]
+                calls.append((body["target"], events, 0))
+                released = any(
+                    event.get("t") == "button" and not event["down"] for event in events
+                )
+                return route.fulfill(
+                    json={
+                        "generation": data["generation"] + 1,
+                        "open": True,
+                        "packet": sample() if not data["generation"] else None,
+                        "adjusted": released and body["target"] == "nativePreferences",
+                        "reveal": "synthetic-handoff"
+                        if released and body["target"] == "nativeInventory"
+                        else None,
+                    }
+                )
             if proc and body["op"] == "panel":
                 result = rpc(body)
                 if "error" in result:
@@ -135,6 +162,47 @@ def check(page, proc, names):
         flush=True,
     )
     if not proc:
+        # Exercise the real floater registration and input bridge offline. The
+        # optional native demo peer below checks the actual egui widgets.
+        assert (
+            page.locator("#nativeCommands [data-open=nativePreferences]").count() == 1
+        )
+        page.evaluate("""()=>{
+            window.nativeRefresh=0;
+            document.addEventListener("cypher-native-settings-changed",()=>window.nativeRefresh++);
+            openTool("nativePreferences");
+        }""")
+        canvas = page.locator("#panel-nativePreferences canvas[data-keyboard]")
+        canvas.click(position={"x": 45, "y": 35})
+        canvas.press("Tab")
+        page.wait_for_function("window.nativeRefresh>0")
+        page.wait_for_timeout(300)
+        sent = [event for _, events, _ in calls for event in events]
+        assert any(event["t"] == "key" and event["down"] for event in sent), sent
+        assert not errors, errors
+        page.evaluate("desktop.close('nativePreferences')")
+        print(
+            "PASS Viewer Preferences registration, pointer, keyboard and settings refresh",
+            flush=True,
+        )
+        assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 1
+        page.evaluate("openTool('nativeInventory')")
+        canvas = page.locator("#panel-nativeInventory canvas[data-keyboard]")
+        canvas.click(position={"x": 45, "y": 35})
+        page.locator("#window-folders").wait_for(state="visible")
+        for _ in range(20):
+            if catalog:
+                break
+            page.wait_for_timeout(50)
+        assert any(
+            item.get("reveal") == "synthetic-handoff"
+            and item.get("source") == "native"
+            and item.get("mode") == "search"
+            for item in catalog
+        ), catalog
+        assert not errors, errors
+        page.evaluate("desktop.close('folders');desktop.close('nativeInventory')")
+        print("PASS Viewer Inventory and opaque transfer to catalog", flush=True)
         return
     for body in [
         {"op": "calculate", "query": "calc 6*7"},
@@ -234,6 +302,8 @@ def main():
         else None
     )
     names = [
+        "nativeInventory",
+        "nativePreferences",
         "beacons",
         "environment",
         "weather",

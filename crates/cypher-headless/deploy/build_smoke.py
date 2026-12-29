@@ -38,6 +38,9 @@ with sync_playwright() as pw:
             readText:async()=>window.clip,writeText:async v=>{window.clip=v}
         }});
         window.setup=item;
+        const faceValues={rgb:[255,128,0],alpha:0.8,fullbright:false,glow:0.4};
+        const selectedRoots=new Map();
+        const rootSummary=()=>({token:"private-root-"+item.name,name:item.name,parts:item.parts,position:item.position});
         const partReply = n => n ? {...base,target:n===1?"child-handle":"second-child-handle",
             object:{...structuredClone(item),part:n,name:"Child "+n}} : structuredClone({...base,object:item});
         window.openTool=tool=>window.opened=tool;
@@ -61,6 +64,37 @@ with sync_playwright() as pw:
             case "clear":return {cleared:true};
             case "area":return {...base,object:structuredClone(item)};
             case "part":return partReply(a.input.part);
+            case "face_read":{
+                const face=a.input.face;
+                if(window.holdFace)await new Promise(done=>window.deliverFace=done);
+                return {face,count:4,values:faceValues,pbr:face===1,water:face===2,editable:face===0||face===3,
+                  revision:"private-face-"+face};
+            }
+            case "face_review":{
+                if(a.enabled||a.input.revision!=="private-face-"+a.input.face)throw Error("Invalid revision");
+                if(window.staleFace)throw Error("Face changed");
+                return {review:"private-face-ticket",face:a.input.face,before:faceValues,after:{...faceValues,...a.changes}};
+            }
+            case "face_apply":
+                if(!a.enabled||a.input.review!=="private-face-ticket"||a.changes)throw Error("Invalid face review");
+                return {pending:true,ticket:"private-face-receipt"};
+            case "link_add":{
+                const row=rootSummary(); selectedRoots.set(row.token,row); return row;
+            }
+            case "link_review":{
+                if(window.rejectReview)throw Error("Selection expired");
+                const roots=[a.input.root,...a.input.others].map(t=>selectedRoots.get(t));
+                return {review:"private-link-confirm",roots,parts:roots.reduce((count,row)=>count+row.parts,0),detached:0};
+            }
+            case "unlink_review":{
+                const detached=a.input.all?item.parts-1:a.input.children.length;
+                if(window.holdReview) await new Promise(done=>window.deliverReview=done);
+                return {review:"private-unlink-confirm",roots:[rootSummary()],parts:item.parts-detached,detached};
+            }
+            case "link_apply":
+                if(!a.enabled||!["private-link-confirm","private-unlink-confirm"].includes(a.input.review))
+                    throw Error("Edit lacked review");
+                return {pending:true,ticket:"private-link-receipt"};
             case "contents":
                 if(a.input.item){
                     if(!["card","source"].includes(a.input.item)||a.enabled)throw Error("Invalid preview");
@@ -518,11 +552,190 @@ with sync_playwright() as pw:
             ".buildVectorActions button[aria-label='Copy position']"
         ).count()
     )
-    page.evaluate("showBuild(false,'demo/2')")
+    # Never infer a destination root from selection order. Staging, failed
+    # reviews, cancellations and profile switches cannot send an edit.
+    page.evaluate(
+        "setup.links=true;setup.name='Bench';setup.description='';setup.editable=true;setup.changed=false;pickBuild()"
+    )
+    tabs = page.get_by_role("button", name="Links", exact=True)
+    tabs.click()
+    add = page.get_by_role("button", name="Add selected", exact=True)
+    link = page.get_by_role("button", name="Link", exact=True)
+    add.click()
+    add.click()
+    assert page.locator(".buildLinkRow").count() == 1
+    assert page.evaluate("messages.at(-1).includes('already selected')")
+    for name in ("Box", "Panel"):
+        page.get_by_role("button", name="Pick another").click()
+        assert page.evaluate("armed===false")
+        page.evaluate("name=>{setup.name=name;setup.parts=1;pickBuild()}", name)
+        add.click()
+    assert link.is_disabled() and page.locator(".buildLinkRow").count() == 3
+    page.get_by_role("radio", name="Use as root · Box").check()
+    assert link.is_enabled()
+    for width, height in [(320, 480), (425, 700)]:
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate(
+            "[...document.querySelectorAll('.buildLinkEditor,.buildLinkRow,.buildBody')].every(e=>e.scrollWidth<=e.clientWidth+1)"
+        )
+        if "--screens" in sys.argv:
+            page.screenshot(path=str(out / f"build-link-selection-{width}.png"))
+    assert not page.evaluate("document.body.innerHTML.includes('private-')")
+    page.evaluate("window.rejectReview=true")
+    link.click()
+    assert page.evaluate("messages.at(-1)==='Selection expired'")
+    page.evaluate("window.rejectReview=false")
+    cancel.add(len(dialogs) + 1)
+    link.click()
+    assert (
+        "Root · Box" in dialogs[-1]
+        and "5 prims" in dialogs[-1]
+        and "private-" not in dialogs[-1]
+    )
+    assert not page.evaluate("calls.some(c=>c.action==='link_apply')")
+    link.click()
+    page.wait_for_function("messages.includes('Link confirmed.')")
+    assert page.evaluate("calls.find(c=>c.action==='link_review').input") == {
+        "root": "private-root-Box",
+        "others": ["private-root-Bench", "private-root-Panel"],
+    }
+    assert page.evaluate("calls.filter(c=>c.action==='link_apply')") == [
+        {
+            "action": "link_apply",
+            "enabled": True,
+            "target": "private-handle",
+            "input": {"review": "private-link-confirm"},
+        }
+    ]
+    for count, selection in enumerate(
+        ({"children": [2]}, {"children": [1, 3]}, {"all": True}), 1
+    ):
+        page.evaluate("setup.parts=5;pickBuild()")
+        tabs.click()
+        assert not page.locator(".buildLinkRow").count()
+        detach = page.get_by_role("button", name="Unlink selected")
+        assert detach.is_disabled()
+        if count == 1:
+            part.select_option("2")
+            assert (
+                add.is_disabled()
+                and page.get_by_role("checkbox", name="Child 2").is_checked()
+            )
+        elif count == 2:
+            for i in selection["children"]:
+                page.get_by_role("checkbox", name=f"Child {i}").check()
+        else:
+            detach = page.get_by_role("button", name="Unlink all")
+        detach.click()
+        page.wait_for_function(
+            "count=>messages.filter(m=>m==='Unlink confirmed.').length===count",
+            arg=count,
+        )
+        assert (
+            page.evaluate("calls.filter(c=>c.action==='unlink_review').at(-1).input")
+            == selection
+        )
+        assert (
+            page.evaluate("calls.filter(c=>c.action==='link_apply').length")
+            == count + 1
+        )
+    page.evaluate("pickBuild()")
+    tabs.click()
+    add.click()
+    page.evaluate("window.holdReview=true")
+    page.get_by_role("button", name="Unlink all").click()
+    page.wait_for_function("typeof deliverReview==='function'")
+    before = len(dialogs)
+    page.evaluate("showBuild(true,'demo/3');pickBuild()")
+    tabs.click()
+    page.evaluate("deliverReview()")
+    assert (
+        len(dialogs) == before
+        and page.evaluate("calls.filter(c=>c.action==='link_apply').length") == 4
+    )
+    assert not page.locator(".buildLinkRow").count()
+    page.evaluate("setup.faceCount=4;pickBuild()")
+    texture = page.get_by_role("button", name="Texture", exact=True)
+    texture.click()
+    face = page.get_by_label("Texture face", exact=True)
+    tint = page.get_by_label("Tint", exact=True)
+    glow = page.get_by_label("Glow", exact=True)
+    transparent = page.get_by_label("Transparency (%)")
+    fullbright = page.get_by_label("Fullbright")
+    assert (
+        tint.input_value() == "#ff8000"
+        and transparent.input_value() == "20"
+        and apply.is_disabled()
+    )
+    face.press("Control+.")
+    assert face.input_value() == "1" and tint.is_disabled() and apply.is_hidden()
+    assert "PBR" in page.inner_text(".buildHint")
+    page.get_by_label("Next face").click()
+    assert fullbright.is_disabled() and "water" in page.inner_text(".buildHint")
+    face.select_option("3")
+    glow.fill("1.01")
+    assert apply.is_disabled()
+    page.click("button:text-is('Revert')")
+    assert face.input_value() == "3" and glow.input_value() == "0.4"
+    part.select_option("1")
+    assert face.input_value() == "0" and tint.is_enabled()
+    face.select_option("3")
+    transparent.fill("30")
+    cancel.add(len(dialogs) + 1)
+    page.get_by_label("Previous face").click()
+    assert face.input_value() == "3" and transparent.input_value() == "30"
+    fullbright.check()
+    glow.fill("0.7")
+    tint.evaluate(
+        "(e)=>{e.value='#40ff70';e.dispatchEvent(new Event('input',{bubbles:true}))}"
+    )
+    assert apply.is_enabled()
+    for width, height in [(320, 520), (425, 700)]:
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate(
+            "[...document.querySelectorAll('.buildFace,.buildBody,.buildGeneral')].every(e=>e.scrollWidth<=e.clientWidth+1)"
+        )
+        if "--screens" in sys.argv:
+            page.screenshot(path=str(out / f"build-surface-{width}.png"))
+    page.evaluate("window.staleFace=true")
+    apply.click()
+    assert page.evaluate("messages.at(-1)==='Face changed'")
+    page.evaluate("window.staleFace=false")
+    cancel.add(len(dialogs) + 1)
+    apply.click()
+    assert (
+        "face 3" in dialogs[-1]
+        and "#40ff70" in dialogs[-1]
+        and "Child 1" in dialogs[-1]
+        and "30%" in dialogs[-1]
+    )
+    assert not page.evaluate("calls.some(c=>c.action==='face_apply')")
+    apply.click()
+    page.wait_for_function("messages.includes('Face confirmed.')")
+    assert page.evaluate("calls.find(c=>c.action==='face_review').changes") == {
+        "rgb": [64, 255, 112],
+        "alpha": 0.7,
+        "fullbright": True,
+        "glow": 0.7,
+    }
+    assert page.evaluate("calls.filter(c=>c.action==='face_apply')") == [
+        {
+            "action": "face_apply",
+            "target": "child-handle",
+            "enabled": True,
+            "input": {"face": 3, "review": "private-face-ticket"},
+        }
+    ]
+    page.evaluate("window.holdFace=true;pickBuild()")
+    texture.click()
+    page.wait_for_function("typeof deliverFace==='function'")
+    page.evaluate("showBuild(true,'demo/4');deliverFace()")
+    assert not face.count() and not tint.count()
+    page.evaluate("showBuild(false,'demo/4')")
     assert page.evaluate("armed===null")
     assert not page.evaluate("document.body.innerHTML.includes('private-')")
     assert not errors, errors
     print(
-        "PASS Build selection, zoom, map, waypoint, link navigation, properties, contents, snapping, precision, vector menus, coordinates, scale, shape, material, point light, create and stale replies"
+        "PASS Build selection, zoom, map, waypoint, link navigation, reviewed multi-root link/unlink, per-face tint and alpha, properties, contents, snapping, precision, vector menus, coordinates, scale, shape, material, point light, create and stale replies"
     )
     browser.close()

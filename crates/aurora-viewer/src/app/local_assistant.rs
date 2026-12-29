@@ -107,8 +107,37 @@ impl App {
         if self.demo && mcp_bridge::uploads::demo::wanted() && self.world.balance.is_none() {
             self.world.balance = Some(500);
         }
-        let runs = mcp_bridge::frame(&self.settings.local_assistant, &self.local_assistant_view());
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let restricted_host = self.hosted.is_some() && self.settings.rlva_enabled;
+        #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+        let restricted_host = false;
+        let runs = mcp_bridge::frame(&self.settings.local_assistant, &self.local_assistant_view(), restricted_host);
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        self.poll_assistant_routes();
         for call in runs {
+            if call.tool == folderstorm_mcp_bridge::protocol::preferences::ROUTES {
+                #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+                self.assistant_routes(call);
+                #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+                call.answer(Err(ToolError::new(ErrorCode::NotAllowed, "Saved routes require a hosted session")));
+                continue;
+            }
+            if matches!(
+                call.tool.as_str(),
+                folderstorm_mcp_bridge::protocol::preferences::LIST | folderstorm_mcp_bridge::protocol::preferences::OPEN
+            ) {
+                let result = self.assistant_window(&call);
+                call.answer(result);
+                continue;
+            }
+            if matches!(
+                call.tool.as_str(),
+                folderstorm_mcp_bridge::protocol::preferences::GET | folderstorm_mcp_bridge::protocol::preferences::SET
+            ) {
+                let result = self.assistant_preferences(&call);
+                call.answer(result);
+                continue;
+            }
             if call.tool == "viewer_shutdown" {
                 if self.wearable_ui.suspended_for_shape
                     || self

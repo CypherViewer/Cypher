@@ -294,6 +294,16 @@ pub(super) fn shown(world: &World, text: &str) -> String {
     receipts::clean(&text, NAME_MAX * 2)
 }
 
+/// The hosted Build editor has already obtained full simulator properties
+/// for the root. Reuse the MCP per-prim ownership and restriction checks.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_build_target(world: &World, object: Uuid, root_owner: Uuid) -> Result<Target, ToolError> {
+    match target(world, Some(root_owner), object, None)? {
+        Found::Ok(t) => Ok(t),
+        Found::Owner(_) => Err(not_allowed("select an object with confirmed ownership")),
+    }
+}
+
 /// The prim `object` if the tools may act on it (module comment): its
 /// owner from the properties the viewer holds, else the object update's.
 fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<bool>) -> Result<Found, ToolError> {

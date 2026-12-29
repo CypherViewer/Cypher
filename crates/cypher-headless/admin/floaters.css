@@ -92,6 +92,22 @@
   place-items: center;
   line-height: 1;
 }
+/* Keep the switch independent of optional window-management controls. */
+.floaterTitle .windowSwitch {
+  display: none;
+}
+.nativeWindowsAvailable .floater:not(.collapsed) .floaterTitle .windowSwitch {
+  display: flex;
+  align-items: center;
+  width: auto;
+  padding-inline: 5px;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.front .floaterTitle .windowSwitch {
+  color: var(--green);
+}
 .floaterTitle button:hover,
 .floaterTitle button:focus-visible {
   color: var(--text);

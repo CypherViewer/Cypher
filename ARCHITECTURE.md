@@ -6388,6 +6388,18 @@ that drew them. Buffered captures use the existing film readback with
 separate tags and discard queued frames on changes to the capture context.
 `host_audio.rs` handles playback-only audio and validates mixer patches.
 
+`app/assistant_preferences.rs` and `app/assistant_windows.rs` serve the
+display tools in `folderstorm-mcp-bridge/src/protocol/preferences.rs`.
+MCP edits compare the requested values with the live settings before
+using the same validator as the web client. Window requests either raise
+a desktop floater or offer a single short-lived request to a logged-in
+browser. `app/assistant_routes.rs` projects private route snapshots on
+a background thread and checks the session again at delivery.
+`app/host_build/links.rs` and `faces.rs` recheck selections, reuse native
+building rules and wait for topology or surface confirmation.
+`app/host_panels/preferences.rs` borrows the native settings rows.
+`app/host_panels/inventory.rs` displays a personal inventory picker
+with an expiring handoff to inventory actions.
 `app/host_panels.rs` isolates native floating windows in separate egui
 contexts. `admin/panels.js` paints their clipped meshes and managed atlas
 updates, dispatching only scoped widget input. `host_viewer.rs` backs

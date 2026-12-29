@@ -290,6 +290,106 @@
     display: none;
   }
 }
+#buildTools .buildLinkEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+#buildTools .buildLinkEditor strong {
+  color: var(--green);
+  margin-top: 4px;
+  font-weight: 600;
+}
+#buildTools .buildLinkEditor .buildBar {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#buildTools .buildLinkEditor button {
+  flex: auto;
+  justify-content: center;
+  font-size: 12px;
+  padding-inline: 7px;
+}
+#buildTools :is(.buildLinkList, .buildDetachList) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--bar);
+  border-radius: var(--radius);
+  max-height: 170px;
+  overflow: auto;
+  padding: 4px;
+}
+#buildTools .buildLinkRow,
+#buildTools .buildLinkEditor label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 3px 5px;
+  border-radius: var(--radius);
+}
+#buildTools .buildLinkEditor label {
+  flex: 1;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#buildTools .buildLinkRow button {
+  flex: none;
+}
+#buildTools .buildLinkRow small {
+  display: block;
+}
+#buildTools .buildLinkEditor input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+#buildTools .buildLinkEditor label:is(:hover, :has(:checked)) {
+  color: var(--green);
+  background: var(--raised);
+}
+#buildTools .buildDetachList {
+  grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));
+}
+#buildTools .buildLinkEditor .buildRootChoice {
+  justify-content: space-between;
+}
+#buildTools .buildRootChoice button {
+  flex: none;
+  min-width: 92px;
+}
+#buildTools .buildRootChoice button:enabled {
+  background: var(--accent);
+  color: var(--ink);
+}
+@container (width < 340px) {
+  #buildTools .buildLinkEditor {
+    gap: 4px;
+  }
+  #buildTools .buildLinkRow {
+    padding: 1px 3px;
+  }
+}
+#buildTools .buildFace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+#buildTools .buildFace dd:has(input[type="color"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#buildTools .buildFace .buildGeneral input[type="color"] {
+  flex: 1;
+  min-width: 30px;
+}
+#buildTools .buildFace output {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
 #buildTools .buildGeneral {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

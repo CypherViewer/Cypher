@@ -423,6 +423,7 @@ AURORA_DEMO_POS=132,129 to check nameplate focus, zoom and the native
 Follow window against a moving demo resident.
 Run `node --test deploy/stream_smoke.cjs` locally for video sizing, slow
 playback, recovery, rotation and late-frame checks.
+Run `python deploy/window_smoke.py --edge` for the browser window claim tests.
 Use contact_smoke.py on a separate demo launch with
 AURORA_DEMO_ACTIONS=probe-sphere-ready to test the original face, hover,
 mouse hold and release. To exercise audio_demo_smoke.py, run the
@@ -503,6 +504,117 @@ systemctl --user enable --now cypher@second
 ~/.local/bin/cypher-headless second status
 systemctl --user disable --now cypher@second
 ```
+
+## Native assistant
+
+The optional full assistant connects to the hosted desktop viewer.
+The basic worker's five-tool connector is still available separately.
+Only enable the full assistant for a trusted operator. It uses the
+viewer's autonomous permissions for that session, including operations
+that can change inventory, the world and uploaded assets. The process
+runs on the host. Local file paths refer to the host.
+
+After installing the base worker, stage matching Linux binaries. Preview
+the changes before applying them. The following examples use a dedicated
+test profile. A profile name alone does not enable demo mode. Set
+`AURORA_DEMO=1` on that separate service before starting any demo test.
+
+```sh
+cargo build --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+python3 crates/cypher-headless/deploy/install_components.py --bin-dir target/debug --profile desktopdemo --desktop --assistant
+```
+
+Repeat with `--apply` to install. Use `--update-shared` when replacing
+shared executables after reviewing which profiles use them. For an existing
+desktop installation, `--assistant` adds the connector. Omit that flag
+on a fresh desktop install to leave it off. Use `--disable-assistant`
+to remove an opt-in and `--worker` to switch back to the lightweight
+service. Existing processes keep their permissions until restarted.
+After making changes, reload the user units with `systemctl --user daemon-reload`
+and restart the affected profile with `~/.local/bin/cypher-restart-viewer PROFILE`.
+
+For an MCP client, configure the command as `ssh` with arguments
+`-T`, `USER@HOST`, `~/.local/bin/cypher-host-mcp`, `PROFILE`.
+Configure SSH separately. Do not forward the viewer's loopback bridge.
+Each connector uses one profile. The supervisor owns login, restart and
+shutdown. Verify `viewer_status` before issuing commands, especially after
+a reconnect.
+
+- `viewer_windows` lists available window names. `viewer_window_open`
+  with `{"window":"settings"}` requests the native Preferences panel.
+  A visible browser controlling this profile can collect it for ten seconds.
+  A queued result does not guarantee that a browser was connected.
+- `viewer_preferences_get` lists current values and defaults. To edit,
+  supply one section and the observed values of exactly the keys to change.
+  For example, when movement reset is currently off, use
+  `{"section":"camera","expected":{"reset_on_movement":false},"changes":{"reset_on_movement":true}}`
+  with `viewer_preferences_set`. A mismatch requires a fresh read.
+- `viewer_routes` lists the names and point counts of explicitly saved
+  host copies. Pass `name` for one route. This never starts a walk.
+  Host copies belong to the signed-in avatar and profile. Saving a copy
+  or importing one is separate from the existing local Pathing library.
+
+### Browser windows and MCP actions
+
+Use the full assistant above. `viewer_windows` lists names and reports the
+display type. `viewer_window_open` accepts one name from the first column.
+On a hosted viewer, `queued` means one visible browser on the same profile
+and login has ten seconds to claim the request. A second request can return
+`busy`. The desktop returns `requested`. Neither result confirms rendering
+or grants access to widget contents, clicks or keystrokes.
+
+**Opening checklist.** All 22 names have a desktop handler, a hosted mapping
+and a browser mount. This is a source check. In the table, **Native** means
+Cypher draws the window body with egui. **Web** means browser controls use
+the hosted viewer. The last column lists separate MCP calls, subject to
+session permissions. **Open only** means the user operates that feature in
+the window. Partial coverage is described explicitly.
+
+| MCP window | Browser title and key | Body | MCP actions and limits |
+|---|---|---|---|
+| `inventory` | Viewer Inventory · `nativeInventory` | Native | `inventory_list_folder`, `inventory_search`, `inventory_item` and `inventory_permissions_get` inspect items. `inventory_move` and `items_wear` act independently of the browser selection. |
+| `settings` | Viewer Preferences · `nativePreferences` | Native | `viewer_preferences_get` and `viewer_preferences_set` cover selected keys in camera, graphics, layout, names, build and water. Read back after editing. |
+| `world_map` | World Map · `map` | Web | `world_location` and `inventory_landmark` locate destinations. `navigation_teleport` moves the avatar to known coordinates. No map tile or marker control. |
+| `minimap` | Mini-Map · `minimap` | Web | `world_nearby_avatars` and `world_nearby_objects` report observations. Zoom and orientation stay in the browser. |
+| `search` | Search · `search` | Web | `avatar_resolve` accepts an exact cached account name or resident ID. No directory search. |
+| `area_search` | Area Search · `area` | Web | `world_nearby_objects` lists loaded linksets. `build_object_get` inspects a prim you own and may modify. No full-region scan. |
+| `people` | People · `people` | Web | `world_nearby_avatars` gives anonymous observations. `navigation_message` can send an IM to a separately known ID. No friends list. |
+| `camera_position` | Camera Position · `cameraPosition` | Native | `camera_get`, `camera_shot`, `camera_preset` and `camera_reset` read and set the camera. |
+| `owned_land` | My Land · `ownedLand` | Native | `world_parcel` describes the current parcel only. No holdings list. |
+| `region_tracker` | Region Tracker · `regionTracker` | Native | Open only. No tracked region list or edits. |
+| `beacons` | Beacons · `beacons` | Native | Open only. |
+| `personal_lighting` | Personal Lighting · `lighting` | Native | Open only. |
+| `environment` | Environment · `environment` | Native | Open only. Graphics and water preferences do not select a sky or day cycle. |
+| `sound_explorer` | Sound Explorer · `soundExplorer` | Native | `world_audio_sources` lists recent sound activity without asset IDs or playback controls. |
+| `group_titles` | Group titles · `groupTitles` | Native | Open only. |
+| `omnifilter` | Omnifilter rules editor · `omniFilter` | Native | Open only. |
+| `asset_blacklist` | Asset Blacklist · `assetBlacklist` | Native | Open only. |
+| `avatar_render_settings` | Avatar Render Settings · `avatarRender` | Native | Open only. Global graphics preferences cannot set per-resident overrides. |
+| `bumps` | Bumps, pushes & hits · `bumps` | Native | Open only. Health changes in `navigation_events` do not identify collisions. |
+| `stream_title` | Now playing · `streamTitle` | Native | Open only. `world_media_sources` reports configured media, without the current title. |
+| `stream_title_history` | Recently played · `streamHistory` | Native | Open only. |
+| `director` | Director · `director` | Web | `camera_shot` and `camera_snapshot` frame and capture stills. No timeline, playback or recording control. |
+
+**Verification and priorities**
+
+1. Check delivery first. Compare [the window list](../folderstorm-mcp-bridge/src/protocol/preferences.rs)
+   with [both dispatch paths](../aurora-viewer/src/app/assistant_windows.rs)
+   and [browser claims](admin/app.js). Run [assistant demo](deploy/assistant_demo_smoke.py)
+   and [browser claims](deploy/window_smoke.py) against isolated fixtures.
+   Verify each visible title after claiming. A claim can succeed before a
+   panel fails to draw. [Panel smoke](deploy/panel_smoke.py) needs its
+   native demo peer to check actual egui output.
+2. Check actions separately against the [tool registry](../folderstorm-mcp-bridge/src/protocol.rs),
+   [tool schemas](../folderstorm-mcp-bridge/src/protocol) and
+   [hosted filter](../folderstorm-mcp/src/jsonrpc.rs). Read back the result
+   or poll the operation. Prioritize read access for directory search, land
+   holdings and tracking before adding edits. Preserve anonymity and
+   inventory permissions.
+3. Reconcile [hosted bodies](../aurora-viewer/src/app/host_panels.rs)
+   with [browser panels](admin/panels.js). Three additional native bodies
+   have no direct MCP opener. `follow` needs an active target and lease,
+   `hoverHeight` depends on avatar support, and `weather` opens through
+   Environment. Keep their prerequisites when adding named requests.
 
 ## SSH and MCP
 

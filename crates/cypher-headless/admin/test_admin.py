@@ -52,6 +52,92 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
             {"instance": "initial", "username": "Example", "password": self.secret},
         )
 
+    async def test_host_route_snapshots_are_private_and_never_execute(self):
+        self.worker.update(phase="in_world")
+        owner = "agni:example"
+
+        async def viewer(name, op, args=None):
+            if op == "route_owner":
+                self.assertEqual(args, {"instance": "initial"})
+                return owner
+            return await self.command(name, op, args)
+
+        self.enterContext(patch.object(server, "command", viewer))
+
+        async def call(action, **changes):
+            return await self.fleet.action(
+                "main", "routes", {"action": action, "instance": "initial", **changes}
+            )
+
+        first = await call("list")
+        self.assertEqual(first["routes"], [])
+        route = {
+            "name": "Home",
+            "points": [
+                {"region": "Demo", "position": [0, 255.99, 4096], "grid": [0, 65535]}
+            ],
+        }
+        current = await call("save", route=route, revision=first["revision"])
+        self.assertNotIn(owner, json.dumps(current))
+        self.assertNotIn(owner, json.dumps(self.fleet.state()))
+        self.assertEqual(current["routes"][0]["points"][0]["label"], "")
+        self.fleet = server.Fleet()
+        self.assertEqual(await call("list"), current)
+        with self.assertRaisesRegex(server.Refused, "changed"):
+            await call("delete", routeName="Home", revision=first["revision"])
+        with self.assertRaisesRegex(server.Refused, "Session changed"):
+            await call("list", instance="stale")
+
+        self.fleet.profiles["alt"] = {"desired": False}
+        other = await self.fleet.action(
+            "alt", "routes", {"action": "list", "instance": "initial"}
+        )
+        self.assertEqual(other, first)
+        owner = "agni:different"
+        self.assertEqual(await call("list"), first)
+        owner = "agni:example"
+        replaced = await call(
+            "save", route={**route, "name": "HOME"}, revision=current["revision"]
+        )
+        self.assertEqual(len(replaced["routes"]), 1)
+        deleted = await call("delete", routeName="HOME", revision=replaced["revision"])
+        self.assertEqual(deleted["routes"], [])
+        self.assertTrue(all(op == "status" for op, _ in self.calls))
+
+    async def test_host_route_validation(self):
+        point = {"region": "Example", "position": [0, 2.25, 4096], "grid": [1, 2]}
+        route = {"name": "Walk", "points": [point]}
+        for change in (
+            {"position": [False, 0, 1]},
+            {"position": [256, 0, 20]},
+            {"position": [1, 1, float("nan")]},
+            {"position": [0, 0, 4097]},
+            {"grid": [0, 65536]},
+            {"grid": [False, 0]},
+            {"grid": [0, 0, 0]},
+            {"label": "a" * 49},
+            {"region": " "},
+            {"region": "a" * 65},
+            {"region": "X\n"},
+            {"label": None},
+            {"op": "route"},
+        ):
+            with self.subTest(change=change), self.assertRaises(server.Refused):
+                server.validate_route({**route, "points": [{**point, **change}]})
+        for invalid in (
+            None,
+            {"name": ""},
+            {"name": "a" * 65, "points": [point]},
+            {**route, "points": [point] * 33},
+            {**route, "autostart": True},
+        ):
+            with self.assertRaises(server.Refused):
+                server.validate_route(invalid)
+        with self.assertRaisesRegex(server.Refused, "Connect an avatar"):
+            await self.fleet.action(
+                "main", "routes", {"action": "list", "instance": "initial"}
+            )
+
     async def test_im_does_not_expose_channel_commands(self):
         for text in ["/7private", " /-42 private", "// private", "/0 local"]:
             with self.assertRaisesRegex(server.Refused, "Nearby chat"):

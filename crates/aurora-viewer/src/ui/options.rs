@@ -2321,6 +2321,33 @@ pub fn phototools_section(
     r
 }
 
+/// Borrow the same rows as desktop Preferences, like Phototools does.
+/// The caller provides a separate, restricted draft and the permitted paths.
+/// There is deliberately no platform output, page reset or app action here.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_rows(ui: &mut egui::Ui, p: &Palette, s: &mut Settings, st: &mut OptionsUi, fields: &[&'static str]) -> bool {
+    let defaults = st.defaults.take().unwrap_or_else(|| Box::new(Settings::default()));
+    let mut result = OptionsResult::default();
+    let (page, tab) = (st.page, st.tab);
+    let title = page.tabs().get(tab).copied().unwrap_or_else(|| page.name());
+    let width = (super::widgets::scrolled_width(ui) - 6.0).max(0.0);
+    crate::ui::scroll_area::ScrollArea::both()
+        .id_salt(("hosted-options", page, tab))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(width);
+            let mut cx = Cx::new(ui, *p, s, &defaults, st, &mut result, Mode::Show, "");
+            cx.enter(page, tab);
+            cx.group(title, |cx| cx.borrow(page, tab, fields));
+            let changed = cx.changed;
+            drop(cx);
+            result.changed |= changed;
+        });
+    st.defaults = Some(defaults);
+    result.changed
+}
+
 /// Puts the rows of `page` (every page: `None`) back to their defaults.
 fn reset_rows(
     ui: &mut egui::Ui,

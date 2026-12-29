@@ -12,6 +12,7 @@ if [ -x "$runtime/bin/Xvfb" ]; then
     export LD_LIBRARY_PATH="$runtime/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 export CYPHER_DESKTOP_PROFILE="$1"
+export CYPHER_ROUTE_HOME="$HOME/.local/state/cypher-admin"
 export HOME="${STATE_DIRECTORY:?}"
 export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state"
 export XDG_CACHE_HOME="${CACHE_DIRECTORY:?}"
@@ -24,5 +25,11 @@ cd "$HOME"
 set --
 if [ "${AURORA_DEMO:-}" = 1 ]; then
     set -- --title "Test cypher-admin"
+fi
+# A private directory per worker prevents discovery of desktop or sibling profiles.
+if [ "${CYPHER_HOST_MCP:-0}" = 1 ]; then
+    export CYPHER_MCP_DISCOVERY="${XDG_RUNTIME_DIR:?}/cypher-$CYPHER_DESKTOP_PROFILE/assistant"
+    mkdir -p -m 700 "$CYPHER_MCP_DISCOVERY"
+    set -- "$@" --mcp-api
 fi
 exec xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" "$viewer" "$@"

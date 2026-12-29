@@ -4,11 +4,68 @@ Cypher uses a local stdio MCP server (`cypher-mcp`) that discovers the authentic
 
 See the [quick-start](QUICKSTART.md) for installation, Codex setup and basic usage, and [Tailslide help](TAILSLIDE.md) for offline LSL compilation.
 
+## Choose a connection
+
+Use separate names for each MCP connection. Opening Cypher Web in a browser leaves the selected MCP target unchanged.
+
+### Windows viewer on this computer
+
+Install **Cypher Viewer** with **Include local AI tools**, then open it from the Start menu. If setup did not register `cypher` and the name is unused, run the following in PowerShell.
+
+```powershell
+$sidecar = Join-Path $env:LOCALAPPDATA 'Programs\Cypher\cypher-mcp.exe'
+codex mcp add cypher -- $sidecar
+& $sidecar --diagnose
+```
+
+### Persistent desktop profile over SSH
+
+Enable this only for a trusted operator. The hosted viewer starts with autonomous assistant permissions. Calls can change inventory, world objects and uploaded assets. File paths refer to the host. Keep its viewer bridge private.
+
+On Debian, use the service account and the source tree matching the installed worker. The example assumes the worker, desktop dependencies and dashboard are already installed. Replace `main` consistently for another profile.
+
+```sh
+cargo build --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+installer=crates/cypher-headless/deploy/install_components.py
+python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant
+```
+
+Review the preview. If it calls for `--update-shared`, review the other profiles first and add that flag to the install command. The restart logs out the avatar. Check Cypher Web afterwards and sign back in if automatic login is off.
+
+```sh
+python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant --apply &&
+systemctl --user daemon-reload &&
+~/.local/bin/cypher-restart-viewer main
+```
+
+On the client computer, replace `cypher-host` with an SSH alias for the service account. Verify it works without a password prompt first. Register the connection under an unused name.
+
+```powershell
+ssh -T -o BatchMode=yes cypher-host true
+if ($LASTEXITCODE -ne 0) { throw 'Check your SSH configuration before continuing.' }
+codex mcp add cypher-host-main -- ssh -T -o BatchMode=yes cypher-host '~/.local/bin/cypher-host-mcp' main
+codex mcp list
+```
+
+For other MCP clients, use `ssh` as the stdio command with the same arguments. The supervisor owns login and shutdown. Hosted access is unavailable while RLVa is enabled. To remove the profile's opt-in, run `python3 crates/cypher-headless/deploy/install_components.py --profile main --disable-assistant --apply` on Debian and repeat the reload and restart steps.
+
+### Check the target before making changes
+
+Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {}` on the intended connection. Check the character when Read access permits, the login state and the matching `viewer_session`. Repeat after a reconnect. If the avatar is unexpected, stop and check the selected connection.
+
+| Connection | Distinguishing tools |
+| --- | --- |
+| Local `cypher` | `viewer_launch`, `viewer_select` and `lsl_compile` |
+| Hosted `cypher-host-main` | `viewer_routes` and `viewer_window_open` for one profile. A visible browser on that profile can collect window requests for ten seconds. |
+| Basic `cypher-headless main mcp` | Only `status`, `folders`, `chat`, `walk` and `stop`. Use `status` to check the session. |
+
 ## Capability groups
 
 | Area | Representative MCP tools |
 | --- | --- |
 | Viewer lifecycle and routing | `viewer_launch`, `viewer_status`, `viewer_list`, `viewer_select`, `viewer_shutdown` |
+| Native display | `viewer_windows`, `viewer_window_open`, `viewer_preferences_get`, `viewer_preferences_set` |
+| Persistent host | `viewer_routes` in hosted mode |
 | Inventory | `inventory_search`, `inventory_list_folder`, `inventory_get_many`, `inventory_create_item`, `inventory_create_folder`, `inventory_rename`, `inventory_move`, `inventory_copy`, `inventory_link`, `inventory_trash`, `inventory_restore` |
 | Batch work and operation receipts | `inventory_preview_batch_rename`, `inventory_preview_batch_move`, `inventory_execute_plan`, `assistant_operation_status`, `assistant_operation_cancel` |
 | Appearance | `outfits_list`, `outfit_wear`, `items_wear`, `items_take_off`, `worn_items`, `wait_for_bake` |
@@ -22,7 +79,7 @@ See the [quick-start](QUICKSTART.md) for installation, Codex setup and basic usa
 | Uploads | `inventory_upload_preview`, `inventory_upload_execute`, `inventory_upload_status`, `inventory_upload_cancel`, `inventory_upload_mesh_preview`, `inventory_upload_mesh_review`, `inventory_snapshot_upload` |
 | Session host | `host_characters`, `host_activate`, `host_background_mode`, `host_open_login`, `host_monitor`, `host_restart`, `host_logout`, `host_stop_managing` |
 
-The session-host tools require a compatible running session host. Standalone viewers support named saved-account launch, selection and concurrent calls without a session host. Remote avatar viewing is outside this interface.
+The `host_*` tools require the desktop session host. The Debian connector targets a single hosted viewer and excludes `host_*`, `viewer_launch`, `viewer_shutdown`, `viewer_dispatch`, `viewer_select` and `lsl_compile`. Use Cypher Web for the live viewport.
 
 ## Example tool calls
 
@@ -111,10 +168,10 @@ separates selected prims, then checks every original transform.
 
 - Use returned object and inventory UUIDs, because names can be duplicated. Read fresh revisions and snapshots before changes that require them.
 - For operations requiring a `client_request_id`, generate a new ID per intended operation. After an ambiguous result, consult the relevant status tool with the original ID rather than submitting the operation again. Rez, take, paid uploads and public actions have real effects.
-- If the viewer logs out or changes accounts, bound calls return `session_changed`. Call `viewer_status` again and inspect the new session before continuing. If several viewers are running, call `viewer_list` then use `viewer_select` with one `pid`, `profile` or `viewer_session` from its results.
+- If the viewer logs out or changes accounts, bound calls return `session_changed`. Call `viewer_status` again and inspect the new session before continuing. If several local viewers are running, call `viewer_list` then use `viewer_select` with one `pid`, `profile` or `viewer_session` from its results.
 - On an `unsupported` result, check the installed viewer and sidecar versions. Keep the executables from the same release together.
 
-## Multiple viewers
+## Multiple local viewers
 
 To open a specific saved account on the selected grid, call
 `viewer_launch` with `{"login_saved":true,"account":"Example Resident"}`.

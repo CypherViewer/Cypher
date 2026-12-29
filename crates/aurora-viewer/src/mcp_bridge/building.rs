@@ -236,7 +236,7 @@ fn texture_kind(texture: Uuid) -> &'static str {
 /// The prim's number of faces, as the Build window counts them
 /// (`BuildTool::num_faces` without a local mesh preview): the texture entry
 /// always holds the most a prim may have.
-fn face_count(world: &World, idx: usize) -> usize {
+pub(crate) fn face_count(world: &World, idx: usize) -> usize {
     let Some(o) = world.objects.get(idx) else { return 0 };
     let volume = o.visual_volume();
     let n = if volume.is_mesh() {
@@ -257,7 +257,7 @@ fn pbr(world: &World, idx: usize, face: u8) -> Option<Uuid> {
 
 /// What a read showed of the root `idx`, as a fingerprint: position,
 /// rotation, scale, flags, linked prims, faces, PBR materials.
-fn fingerprint(world: &World, idx: usize) -> u64 {
+pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
     let mut h = DefaultHasher::new();
     if let Some(o) = world.objects.get(idx) {
         for v in [o.position.to_array(), o.scale.to_array()] {
@@ -297,6 +297,71 @@ fn fingerprint(world: &World, idx: usize) -> u64 {
         o.extra.render_materials.hash(&mut h);
     }
     h.finish()
+}
+
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) use linksets::Topology;
+
+/// Hosted selection tokens have separate lifetimes, but use the same
+/// family validator, packet ordering and simulator receipt as MCP.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_link_plan(
+    world: &World,
+    root: &Target,
+    link: bool,
+    all: bool,
+    children: &[Target],
+    members: &HashMap<Uuid, Target>,
+) -> Result<(BuildCmd, Topology), ToolError> {
+    let (command, expected) = linksets::plan(world, root, link, all, children, &|id| {
+        members.get(&id).cloned().ok_or_else(|| stale("a member of the selection changed"))
+    })?;
+    match expected {
+        Expect::Linkset(topology) => Ok((command, topology)),
+        _ => Err(invalid("expected a linkset operation")),
+    }
+}
+
+/// Restricted subset of plan_surface. The hosted editor has the actual
+/// loaded mesh face count and never accepts a texture, material or asset ID.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_face_edit(world: &World, target: &Target, index: u8, count: usize, changes: &Value) -> Result<BuildCmd, ToolError> {
+    let args = known(changes, &["rgb", "alpha", "glow", "fullbright"])?;
+    let (face, mut entry) = Building::face(world, target, &Map::from_iter([("face".to_owned(), json!(index))]))?;
+    if args.is_empty() || count > face_count(world, target.idx) || usize::from(face) >= count || pbr(world, target.idx, face).is_some() {
+        return Err(not_allowed("select a loaded legacy face"));
+    }
+    let surface = entry.faces.get_mut(usize::from(face)).ok_or_else(|| invalid("invalid face"))?;
+    // Build's water occluder uses the gradient as a special-purpose
+    // diffuse. Leave all such faces to build/ui/texture.rs::is_hide_water.
+    if surface.texture == aurora_prim::te::WATER_EXCLUSION_TEXTURE {
+        return Err(not_allowed("this face uses a water exclusion texture"));
+    }
+    let mut color = surface.color;
+    if let Some(rgb) = args.get("rgb") {
+        let channels = serde_json::from_value::<[u8; 3]>(rgb.clone()).map_err(|_| invalid("expected three color bytes"))?;
+        color[..3].copy_from_slice(&channels.map(|n| f32::from(n) / 255.0));
+    }
+    if let Some(alpha) = number(args, "alpha", 0.0, 1.0)? {
+        color[3] = alpha;
+    }
+    Face {
+        color: Some(color),
+        glow: number(args, "glow", 0.0, 1.0)?,
+        fullbright: args
+            .get("fullbright")
+            .map(|v| v.as_bool().ok_or_else(|| invalid("expected a boolean")))
+            .transpose()?,
+        ..Face::default()
+    }
+    .apply(surface);
+    let prim = world.objects.get(target.idx).ok_or_else(|| stale("missing prim"))?;
+    Ok(BuildCmd::SetTextures {
+        handle: target.handle,
+        local_id: target.local_id,
+        media_url: prim.media_url.clone(),
+        texture_entry: aurora_prim::te::pack_texture_entry(&entry, count),
+    })
 }
 
 /// The answer of `build_object_get` for the root `idx`.

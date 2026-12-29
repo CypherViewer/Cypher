@@ -319,6 +319,8 @@ function createNativePanels(command, open, close) {
     open("follow");
   });
   const controls = {
+    nativeInventory: [340, 280],
+    nativePreferences: [720, 460],
     cameraPosition: [330, 216],
     ownedLand: [460, 240],
     groupTitles: [520, 320],
@@ -474,11 +476,23 @@ function createNativePanels(command, open, close) {
           open(frame.launch);
         if (
           frame.adjusted &&
-          (name === "cameraPosition" || name === "hoverHeight")
+          (name === "cameraPosition" ||
+            name === "hoverHeight" ||
+            name === "nativePreferences")
         ) {
           document.dispatchEvent(new Event("cypher-native-settings-changed"));
           document.dispatchEvent(new Event("cypher-viewer-refresh"));
         }
+        if (
+          name === "nativeInventory" &&
+          typeof frame.reveal === "string" &&
+          frame.reveal
+        )
+          document.dispatchEvent(
+            new CustomEvent("cypher-inventory-native", {
+              detail: { token: frame.reveal },
+            }),
+          );
         if ((name === "ownedLand" || name === "groupTitles") && frame.group)
           document.dispatchEvent(
             new CustomEvent("cypher-group-profile", {

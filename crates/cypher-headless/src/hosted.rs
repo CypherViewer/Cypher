@@ -248,6 +248,13 @@ impl Hosted {
                         v["agni"] = overlay["agni"].clone();
                     }
                     if method == "status" {
+                        if !restricted
+                            && self.worker.ready()
+                            && let Ok(offer) = dispatch("window_offer", &Value::Null)
+                            && offer.is_object()
+                        {
+                            v["window_offer"] = offer;
+                        }
                         v["desktop"] = true.into();
                         v["camera_input"] = true.into();
                         v["camera_keys"] = true.into();

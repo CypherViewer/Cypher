@@ -1,9 +1,15 @@
-// Waypoint sets are device-local. The worker only receives an explicitly
+// Waypoint sets default to this device. The worker only receives an explicitly
 // confirmed walk or teleport. Editing the preview never moves the avatar.
 function createPathing(command, notice) {
   const root = document.getElementById("pathing");
   root.innerHTML = `
 <div class="pathRow"><select id="pathSet" aria-label="Waypoint set"></select><button id="pathNew">New</button><button id="pathRename">Rename</button><button id="pathDelete">Delete</button></div>
+<details id="pathHost">
+  <summary>Host copies</summary>
+  <div class="pathRow"><select id="pathLibrary" aria-label="Host copy"></select><button id="pathImport">Copy to device</button><button id="pathRemove">Delete</button></div>
+  <div class="pathRow"><button id="pathSave">Save current to host</button><button id="pathRefresh">Refresh</button></div>
+  <small id="pathStorage" role="status"></small>
+</details>
 <div id="pathWalk" class="pathRow">
   <span id="pathProgress" role="status"></span>
   <button id="pathStart" disabled>Start…</button>
@@ -262,6 +268,141 @@ function createPathing(command, notice) {
   el("Stop").onclick = () => {
     if (visible && walk?.active && pending?.op !== "stop") run("stop");
   };
+  // Device sets never sync automatically. A host copy is a snapshot, scoped
+  // by the worker to the active avatar. Saving or loading never starts a walk.
+  const host = el("Host"),
+    library = el("Library");
+  let stored, reading;
+  const connected = () =>
+    session && ["in_world", "demo"].includes(status?.phase);
+  const currentCopy = () => stored?.routes[library.selectedIndex];
+  const validText = (s, limit) =>
+    typeof s === "string" &&
+    s.length <= limit &&
+    !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(s);
+  const named = (s) => validText(s, 64) && s.trim();
+  const hostSet = (s) =>
+    named(s?.name) &&
+    Object.keys(s).length === 2 &&
+    Array.isArray(s.points) &&
+    s.points.length > 0 &&
+    s.points.length <= 32 &&
+    s.points.every(
+      (p) =>
+        valid(p) &&
+        named(p.region) &&
+        Object.keys(p).every((k) =>
+          ["region", "position", "grid", "label"].includes(k),
+        ) &&
+        (p.grid === undefined || grid(p.grid)) &&
+        (p.label === undefined || validText(p.label, 48)),
+    );
+  function refreshStorage() {
+    const ready = connected() && !reading;
+    el("Refresh").disabled = !ready;
+    library.disabled =
+      el("Import").disabled =
+      el("Remove").disabled =
+        !ready || !currentCopy();
+    el("Save").disabled = !ready || !stored || !hostSet(sets[index]);
+    if (!connected())
+      el("Storage").textContent = "Connect an avatar to use host copies.";
+  }
+  function closeStorage() {
+    stored = reading = null;
+    host.open = false;
+    library.replaceChildren();
+    el("Storage").textContent = "";
+    refreshStorage();
+  }
+  async function requestCopies(action, changes = {}) {
+    if (!visible || !host.open || !connected() || reading) return;
+    const token = {};
+    reading = token;
+    refreshStorage();
+    el("Storage").textContent = "Working…";
+    try {
+      const result = await command("routes", {
+        action,
+        ...(action === "list" ? {} : { revision: stored.revision }),
+        ...changes,
+      });
+      if (reading !== token) return;
+      if (
+        !Array.isArray(result?.routes) ||
+        result.routes.length > 32 ||
+        !result.routes.every(hostSet) ||
+        typeof result.revision !== "string"
+      )
+        throw Error("Unexpected host response.");
+      stored = result;
+      library.replaceChildren(
+        ...stored.routes.map((s, i) => new Option(s.name, i)),
+      );
+      if (changes.route)
+        library.selectedIndex = stored.routes.findIndex(
+          (s) => s.name === changes.route.name,
+        );
+      el("Storage").textContent =
+        action === "save"
+          ? "Saved a copy on the host."
+          : action === "delete"
+            ? "Removed the host copy."
+            : stored.routes.length
+              ? "Copy a set to this device to edit or walk it."
+              : "No host copies. Save a set with 1–32 waypoints.";
+    } catch (err) {
+      if (reading !== token) return;
+      stored = null;
+      library.replaceChildren();
+      el("Storage").textContent = err.message || "Could not load host copies.";
+    } finally {
+      if (reading === token) {
+        reading = null;
+        refreshStorage();
+      }
+    }
+  }
+  host.ontoggle = () => (host.open ? requestCopies("list") : closeStorage());
+  el("Refresh").onclick = () => requestCopies("list");
+  el("Save").onclick = () => {
+    if (!stored || !hostSet(sets[index])) return;
+    const route = sets[index];
+    const replace = stored.routes.some((s) =>
+      same(s.name.trim(), route.name.trim()),
+    );
+    if (
+      confirm(
+        (replace ? "Replace the host copy of “" : "Save a copy of “") +
+          route.name +
+          "” on the host for this avatar?",
+      )
+    )
+      requestCopies("save", { route });
+  };
+  el("Import").onclick = () => {
+    const copy = currentCopy();
+    if (!copy || !visible || !host.open || reading || !connected()) return;
+    let name = copy.name;
+    if (sets.some((s) => same(name, s.name))) {
+      name = prompt("Choose a new name for the local copy", name)?.trim();
+      if (!name) return;
+      if (!named(name) || sets.some((s) => same(name, s.name))) {
+        el("Storage").textContent = "Choose a unique name up to 64 characters.";
+        return;
+      }
+    }
+    index = sets.push({ name, points: structuredClone(copy.points) }) - 1;
+    persist();
+    zoom = 1;
+    choose(points().length - 1);
+    el("Storage").textContent = "Copied to the local list.";
+  };
+  el("Remove").onclick = () => {
+    const copy = currentCopy();
+    if (copy && confirm("Delete only the host copy of “" + copy.name + "”?"))
+      requestCopies("delete", { routeName: copy.name });
+  };
   function persist() {
     try {
       localStorage.setItem(key, JSON.stringify(sets));
@@ -291,6 +432,7 @@ function createPathing(command, notice) {
     );
     el("Apply").disabled = row < 0;
     refreshWalk();
+    refreshStorage();
     const list = el("List");
     list.replaceChildren();
     if (!points().length)
@@ -654,6 +796,7 @@ function createPathing(command, notice) {
         if (confirmWalk.open) confirmWalk.close();
       }
       session = status?.instance;
+      if (switched || (host.open && (!visible || !connected()))) closeStorage();
       // Renders between polls reuse the previous profile. Keep a newer reply
       // from Start or Stop until the next worker snapshot arrives.
       if (switched || reported !== status?.route)

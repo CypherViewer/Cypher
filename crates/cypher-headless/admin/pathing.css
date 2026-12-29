@@ -84,6 +84,17 @@
   }
 }
 
+#pathHost summary {
+  cursor: pointer;
+  color: var(--green);
+}
+#pathHost .pathRow {
+  margin-block: 6px;
+  flex-wrap: wrap;
+}
+#pathHost #pathLibrary {
+  flex-basis: 140px;
+}
 #pathWalk {
   position: sticky;
   top: 0;

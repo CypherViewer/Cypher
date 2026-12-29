@@ -23,6 +23,7 @@ use aurora_net::{
 use cypher_headless::Hosted;
 use rayon::prelude::*;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -30,6 +31,29 @@ const STALE: &str = "Item unavailable or changed. Refresh Inventory.";
 const DENIED: &str = "The viewer cannot perform that action on this item.";
 const WAIT: Duration = Duration::from_secs(45);
 type Reply = Result<Value, &'static str>;
+
+/// The hosted picker and the web catalog both stop at the first protected
+/// or special ancestor. A disconnected or cyclic subtree is never personal.
+pub(super) fn catalog_parent(inv: &Inventory, protected: &HashSet<Uuid>, mut parent: Uuid) -> bool {
+    for _ in 0..48 {
+        if parent.is_nil() || protected.contains(&parent) {
+            return false;
+        }
+        if parent == inv.root {
+            return true;
+        }
+        let Some(folder) = inv.folders.get(&parent) else { return false };
+        if folder.library || folder.info.id != parent || !Hosted::inventory_parent(folder.info.type_default) {
+            return false;
+        }
+        parent = folder.info.parent;
+    }
+    false
+}
+
+pub(super) fn catalog_original(inv: &Inventory, protected: &HashSet<Uuid>, it: &InvItem) -> bool {
+    !it.id.is_nil() && owned_by(it, inv.owner) && !matches!(it.asset_type, 24 | 25) && !protected.contains(&it.id)
+}
 
 /// Compile the native smart rule once per request, never per row. All
 /// inputs are user-visible fields. Asset and creator IDs are not searchable.
@@ -463,10 +487,7 @@ impl App {
         let folders = &inv.folders;
         let protected = &prefs.protected;
         let eligible = |it: &InvItem| {
-            if it.id.is_nil()
-                || !owned_by(it, owner)
-                || matches!(it.asset_type, 24 | 25)
-                || protected.contains(&it.id)
+            if !catalog_original(inv, protected, it)
                 || (mode == "worn" && !worn.contains(&it.id))
                 || (cutoff > 0 && it.created_at < cutoff)
                 || (favorite && !(it.favorite_known && it.favorite))
@@ -477,31 +498,14 @@ impl App {
             {
                 return false;
             }
-            let mut parent = it.parent;
-            for _ in 0..48 {
-                if parent == root {
-                    return field != "folder"
-                        || !search.active()
-                        || if it.parent == root {
-                            search.matches("My Inventory")
-                        } else {
-                            folders.get(&it.parent).is_some_and(|f| search.matches(&f.info.name))
-                        };
-                }
-                let Some(f) = folders.get(&parent) else {
-                    return false;
-                };
-                if parent.is_nil()
-                    || f.library
-                    || !Hosted::inventory_parent(f.info.type_default)
-                    || protected.contains(&parent)
-                    || f.info.id != parent
-                {
-                    return false;
-                }
-                parent = f.info.parent;
-            }
-            false
+            catalog_parent(inv, protected, it.parent)
+                && (field != "folder"
+                    || !search.active()
+                    || if it.parent == root {
+                        search.matches("My Inventory")
+                    } else {
+                        folders.get(&it.parent).is_some_and(|f| search.matches(&f.info.name))
+                    })
         };
         let all = &inv.items;
         let row = |it: &InvItem| (it.name.to_lowercase(), it.id);
@@ -512,7 +516,14 @@ impl App {
         if !input["reveal"].is_null() && ((!exact && mode != "worn") || reveal.is_none_or(|v| v.is_empty() || v.len() > 128)) {
             return Err(STALE);
         }
-        let mut found: Vec<_> = if exact && input["source"] == "landmark" {
+        let mut found: Vec<_> = if exact && input["source"] == "native" {
+            let id = self
+                .host_panels
+                .inventory_original(self.hosted_scope().ok_or(STALE)?, reveal.ok_or(STALE)?)
+                .ok_or(STALE)?;
+            let it = all.get(&id).filter(|it| it.id == id && eligible(it)).ok_or(STALE)?;
+            vec![row(it)]
+        } else if exact && input["source"] == "landmark" {
             let id = self.hosted_place_original(reveal.ok_or(STALE)?)?;
             let it = all.get(&id).filter(|it| it.id == id && eligible(it)).ok_or(STALE)?;
             vec![row(it)]

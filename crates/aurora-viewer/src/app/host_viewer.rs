@@ -22,6 +22,7 @@ impl App {
         let mut save = false;
         match action {
             "state" => {}
+            "window_claim" => return self.claim_window(&args["target"]),
             "inspect_selection" => return self.inspect_hosted_selection(&args["target"]),
             "camera_views" | "camera_view" | "delete_camera_view" => {
                 // Camera Position saves into the viewer's library, which can

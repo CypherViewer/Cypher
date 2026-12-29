@@ -1,0 +1,13 @@
+#!/bin/sh
+# The SSH transport owns stdin/stdout. No new network listener or second login.
+set -eu
+umask 077
+[ "$#" -eq 1 ] || exit 2
+case "$1" in ""|*[!a-z0-9-]*) exit 2;; esac
+[ "${#1}" -le 32 ] || exit 2
+dir="${XDG_RUNTIME_DIR:?}/cypher-$1/assistant"
+if [ ! -d "$dir" ] || [ -L "$dir" ] || [ "$(stat -c %u:%a "$dir")" != "$(id -u):700" ]; then
+    echo "Hosted assistant unavailable for this profile." >&2
+    exit 1
+fi
+exec "$HOME/.local/bin/cypher-mcp" --hosted --discovery "$dir"

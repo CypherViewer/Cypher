@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 struct Args {
     diagnose: bool,
+    hosted: bool,
     pid: Option<u32>,
     /// `--profile`: that character's viewer only.
     profile: Option<String>,
@@ -33,7 +34,7 @@ impl Args {
 fn usage() -> String {
     format!(
         "cypher-mcp {}: {}'s local assistant (MCP over stdio)\n\n\
-         Usage: cypher-mcp [--profile NAME | --viewer-pid PID] [--discovery DIR]\n       \
+         Usage: cypher-mcp [--profile NAME | --viewer-pid PID] [--discovery DIR]\n       cypher-mcp --hosted --discovery DIR\n       \
          cypher-mcp --diagnose [--profile NAME | --viewer-pid PID] [--discovery DIR]\n\n\
          --profile NAME talks to that character's viewer only (main: the main profile); without it, with several\n\
          viewers running, the assistant chooses one with viewer_select.\n\
@@ -47,6 +48,7 @@ fn usage() -> String {
 fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut parsed = Args {
         diagnose: false,
+        hosted: false,
         pid: None,
         profile: None,
         discovery: None,
@@ -55,6 +57,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--diagnose" => parsed.diagnose = true,
+            "--hosted" => parsed.hosted = true,
             "--viewer-pid" => {
                 let value = args.next().ok_or("--viewer-pid needs a value")?;
                 parsed.pid = Some(value.parse().map_err(|_| format!("bad --viewer-pid: {value}"))?);
@@ -75,6 +78,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     if parsed.profile.is_some() && parsed.pid.is_some() {
         return Err("give --profile or --viewer-pid, not both".into());
     }
+    if parsed.hosted && (parsed.profile.is_some() || parsed.pid.is_some() || !parsed.discovery.as_ref().is_some_and(|d| d.is_absolute())) {
+        return Err("--hosted needs one absolute --discovery DIR and no viewer selectors".into());
+    }
     Ok(parsed)
 }
 
@@ -83,11 +89,16 @@ struct Live {
     viewer: Viewer,
     host: Host,
     launcher: launch::Launcher,
+    hosted: bool,
     scope: Scope,
     dir: Option<PathBuf>,
 }
 
 impl Backend for Live {
+    fn hosted(&self) -> bool {
+        self.hosted
+    }
+
     fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, ToolError> {
         match tool {
             "viewer_list" => self.viewer.list(),
@@ -136,6 +147,7 @@ fn main() {
         viewer: Viewer::scoped(dir.clone(), scope.clone()),
         host: Host::new(dir.clone()),
         launcher: launch::Launcher::default(),
+        hosted: args.hosted,
         scope,
         dir,
     });
@@ -173,6 +185,15 @@ mod tests {
         parse(list.iter().map(|s| s.to_string()))
     }
 
+    #[test]
+    fn hosted_requires_independent_directory() {
+        assert!(args(&["--hosted"]).is_err());
+        assert!(args(&["--hosted", "--discovery", "relative"]).is_err());
+        let here = std::env::current_dir().expect("working directory");
+        let dir = here.to_str().expect("path");
+        assert!(args(&["--hosted", "--discovery", dir]).expect("hosted mode").hosted);
+        assert!(args(&["--hosted", "--discovery", dir, "--profile", "main"]).is_err());
+    }
     #[test]
     fn arguments() {
         let a = args(&["--diagnose", "--viewer-pid", "12", "--discovery", "/tmp/x"]).expect("parsed");
