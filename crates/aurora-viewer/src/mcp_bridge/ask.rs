@@ -9,7 +9,7 @@ use crate::theme::Palette;
 use crate::ui::widgets;
 use aurora_i18n::tr;
 use egui::{RichText, Vec2};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The user's answer.
 enum Answer {
@@ -21,7 +21,7 @@ enum Answer {
 
 /// Draw the dialog of the oldest open request, if any.
 pub fn show(ctx: &egui::Context, p: &Palette) {
-    let Some(question) = super::with(|rt| rt.desk.question(Instant::now())) else {
+    let Some(question) = super::open_question() else {
         return;
     };
     let mut answer = None;

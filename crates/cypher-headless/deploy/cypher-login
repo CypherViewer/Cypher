@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Local interactive login for a running Cypher profile. No credentials on the command line."""
+import getpass
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 2 or not sys.stdin.isatty():
+    sys.exit("Run cypher-login PROFILE from a private interactive terminal.")
+worker = Path(__file__).resolve().with_name("cypher-headless")
+profile = sys.argv[1]
+response = subprocess.check_output([worker, profile, "status"])
+phase = json.loads(response)["result"]["phase"]
+if phase not in ("idle", "disconnected", "connection_lost", "credentials_required", "already_online", "login_failed", "mfa_required", "viewer_action_required"):
+    sys.exit("This profile is busy or in demo mode.")
+print("Second Life main grid. Login location is Last.")
+user = input("Avatar username: ").strip()
+password = getpass.getpass("Password: ")
+mfa = getpass.getpass("MFA code if required (otherwise Enter): ")
+request = json.dumps(dict(username=user, password=password, mfa=mfa)) + "\n"
+sys.exit(subprocess.run([worker, profile, "login"], text=True, input=request).returncode)

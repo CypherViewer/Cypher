@@ -194,6 +194,10 @@ impl Runtime {
     }
 }
 
+pub fn open_question() -> Option<desk::Question> {
+    with(|rt| rt.desk.question(Instant::now()))
+}
+
 fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> R {
     let mut guard = RUNTIME.lock().unwrap_or_else(PoisonError::into_inner);
     f(guard.get_or_insert_with(Runtime::default))
@@ -266,8 +270,8 @@ pub fn discovery_dir() -> std::path::PathBuf {
 /// (the bridge gives the name only while Read is Allow).
 fn identity(view: &View) -> folderstorm_mcp_bridge::server::Identity {
     folderstorm_mcp_bridge::server::Identity {
-        profile: None,
-        managed: false,
+        profile: crate::folderstorm_characters::profile::current().map(|p| p.shown().to_owned()),
+        managed: crate::folderstorm_characters::managed::connected(),
         character: view.logged_in().then(|| view.world.own_name()).filter(|n| !n.is_empty()),
     }
 }

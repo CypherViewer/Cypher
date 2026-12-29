@@ -1,0 +1,342 @@
+/* Overlay hit testing is confined to actual windows. Empty screen goes directly
+   to the world canvas, including when a camera window is open in fullscreen. */
+#windowLayer {
+  position: fixed;
+  inset: auto;
+  pointer-events: none;
+  z-index: 5;
+}
+#notice {
+  z-index: 12;
+  pointer-events: none;
+}
+#windowLayer .floater {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  color: var(--text);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--edge) 68%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--floater-opacity-inactive, 0.9)),
+    transparent
+  );
+  backdrop-filter: blur(var(--floater-blur, 14px));
+  box-shadow: 0 5px 18px #0005;
+  border-radius: var(--radius);
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+#windowLayer .floater.front {
+  background: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--floater-opacity, 0.97)),
+    transparent
+  );
+  border-color: var(--edge);
+  box-shadow: 0 6px 24px #0007;
+}
+.floaterTitle {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+  flex: none;
+  touch-action: none;
+  cursor: move;
+  user-select: none;
+  height: 36px;
+  padding: 4px 5px 4px 10px;
+  background: color-mix(in srgb, var(--bar) 65%, transparent);
+  color: var(--soft);
+}
+.front .floaterTitle {
+  color: var(--text);
+}
+.floaterTitle:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -3px;
+}
+.floaterTitle h2 {
+  font-size: 14px;
+  line-height: 1.3;
+  flex: 1;
+  padding: 0;
+  margin: 0 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: inherit;
+  font-weight: 600;
+}
+.floaterTitle svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+}
+.floaterTitle button {
+  min-width: 24px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 3px;
+  color: var(--soft);
+  background: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.floaterTitle button:hover,
+.floaterTitle button:focus-visible {
+  color: var(--text);
+  background: var(--raised);
+}
+.floaterTitle button[data-float="close"]:hover {
+  color: var(--bad);
+}
+.floater.collapsed :is([data-float="reset"], [data-float="maximize"]),
+.floater:is(.collapsed, .maximized) [data-resize] {
+  display: none;
+}
+.floater.maximized .floaterTitle {
+  cursor: default;
+}
+.floaterBody {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  zoom: var(--floater-scale, 1);
+  scrollbar-gutter: auto;
+  overflow-wrap: anywhere;
+}
+.floaterBody
+  > :is(#map, #miniMap, #inventory, #areaSearch, #searchPanel, #experiences) {
+  height: 100%;
+  margin: 0;
+}
+.floaterBody > #account {
+  padding: 10px 12px;
+}
+.floaterBody > #roster {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: none;
+  position: static;
+}
+.floaterBody #roster > .heading {
+  flex: none;
+}
+.floaterBody #profiles button {
+  min-height: 42px;
+}
+.floaterBody > #prefs {
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+}
+.floater [data-resize] {
+  position: absolute;
+  touch-action: none;
+  user-select: none;
+}
+.floater :is([data-resize="n"], [data-resize="s"]) {
+  height: 5px;
+  left: 9px;
+  right: 9px;
+  cursor: ns-resize;
+}
+.floater :is([data-resize="w"], [data-resize="e"]) {
+  width: 5px;
+  top: 9px;
+  bottom: 9px;
+  cursor: ew-resize;
+}
+.floater
+  :is(
+    [data-resize="nw"],
+    [data-resize="ne"],
+    [data-resize="sw"],
+    [data-resize="se"]
+  ) {
+  height: 11px;
+  width: 11px;
+}
+.floater :is([data-resize="nw"], [data-resize="se"]) {
+  cursor: nwse-resize;
+}
+.floater :is([data-resize="ne"], [data-resize="sw"]) {
+  cursor: nesw-resize;
+}
+.floater [data-resize^="n"] {
+  top: 0;
+}
+.floater [data-resize^="s"] {
+  bottom: 0;
+}
+.floater [data-resize$="w"] {
+  left: 0;
+}
+.floater [data-resize$="e"] {
+  right: 0;
+}
+.floater [data-resize="se"] {
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--edge) 45% 55%,
+    transparent 55% 66%,
+    var(--edge) 66% 76%,
+    transparent 76%
+  );
+}
+.floaterBody #drive {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 9px;
+  background: none;
+}
+.floaterBody #drive button {
+  padding: 4px;
+  min-height: 32px;
+}
+.floaterBody #drive [data-drive="stop"] {
+  grid-column: span 2;
+}
+.floaterBody #movement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 4px 8px 9px;
+  background: none;
+  overflow: visible;
+  max-height: none;
+}
+.floaterBody #movement .pad,
+.floaterBody #movement > label {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.floaterBody #movement #travelControls {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  width: 100%;
+}
+.floaterBody #movement #travelControls button {
+  flex: none;
+  min-height: 28px;
+  padding: 4px 6px;
+}
+.floaterBody #cameraTools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  min-height: 100%;
+  padding: 6px;
+}
+.floaterBody #cameraLens button {
+  width: 42px;
+  height: 34px;
+}
+body.worldActive :is(#identity > *, #tabs, #quickChat) {
+  background: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--island-opacity, 0.95)),
+    transparent
+  );
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .floaterTitle {
+    padding-inline: 8px 3px;
+    gap: 1px;
+  }
+  .floaterTitle button {
+    width: 32px;
+    min-height: 30px;
+  }
+}
+@media (pointer: coarse) {
+  /* The top and right resize gutters otherwise cover part of Close. */
+  .floaterTitle {
+    padding-right: 6px;
+  }
+  .floaterTitle button {
+    min-width: 32px;
+    height: 32px;
+  }
+  .floater [data-resize^="n"] {
+    top: -3px;
+  }
+  .floater [data-resize="e"] {
+    top: 36px;
+  }
+}
+@media (max-width: 700px) {
+  .floater [data-resize="se"] {
+    width: 16px;
+    height: 16px;
+  }
+  .floaterBody #movement button {
+    font-size: 12px;
+  }
+  .floaterBody #drive button {
+    font-size: 12px;
+    min-height: 36px;
+  }
+}
+
+#titleMenu {
+  pointer-events: auto;
+  max-height: 100dvh;
+  max-width: 100vw;
+  overflow: auto;
+  min-width: min(208px, 100vw);
+  box-shadow: 0 6px 16px #0006;
+}
+#titleMenu :is(svg, input) {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+}
+#titleMenu :is(label, summary) {
+  margin: 0;
+  border-radius: var(--radius);
+  color: var(--text);
+}
+#titleMenu summary::after {
+  content: "›";
+  margin-left: auto;
+}
+#titleMenu details[open] summary::after {
+  transform: rotate(90deg);
+}
+#titleMenu details[open] {
+  background: var(--bar);
+}
+#titleMenu label {
+  padding-left: 18px;
+}

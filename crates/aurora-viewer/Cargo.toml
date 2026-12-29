@@ -7,6 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+folderstorm-session = { path = "../folderstorm-session" }
 folderstorm-brand = { path = "../folderstorm-brand" }
 folderstorm-mcp-bridge = { path = "../folderstorm-mcp-bridge" }
 aurora-mesh = { path = "../aurora-mesh" }
@@ -173,6 +174,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CATransaction"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+cypher-headless = { path = "../cypher-headless", optional = true }
 # The freedesktop notification service (system_notify.rs), over the session
 # bus; already in the tree through keyring's Secret Service store
 zbus = "5.19.0"
@@ -216,9 +218,7 @@ async-io = "2.6.0"
 futures-lite = "2.6.1"
 
 [features]
-# The Khronos OpenXR loader built into the exe (needs CMake): the published
-# Windows viewer (release.yml); local builds load the runtime's loader.
-xr-static-loader = ["aurora-render/xr-static-loader"]
+cypher-host = ["dep:cypher-headless"]
 # NVIDIA DLSS (aurora-render dlss.rs), from files the user installs (Linux,
 # Windows x86-64); off by default (docs/DLSS.md)
 dlss = ["aurora-render/dlss"]

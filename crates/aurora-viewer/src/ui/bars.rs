@@ -85,7 +85,6 @@ pub enum BarAction {
     /// The wolf menu's Vehicles entry (`ui::vehicle_hud::submenu`).
     VehicleHud(crate::vehicle_hud::Action),
     ToggleAddressBar,
-    VrView(crate::camera::VrView),
     IkEdit,
     Poser,
     /// Build › Edit particles (Object.EditParticles).
@@ -1146,30 +1145,6 @@ fn window_entry(ui: &mut egui::Ui, p: &Palette, panels: &mut Panels, action: &mu
     command_entry(ui, p, panels, action, id, Some(open));
 }
 
-/// World > VR view: the choices of the toolbar button's own menu.
-fn vr_view_menu(ui: &mut egui::Ui, p: &Palette, action: &mut BarAction) {
-    use crate::camera::VrView;
-    let Some(command) = super::toolbar::command("vr_view").filter(|command| command.ready) else {
-        return;
-    };
-    menu::command(ui, p, command.id).submenu(command.icon, command.label(), true, |ui| {
-        for (key, icon, mode, label) in [
-            (
-                "vr-first-person",
-                "eye-filled",
-                VrView::FirstPerson,
-                aurora_i18n::tr!("ui-options-camera-vr-view-first-person"),
-            ),
-            ("vr-avatar", "user-filled", VrView::Avatar, aurora_i18n::tr!("vr-mode-avatar")),
-            ("vr-flycam", "video-filled", VrView::Flycam, aurora_i18n::tr!("vr-mode-flycam")),
-        ] {
-            if menu::command(ui, p, key).item(icon, label) {
-                *action = BarAction::VrView(mode);
-            }
-        }
-    });
-}
-
 /// Viewer menus: the submenus of the wolf menu button of the navigation bar
 /// (without "Advanced" unless `advanced`). An entry carries the icon its
 /// function has in the bottom toolbar and in the world menus.
@@ -1820,7 +1795,6 @@ fn main_menus(ui: &mut egui::Ui, p: &Palette, panels: &mut Panels, st: &StatusIn
         if menu::command(ui, p, "ui-bars-reset-camera-esc").item("camera-filled", aurora_i18n::tr!("ui-bars-reset-camera-esc")) {
             *action = BarAction::ResetCamera;
         }
-        vr_view_menu(ui, p, action);
         let photo = crate::keybinds::chord_label("KeyS", true, false, true);
         if menu::command(ui, p, "photo-title").item_keys("photo-filled", aurora_i18n::tr!("photo-title"), &photo) {
             *action = BarAction::PhotoWindow;
@@ -2051,6 +2025,7 @@ fn main_menus(ui: &mut egui::Ui, p: &Palette, panels: &mut Panels, st: &StatusIn
         if menu::command(ui, p, "bug-title").item("bug-filled", aurora_i18n::tr!("bug-title")) {
             *action = BarAction::ReportBug;
         }
+        crate::folderstorm::gpu_diag::help_menu_item(ui, p);
         if menu::command(ui, p, "report-abuse-title").item("flag-filled", aurora_i18n::tr!("report-abuse-title")) {
             *action = BarAction::ReportAbuse;
         }
@@ -4366,10 +4341,6 @@ fn toolbar_row_dyn(
             toolbar.interface_hidden
         } else if b.command == "RFO" {
             toolbar.friends_only_active
-        } else if b.command == "vr_view" {
-            ui.ctx()
-                .data(|data| data.get_temp::<bool>(egui::Id::unique("vr-active")))
-                .unwrap_or(false)
         } else if let Some(lit) = toolbar.shown.lit(&b.command) {
             lit
         } else {
@@ -4564,27 +4535,6 @@ fn toolbar_row_dyn(
             if let Some(a) = fav {
                 *action = BarAction::Favorite(a);
             }
-            continue;
-        }
-        if b.command == "vr_view" {
-            use crate::camera::VrView;
-            menu::dropdown_placed(
-                &response,
-                p,
-                egui::PopupCloseBehavior::CloseOnClickOutside,
-                Some((egui::RectAlign::TOP, 7.0)),
-                |ui| {
-                    for (mode, label) in [
-                        (VrView::FirstPerson, aurora_i18n::tr!("ui-options-camera-vr-view-first-person")),
-                        (VrView::Avatar, aurora_i18n::tr!("vr-mode-avatar")),
-                        (VrView::Flycam, aurora_i18n::tr!("vr-mode-flycam")),
-                    ] {
-                        if menu::item(ui, p, "", label) {
-                            *action = BarAction::VrView(mode);
-                        }
-                    }
-                },
-            );
             continue;
         }
         if b.command == "ao" {

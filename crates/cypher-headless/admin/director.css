@@ -1,0 +1,199 @@
+/* Cypher ui/director.rs uses a narrow floating editor and a separate
+   transport strip. On a phone, keep the transport above the bottom dock. */
+:is(#directorTools, #photoTools) {
+  min-width: 0;
+  padding: 7px 10px 10px;
+  font-size: 12px;
+  color: var(--text);
+}
+:is(#directorTools, #photoTools) h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 10px 0 5px;
+}
+:is(#directorTools, #photoTools) p {
+  margin: 5px 0;
+  font-size: 12px;
+  color: var(--soft);
+  line-height: 1.4;
+}
+:is(#directorTools, #photoTools) p:empty {
+  display: none;
+}
+:is(#directorTools, #photoTools) label,
+.filmRow,
+.filmTabs,
+#directorTimeline label {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  min-height: 27px;
+  margin: 3px 0;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text);
+}
+:is(#directorTools, #photoTools) label:has(select, input[type="number"]) {
+  justify-content: space-between;
+}
+:is(#directorTools, #photoTools, #directorTimeline) :is(button, input, select),
+.filmSave {
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  margin: 0;
+  font-weight: 400;
+  font-size: 12px;
+}
+:is(#directorTools, #photoTools) :is(select, input[type="number"]) {
+  width: min(174px, 65%);
+}
+:is(#directorTools, #photoTools) select {
+  text-overflow: ellipsis;
+}
+:is(#directorTools, #photoTools, #directorTimeline) input[type="checkbox"] {
+  min-height: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--green);
+}
+:is(#directorTools, #photoTools, #directorTimeline) input[type="range"] {
+  padding: 0;
+  flex: 1;
+  min-width: 52px;
+  accent-color: var(--green);
+}
+#directorTools .filmRange {
+  flex-wrap: nowrap;
+}
+.filmRange span {
+  width: 108px;
+}
+.filmRange output {
+  min-width: 44px;
+  text-align: right;
+}
+.filmTabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 3px;
+  background: var(--panel);
+  padding: 3px;
+  border-radius: var(--radius);
+}
+.filmTabs button {
+  flex: 1;
+}
+:is(#directorTools, #photoTools) button[aria-pressed="true"] {
+  background: var(--dark);
+  color: var(--text);
+}
+#filmFooter {
+  position: sticky;
+  bottom: 0;
+  padding: 5px 0;
+  background: var(--panel);
+  margin-top: 5px;
+}
+#filmFooter button {
+  min-width: 84px;
+}
+#directorTimeline {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1100px, calc(100vw - 16px));
+  padding: 6px 8px;
+  gap: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  box-shadow: 0 3px 9px color-mix(in srgb, var(--ink) 55%, transparent);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  backdrop-filter: blur(var(--floater-blur, 14px));
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+#directorTimeline output {
+  font-variant-numeric: tabular-nums;
+  min-width: 104px;
+  text-align: center;
+}
+#filmTrack {
+  flex: 1 1 148px;
+  position: relative;
+  margin-inline: 7px;
+}
+#filmKeys {
+  position: relative;
+  height: 16px;
+  margin: 0 7px;
+}
+#directorTimeline #filmKeys button {
+  display: block;
+  position: absolute;
+  padding: 0;
+  min-height: 0;
+  width: 11px;
+  height: 11px;
+  top: 3px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--soft);
+  touch-action: none;
+  cursor: ew-resize;
+  border-radius: 0;
+}
+#directorTimeline #filmKeys button.active {
+  background: var(--green);
+}
+#directorTimeline #filmScrub {
+  display: block;
+  width: 100%;
+  min-height: 16px;
+}
+#filmReview video {
+  width: 100%;
+  max-height: 216px;
+  background: var(--ink);
+}
+.filmSave {
+  color: var(--green);
+  text-decoration: underline;
+}
+#photoFrame {
+  height: 188px;
+  background: var(--ink);
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: var(--radius);
+}
+#photoPreview {
+  max-height: 180px;
+  width: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+#photoSize {
+  margin-right: auto;
+  color: var(--soft);
+}
+@media (max-width: 630px) {
+  #filmTrack {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #directorTimeline {
+    gap: 3px;
+  }
+  #directorTimeline output {
+    margin-left: auto;
+  }
+  #window-director {
+    max-height: calc(100dvh - 210px);
+  }
+}

@@ -517,6 +517,7 @@ fn interface_sounds(cx: &mut Cx) {
             }
         });
     });
+    super::folderstorm_alerts::group(cx);
 }
 
 fn voice(cx: &mut Cx) {

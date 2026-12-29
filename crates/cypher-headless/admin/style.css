@@ -1,0 +1,2225 @@
+/* Cypher desktop skin. Values follow aurora-viewer/src/theme.rs. */
+:root {
+  color-scheme: dark;
+  --page: #030c07;
+  --card: #18261ef2;
+  --panel: #202a24;
+  --bar: #161f19;
+  --field: #111a14;
+  --raised: #30423a;
+  --text: #e1f3e7;
+  --soft: #a2b9ab;
+  --muted: #657e8b;
+  --dark: #126b39;
+  --accent: #32c96a;
+  --ink: #08140d;
+  --green: #86f5a7;
+  --bad: #f87171;
+  --edge: #3c5348;
+  --radius: 5px;
+  --gradient: linear-gradient(90deg, var(--dark), var(--accent), var(--green));
+}
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raised) var(--field);
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  color: var(--text);
+  font:
+    14px/1.35 "Segoe UI",
+    Arial,
+    sans-serif;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    #10311e 0%,
+    #07180d 38%,
+    #040c07 76%
+  );
+  background-attachment: fixed;
+}
+#rain {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.88;
+}
+body:has(#welcome[hidden]) #rain {
+  opacity: 0.5;
+}
+main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+}
+.heading,
+.row,
+strong,
+#tools,
+footer,
+footer > div,
+footer a,
+.cardGrid,
+.cardLocation,
+.glass small,
+.open,
+.badge,
+button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.heading,
+.row {
+  flex-wrap: wrap;
+}
+.heading {
+  justify-content: space-between;
+}
+p,
+small,
+label,
+details {
+  color: var(--soft);
+}
+p,
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+p {
+  margin: 10px 0 14px;
+}
+p:empty {
+  display: none;
+}
+h1,
+h2,
+h3 {
+  font-weight: 500;
+}
+h1 {
+  font-size: 20px;
+}
+h2 {
+  font-size: 17px;
+}
+h3 {
+  font-size: 15px;
+}
+button,
+footer a,
+input,
+select {
+  font: inherit;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 6px 12px;
+  max-width: 100%;
+  min-height: 32px;
+  background: var(--raised);
+}
+button,
+footer a {
+  justify-content: center;
+  cursor: pointer;
+  font-weight: 500;
+  transition:
+    filter 0.15s,
+    background-color 0.15s;
+}
+button:hover:not(:disabled),
+footer a:hover {
+  filter: brightness(1.16);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+label {
+  font-size: 13px;
+}
+form label {
+  display: block;
+  margin: 12px 0;
+}
+input,
+select {
+  width: 100%;
+  display: block;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 14px;
+  margin-top: 5px;
+  background: var(--field);
+  padding: 5px 8px;
+}
+summary {
+  font-size: 14px;
+  cursor: pointer;
+}
+summary:hover {
+  color: var(--text);
+}
+.danger,
+#issue,
+#phase.error {
+  color: var(--bad);
+}
+.primary,
+.open {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+svg:where(:not(#stats svg)) {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+dialog,
+.glass {
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: linear-gradient(160deg, #1b3226f2, #132119f2);
+  box-shadow: 0 8px 28px #0003;
+  backdrop-filter: blur(8px);
+}
+dialog {
+  width: min(380px, 92%);
+  padding: 20px;
+}
+dialog::backdrop {
+  background: #020d07cc;
+}
+#notice {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--raised);
+  padding: 12px 16px;
+  box-shadow: 0 6px 24px #0006;
+  border-radius: 3px;
+  max-width: min(440px, 94%);
+  text-align: center;
+  z-index: 6;
+}
+#tools,
+footer {
+  padding: 20px 25px;
+}
+#tools {
+  justify-content: flex-end;
+}
+#tools small {
+  margin-right: 6px;
+}
+#tools #link {
+  max-width: 40vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#tools button,
+footer button,
+footer a {
+  min-height: 30px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+#tools #about {
+  padding: 7px;
+  width: 30px;
+}
+#appTitle {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+#appTitle img {
+  width: 25px;
+  height: 25px;
+}
+body.managing #appTitle,
+body:has(#prefs:not([hidden])) #appTitle {
+  display: flex;
+  margin-right: auto;
+}
+footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+footer a {
+  text-decoration: none;
+}
+footer .report {
+  background: #ddc237;
+  color: #10170f;
+}
+body.managing #tools,
+body.managing footer {
+  padding: 7px 14px;
+  background: var(--bar);
+}
+body.managing footer {
+  justify-content: flex-end;
+}
+body.managing footer > div:first-child {
+  display: none;
+}
+body.managing #tools > button,
+body.managing footer button {
+  background: transparent;
+}
+body.managing #tools > button:hover,
+body.managing footer button:hover {
+  background: var(--raised);
+}
+#gate button {
+  width: 100%;
+}
+#welcome button {
+  min-height: 36px;
+  padding: 8px 16px;
+}
+#welcome #prev,
+#welcome #next {
+  padding: 8px;
+}
+#gate:before,
+article:before {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 2;
+  background: linear-gradient(90deg, var(--accent), var(--green));
+}
+#welcome {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0 7.5vh;
+}
+#brand {
+  margin-bottom: 24px;
+  font-size: 29px;
+  line-height: 1.24;
+  font-weight: 400;
+  text-shadow: 0 1px 6px #041209;
+}
+#brand img {
+  display: block;
+  width: 65px;
+  height: 65px;
+  object-fit: contain;
+  margin: 0 auto 3px;
+}
+#brand small {
+  display: block;
+  font-size: 14px;
+  color: var(--green);
+  margin-top: 4px;
+}
+#gate {
+  position: relative;
+  width: min(360px, 92%);
+  padding: 22px 24px;
+  margin: 0;
+}
+#gate h2,
+.glass h2 {
+  font-size: 17px;
+  font-weight: 400;
+}
+#gate .badge {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 10px;
+}
+#gate label,
+#gate details {
+  text-align: left;
+}
+input,
+select {
+  background: var(--field);
+  border-radius: 4px;
+  font-size: 15px;
+}
+#gate details {
+  margin-top: 16px;
+}
+#gate summary {
+  font-size: 13px;
+  text-align: center;
+}
+.primary,
+.open {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+#accounts {
+  width: 100%;
+}
+.shelf {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+#prev,
+#next {
+  width: 32px;
+  padding: 8px;
+}
+#cards {
+  display: flex;
+  overflow-x: auto;
+  gap: 16px;
+  max-width: min(828px, calc(100% - 80px));
+  padding: 3px 2px;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+}
+#accounts > .row {
+  margin-top: 15px;
+  justify-content: center;
+}
+article.glass {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 264px;
+  max-width: 100%;
+  padding: 30px 16px 16px;
+  scroll-snap-align: center;
+  overflow: hidden;
+  background: linear-gradient(150deg, #1a3827dc, #142218f0);
+  cursor: pointer;
+  transition:
+    border-color 0.18s,
+    box-shadow 0.18s;
+}
+article:not(.active):before {
+  opacity: 0.36;
+}
+article.active,
+article:hover {
+  border-color: #5c806d;
+  box-shadow: 0 0 23px #32c96a26;
+}
+article.active .badge,
+article:hover .badge {
+  border-color: var(--accent);
+}
+article:not(.active):not(:hover) .open {
+  background: var(--raised);
+  color: var(--text);
+}
+.cover {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 148px;
+  z-index: -1;
+  background: linear-gradient(155deg, #afffc7, #86f5a7 40%, #126b39);
+  mask-image: linear-gradient(black 42%, #0009 66%, #0003 86%, transparent);
+}
+.cover:not(:has(img:not([hidden]))):after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 16% 125%, #102419 0 31%, transparent 32%),
+    radial-gradient(ellipse at 85% 118%, #152d20 0 40%, transparent 41%);
+}
+.cover img,
+.badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.badge {
+  width: 78px;
+  height: 78px;
+  margin: 0 auto 5px;
+  background: var(--field);
+  color: #87c99e;
+  justify-content: center;
+  border: 2px solid #2c4535;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.badge svg[aria-hidden] {
+  width: 54px;
+  height: 54px;
+}
+.badge:has(img:not([hidden])) svg {
+  display: none;
+}
+article h2,
+article small span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+article small {
+  font-size: 12px;
+  height: 19px;
+  justify-content: center;
+  gap: 3px;
+  color: var(--soft);
+}
+.cardGrid,
+.cardLocation {
+  height: 26px;
+  border-radius: 4px;
+  background: var(--raised);
+  padding: 0 10px;
+  text-align: left;
+}
+.cardGrid {
+  margin: 30px 0 4px;
+}
+.open {
+  margin-top: 16px;
+  width: 100%;
+}
+dialog h2 {
+  margin-bottom: 14px;
+}
+#intro {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  background: #030c07;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+#intro canvas {
+  width: min(100%, 640px);
+  height: auto;
+  mix-blend-mode: screen;
+}
+#intro p {
+  color: var(--green);
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes dissolve {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+body:not(.reduced)
+  :is(#welcome, #gate, #accounts, #panel, dialog[open], #intro) {
+  animation: appear 0.32s ease-out;
+}
+body:not(.reduced) #intro.done {
+  animation: dissolve 0.28s ease-out forwards;
+}
+.reduced * {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (max-width: 700px) {
+  #tools,
+  footer {
+    padding: 12px;
+  }
+  footer {
+    justify-content: center;
+  }
+  #tools button,
+  footer button,
+  footer a {
+    min-height: 38px;
+  }
+  #cards {
+    max-width: min(268px, calc(100vw - 76px));
+  }
+  #brand {
+    font-size: 25px;
+    margin-bottom: 16px;
+  }
+  #brand img {
+    width: 54px;
+    height: 54px;
+  }
+  #accounts > .row {
+    gap: 6px;
+  }
+  #accounts > .row button {
+    padding: 10px;
+    font-size: 13px;
+  }
+  #accounts > .row button,
+  .open,
+  #pair button {
+    min-height: 42px;
+  }
+
+  #welcome {
+    padding-bottom: 20px;
+  }
+  input {
+    font-size: 16px;
+  }
+}
+
+#tailscale {
+  margin-top: 18px;
+  min-height: 42px;
+}
+#gate details p {
+  margin-top: 16px;
+}
+
+#profiles button {
+  background: none;
+  text-align: left;
+  justify-content: start;
+  padding: 9px;
+  gap: 10px;
+  min-width: 0;
+}
+#profiles button:hover {
+  background: var(--raised);
+}
+#profiles button.selected {
+  background: var(--raised);
+  box-shadow: inset 2px 0 var(--accent);
+}
+#profiles .badge {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  margin: 0;
+  border-radius: 4px;
+  border: 0;
+}
+#profiles .badge svg {
+  width: 26px;
+  height: 26px;
+}
+#profiles button > span:last-child {
+  min-width: 0;
+}
+#profiles button > span:last-child > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#profiles small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+#profiles small:before,
+#phase:before {
+  display: inline-block;
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  background: var(--muted);
+  border-radius: 50%;
+}
+#profiles .online small:before,
+#phase.online:before {
+  background: var(--accent);
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  padding: 10px;
+  width: min(254px, 84vw);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  box-shadow: 0 6px 20px #0007;
+  border-radius: 3px;
+}
+.menu p {
+  font-size: 12px;
+  margin: 5px 8px;
+}
+#actions {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+}
+#actions button {
+  justify-content: flex-start;
+  background: none;
+  padding: 6px 8px;
+}
+#actions button:hover {
+  background: var(--raised);
+}
+#fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+#fields label {
+  margin-bottom: 0;
+}
+#placePreview {
+  position: relative;
+  isolation: isolate;
+  background: var(--field);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 20px;
+  border-radius: 3px;
+  min-height: 334px;
+  overflow: hidden;
+}
+#placePreview .cover {
+  height: 100%;
+  mask-image: linear-gradient(black 15%, #0007 53%, transparent 87%);
+  background: linear-gradient(170deg, #afffc7, #58d680 38%, var(--dark) 75%);
+}
+#placePreview .cover:not(:has(img:not([hidden]))):after {
+  background:
+    radial-gradient(ellipse at 15% 120%, var(--field) 0 32%, transparent 32.5%),
+    radial-gradient(ellipse at 77% 115%, #152d20 0 46%, transparent 46.5%),
+    radial-gradient(ellipse at 22% 104%, #235436 0 44%, transparent 44.5%);
+}
+#placeIdentity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+#placeIdentity .badge {
+  margin: 0;
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  border: 1px solid var(--edge);
+}
+#placeIdentity .badge svg {
+  width: 37px;
+  height: 37px;
+}
+#placeIdentity > div {
+  min-width: 0;
+}
+#placeIdentity h2 {
+  font-size: 21px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+#coords {
+  margin: 3px 0 0;
+  font-size: 14px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+#placePreview button {
+  min-height: 35px;
+}
+#accountOptions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 14px;
+}
+#accountOptions summary {
+  padding: 7px 0;
+}
+#accountOptions summary::marker,
+#diagnostics summary::marker {
+  color: var(--green);
+}
+#pictures input {
+  font-size: 13px;
+}
+#events {
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--field);
+  border-radius: 3px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+#events {
+  max-height: 220px;
+}
+#events div {
+  display: grid;
+  grid-template-columns: 85px 1fr;
+  gap: 8px;
+  padding: 3px 0;
+}
+#events small {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+#prefs {
+  padding: 20px;
+  width: min(890px, 94%);
+  margin: 14px auto;
+  background: var(--panel);
+}
+#prefs h2 {
+  margin: 16px 0 10px;
+  font-weight: 500;
+}
+#prefs label {
+  display: block;
+  margin: 10px 0;
+}
+#prefs input[type="checkbox"] {
+  display: inline-block;
+  width: 16px;
+  min-height: 16px;
+  vertical-align: middle;
+  margin: 0 5px 0 0;
+  accent-color: var(--accent);
+}
+#prefs p,
+#prefs details {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.prefGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 36px;
+}
+#diagnostics {
+  margin: 16px 0 4px;
+}
+#stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 10px 0;
+}
+#stats section {
+  background: var(--field);
+  padding: 10px;
+  border-radius: 3px;
+}
+#stats b {
+  display: block;
+  color: var(--green);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+#stats svg {
+  width: 90%;
+  height: 17px;
+  display: block;
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.5;
+}
+#estimate {
+  font-size: 13px;
+}
+/* The client surrounds the scene. Drawers and controls take their own space
+   so the avatar's view and its pointer coordinates stay unobstructed. */
+body.inViewer {
+  height: 100dvh;
+  min-height: 0;
+  background: var(--page);
+  overflow: hidden;
+}
+body.inViewer #rain,
+body.inViewer footer {
+  display: none;
+}
+body.inViewer main,
+#panel,
+#layout,
+#world,
+#workspace,
+#stage,
+#scene,
+#session {
+  min-width: 0;
+  min-height: 0;
+}
+body.inViewer main {
+  justify-content: stretch;
+  flex: 1;
+  overflow: hidden;
+}
+#panel {
+  flex: 1;
+  display: flex;
+  overflow-wrap: anywhere;
+  background: var(--bar);
+}
+#layout {
+  display: flex;
+  flex: 1;
+}
+#roster {
+  width: clamp(178px, 14vw, 244px);
+  flex: none;
+  overflow: auto;
+  padding: 4px 6px;
+  background: var(--bar);
+}
+#roster > .heading {
+  height: 32px;
+  flex-wrap: nowrap;
+}
+#add span {
+  display: none;
+}
+#add,
+#back {
+  background: transparent;
+  min-height: 26px;
+  padding: 4px 7px;
+  font-size: 13px;
+}
+#add:hover,
+#back:hover {
+  background: var(--raised);
+}
+#profiles {
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+}
+#session {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  position: relative;
+  overflow: auto;
+}
+#identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 7px;
+  flex-shrink: 0;
+}
+#identity button,
+#sessionMenu summary,
+#tools #viewerMenus button {
+  background: transparent;
+  min-height: 28px;
+  padding: 5px 7px;
+  font-size: 13px;
+}
+#identity button:hover,
+#sessionMenu summary:hover,
+#tools #viewerMenus button:hover {
+  background: var(--raised);
+}
+#identity svg {
+  width: 16px;
+  height: 16px;
+}
+#profile {
+  font-size: 14px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#phase {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--soft);
+}
+#phase.online {
+  color: var(--green);
+}
+#identity #regionLink {
+  margin-inline: 10px;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  background: var(--field);
+  color: var(--soft);
+  align-self: center;
+}
+#identity #regionLink:hover {
+  color: var(--text);
+}
+#currentPlace {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#currentCoords {
+  font-size: 12px;
+  color: var(--soft);
+}
+#sessionMenu {
+  position: relative;
+}
+#sessionMenu summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--radius);
+  color: var(--text);
+}
+#sessionMenu summary::-webkit-details-marker,
+#viewerMenus summary::-webkit-details-marker {
+  display: none;
+}
+body.inViewer #tools {
+  padding: 2px 8px;
+  min-height: 32px;
+  gap: 4px;
+  background: var(--bar);
+  z-index: 7;
+}
+body.inViewer #appTitle {
+  margin: 0 10px 0 0;
+  font-size: 14px;
+}
+body.inViewer #appTitle img {
+  width: 22px;
+  height: 22px;
+}
+body.inViewer #link {
+  margin-left: auto;
+}
+body.inViewer #tools > button,
+body.inViewer #viewerMenus summary {
+  min-height: 27px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+#viewerMenus {
+  display: flex;
+  gap: 2px;
+}
+#viewerMenus details {
+  position: relative;
+}
+#viewerMenus summary {
+  display: block;
+  color: var(--text);
+  border-radius: 4px;
+}
+#viewerMenus details[open] summary,
+#viewerMenus summary:hover {
+  background: var(--raised);
+}
+#viewerMenus .menu {
+  left: 0;
+  right: auto;
+  width: 186px;
+  padding: 4px;
+}
+#viewerMenus .menu button {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+}
+#issue {
+  margin: 3px 10px 7px;
+}
+#disconnected,
+#login {
+  width: min(540px, 94%);
+  margin: 40px auto;
+}
+#world {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+#workspace {
+  display: flex;
+  flex: 1;
+}
+#stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  background: var(--page);
+}
+#idleScene {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  min-height: 150px;
+  background: radial-gradient(ellipse at center, #10311e, #040c07 77%);
+}
+#idleRain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#enableViewport {
+  position: relative;
+  padding: 12px 22px;
+  font-size: 16px;
+  box-shadow: 0 0 0 5px #08140d9a;
+}
+#enableViewport svg {
+  width: 20px;
+  height: 20px;
+}
+#scene {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: auto;
+}
+#scene > canvas {
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  height: 0;
+  min-height: 120px;
+  touch-action: none;
+  cursor: grab;
+}
+#scene > canvas:active {
+  cursor: grabbing;
+}
+#scene > canvas.native {
+  object-fit: contain;
+  object-position: center;
+  background: var(--page);
+}
+#scene > canvas:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+#scene:fullscreen,
+#scene.expanded {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  background: var(--page);
+  z-index: 9;
+}
+#streamBar,
+#cameraTools,
+#drive,
+#movement {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 4px 7px;
+  background: var(--panel);
+}
+#streamBar {
+  padding: 2px 6px;
+  gap: 4px;
+}
+#streamBar button,
+#cameraTools button,
+#drive button,
+#movement button {
+  padding: 5px 8px;
+  min-height: 28px;
+  line-height: 1.15;
+  font-size: 13px;
+}
+#streamBar output,
+#picked {
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--soft);
+}
+#streamBar output {
+  color: var(--green);
+  margin-right: auto;
+}
+#streamBar button {
+  flex-shrink: 0;
+  background: transparent;
+}
+#streamBar button:hover,
+#streamBar button.selected {
+  background: var(--raised);
+}
+#streamBar button:disabled {
+  display: none;
+}
+#streamBar #disableViewport {
+  color: var(--soft);
+}
+#streamBar #disableViewport svg {
+  color: var(--bad);
+}
+#streamBar #streamMove,
+#streamBar #streamCamera {
+  display: none;
+}
+#scene:is(:fullscreen, .expanded) #streamBar :is(#streamMove, #streamCamera) {
+  display: flex;
+}
+#cameraLens {
+  display: flex;
+  gap: 4px;
+}
+#cameraTools,
+#drive {
+  justify-content: center;
+  background: var(--bar);
+}
+#drive button {
+  touch-action: none;
+  user-select: none;
+  min-width: 0;
+}
+#drive button.active,
+#touch:enabled {
+  background: var(--accent);
+  color: var(--ink);
+}
+#movement {
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--bar);
+  padding: 6px;
+}
+.pad {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.pad button {
+  gap: 2px;
+}
+.pad button[data-angle="0"] {
+  flex-direction: row-reverse;
+}
+#movement > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#duration {
+  margin: 0;
+  max-width: 130px;
+  min-height: 28px;
+  padding: 3px 6px;
+  font-size: 13px;
+}
+#movement #travelControls {
+  flex: 0 1 318px;
+  margin: 0;
+  justify-content: center;
+}
+#movement #travelControls button {
+  white-space: nowrap;
+  padding: 5px 8px;
+  min-height: 28px;
+  font-size: 13px;
+}
+#bottomBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bar);
+  padding: 4px 6px;
+  flex-shrink: 0;
+}
+#quickChat {
+  display: flex;
+  align-items: center;
+  flex: 0 1 21%;
+  min-width: 112px;
+  background: var(--field);
+  border-radius: 4px;
+}
+#quickChat input {
+  margin: 0;
+  min-height: 30px;
+  border: 0;
+  min-width: 0;
+}
+#quickChat button {
+  padding: 6px;
+  min-width: 31px;
+  background: none;
+}
+#quickChat button:hover {
+  background: var(--raised);
+}
+#tabs {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+#tabs button {
+  background: none;
+  padding: 6px 8px;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  min-height: 30px;
+}
+#tabs button.selected {
+  color: var(--green);
+  background: var(--raised);
+}
+#tabs button:hover {
+  background: var(--raised);
+}
+#tabs button svg {
+  width: 18px;
+  height: 18px;
+}
+/* Native menu.rs rows use 4px frame padding, 8px insets and 15px glyphs. */
+#objectMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(195px, 94vw);
+  max-height: 96dvh;
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(10px);
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 18px #0007;
+}
+#objectMenu button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 22px;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 0 8px;
+  background: none;
+}
+#objectMenu button span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#objectMenu button svg {
+  width: 15px;
+  height: 15px;
+  color: var(--green);
+}
+#objectMenu button:is(:hover, :focus-visible):enabled {
+  background: var(--raised);
+}
+#objectMenu button:disabled,
+#objectMenu button:disabled svg {
+  color: var(--soft);
+  opacity: 0.65;
+}
+#objectMenu:not(.pie) :is(#contextInspect, #contextMap, #contextBack) {
+  margin-top: 4px;
+}
+#objectMenu:not(.pie) button:first-of-type {
+  margin-top: 0;
+}
+#objectMenu:not(.pie) button:focus-visible {
+  outline-offset: -1px;
+}
+#objectMenu:not(.pie) #contextBack::after {
+  content: "Backspace";
+  color: var(--soft);
+  margin-left: auto;
+  font-size: 11px;
+}
+#objectMenu:not(.pie):has(#selectionFacts:not([hidden])) {
+  width: min(304px, 94vw);
+}
+#selectionTitle {
+  overflow-wrap: anywhere;
+  display: block;
+  padding: 5px 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#selectionDetail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+#selectionDetail dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (pointer: coarse) {
+  #objectMenu:not(.pie) button {
+    min-height: 38px;
+  }
+}
+
+/* A 180px radius and 36px centre as in Cypher's context/pie.rs.
+   Clip the buttons themselves, so hit-testing follows the visible slices. */
+#objectMenu.pie {
+  width: min(360px, 100vw - 16px, 100dvh - 16px);
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background-image: repeating-conic-gradient(
+    from 22.5deg,
+    var(--edge) 0 0.38deg,
+    transparent 0.38deg 45deg
+  );
+  container-type: inline-size;
+}
+#objectMenu.pie button {
+  --angle: 0deg;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 50%;
+  height: 41.42%;
+  min-height: 0;
+  padding: 0;
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  transform-origin: left center;
+  transform: translateY(-50%) rotate(var(--angle));
+  font-size: 3.34cqw;
+}
+#objectMenu.pie button span {
+  position: absolute;
+  left: 65%;
+  top: 50%;
+  width: 27cqw;
+  flex-direction: column;
+  gap: 1.5cqw;
+  transform: translate(-50%, -60%) rotate(calc(-1 * var(--angle)));
+  transform-origin: 50% 60%;
+  white-space: normal;
+  line-height: 1.1;
+}
+#objectMenu.pie button svg {
+  width: 5cqw;
+  height: 5cqw;
+}
+#objectMenu.pie button:is(:hover, :focus-visible):enabled {
+  background: color-mix(in srgb, var(--accent) 55%, var(--dark));
+}
+#objectMenu.pie :is(#contextTouch, #contextCamera),
+#objectMenu.pie:is(.terrain, .avatar) #contextZoom {
+  --angle: -90deg;
+}
+#objectMenu.pie #contextSit {
+  --angle: -135deg;
+}
+#objectMenu.pie #contextMore {
+  --angle: 90deg;
+}
+#objectMenu.pie.terrain #contextMore,
+#objectMenu.pie #contextFocus {
+  --angle: 180deg;
+}
+#objectMenu.pie.terrain #contextFocus,
+#objectMenu.pie #contextWaypoint {
+  --angle: -135deg;
+}
+#objectMenu.pie #contextZoom,
+#objectMenu.pie #contextMap {
+  --angle: -45deg;
+}
+#objectMenu.pie #contextCopy {
+  --angle: 45deg;
+}
+#objectMenu.pie :is(#contextBack, #contextClose) {
+  clip-path: none;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  width: 20%;
+  height: 20%;
+  background: var(--field);
+  border: 1px solid var(--edge);
+}
+#objectMenu.pie :is(#contextBack, #contextClose) span {
+  left: 50%;
+  width: 100%;
+  transform: translate(-50%, -50%);
+  gap: 1cqw;
+}
+#objectMenu.pie :is(#contextBack, #contextClose) svg {
+  color: var(--soft);
+  width: 4.5cqw;
+  height: 4.5cqw;
+}
+#objectMenu.pie :is(#contextBack, #contextClose):is(:hover, :focus-visible) {
+  background: var(--raised);
+}
+#accountOptions {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+#placePreview {
+  padding: 12px;
+  min-height: 210px;
+}
+#placeIdentity h2 {
+  font-size: 17px;
+}
+#placePreview .row button {
+  font-size: 13px;
+}
+@media (max-width: 1600px) {
+  #tabs button {
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  #tabs {
+    justify-content: space-evenly;
+  }
+}
+@media (max-width: 1220px) {
+  #profiles button {
+    gap: 6px;
+    padding: 7px;
+  }
+  #profiles .badge {
+    width: 29px;
+    height: 29px;
+  }
+  #quickChat {
+    flex-basis: 18%;
+  }
+  #tabs button {
+    min-width: 36px;
+    min-height: 34px;
+  }
+  #tabs button span {
+    display: none;
+  }
+  #identity #regionLink {
+    margin-inline: 0;
+  }
+}
+@media (max-width: 900px) {
+  #layout {
+    flex-direction: column;
+  }
+  #profiles small {
+    font-size: 11px;
+    margin-top: 0;
+  }
+  #appTitle span,
+  body.inViewer #link,
+  #sessionMenu summary span {
+    display: none;
+  }
+  #tools #appTitle {
+    margin-right: 0;
+  }
+  #viewerMenus {
+    margin-right: auto;
+  }
+  #bottomBar {
+    gap: 4px;
+  }
+  #identity {
+    gap: 4px;
+  }
+  #currentCoords {
+    display: none;
+  }
+  #quickChat {
+    display: none;
+  }
+  #movement .pad button {
+    min-height: 35px;
+  }
+  #tabs button {
+    flex: 1;
+    min-width: 0;
+  }
+  #drive {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  #drive button,
+  #cameraTools button {
+    min-height: 37px;
+    font-size: 12px;
+    padding: 4px;
+  }
+  #cameraTools {
+    gap: 4px;
+    flex-wrap: nowrap;
+    padding: 5px;
+  }
+  #cameraLens button {
+    min-width: 29px;
+  }
+  #cameraTools [data-camera="capture"] {
+    font-size: 12px;
+  }
+  #streamBar button {
+    padding: 6px;
+  }
+  #streamBar #disableViewport span {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  body.inViewer #tools {
+    gap: 3px;
+    padding: 3px 6px;
+  }
+  body.inViewer #tools #settings span,
+  body.inViewer #tools #exit span {
+    display: none;
+  }
+  body.inViewer #tools > button {
+    padding: 5px;
+  }
+  #tools #viewerMenus summary {
+    font-size: 12px;
+    padding: 5px;
+  }
+  #viewerMenus .menu {
+    position: fixed;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    top: 33px;
+  }
+  #tools #viewerMenus .menu button {
+    min-height: 37px;
+    padding-inline: 16px;
+    font-size: 14px;
+  }
+  #identity #regionLink {
+    font-size: 12px;
+    gap: 3px;
+    padding: 4px 5px;
+  }
+  #identity #phase {
+    font-size: 11px;
+  }
+  #currentPlace {
+    font-size: 12px;
+  }
+  #profile {
+    font-size: 13px;
+    max-width: 38vw;
+  }
+  #workspace {
+    flex-direction: column;
+  }
+  #tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 2px;
+  }
+  #tabs button {
+    padding: 3px 1px;
+    min-height: 38px;
+    gap: 2px;
+    white-space: normal;
+    font-size: 10px;
+    line-height: 1.05;
+  }
+  #tabs button span {
+    display: block;
+  }
+  #tabs button svg {
+    width: 17px;
+    height: 17px;
+  }
+  #tabs button[hidden] + button {
+    grid-column: auto;
+  }
+  #bottomBar {
+    padding: 4px;
+  }
+  #picked,
+  #streamBar output {
+    font-size: 11px;
+    max-width: 47%;
+  }
+  #streamBar #touch,
+  #streamBar #disableViewport {
+    min-height: 32px;
+  }
+  #prefs {
+    padding: 14px;
+  }
+  .prefGrid,
+  #fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  #tools #link {
+    display: none;
+  }
+  #tools #appTitle {
+    margin-right: auto;
+  }
+  #notice {
+    width: 90%;
+  }
+  #placePreview .row button {
+    font-size: 12px;
+    padding: 7px;
+  }
+}
+@media (max-width: 380px) {
+  body.inViewer #appTitle {
+    display: none;
+  }
+  #identity #phase {
+    display: none;
+  }
+  #tabs button {
+    font-size: 9px;
+  }
+  #streamBar #picked {
+    max-width: 35%;
+  }
+}
+@media (max-height: 500px) {
+  #stage {
+    overflow-y: auto;
+  }
+  #stage #scene:not(:fullscreen, .expanded) {
+    min-height: 46svh;
+    flex-shrink: 0;
+  }
+  #scene:fullscreen,
+  #scene.expanded {
+    overflow: auto;
+  }
+}
+
+#movement #travelControls {
+  width: min(318px, 100%);
+}
+#streamBar output {
+  flex: 1;
+}
+#picked {
+  max-width: 50%;
+}
+#cameraToggle:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+@media (max-width: 900px) {
+  #drive [data-drive="stop"] {
+    grid-column: span 2;
+  }
+  #movement #travelControls {
+    flex-basis: 100%;
+    gap: 4px;
+  }
+  #movement #travelControls button {
+    flex: 0 1 auto;
+  }
+}
+
+/* Cypher's glass bars follow ui/bars/islands.rs and ui/bars/dock.rs.
+   Keep the controls outside the stream and above the floating windows. */
+body.worldActive #tools {
+  display: none;
+}
+body.worldActive #session,
+body.worldActive #panel {
+  background: var(--page);
+}
+body.worldActive #identity {
+  gap: 6px;
+  padding: 0;
+  margin: 8px;
+  z-index: 6;
+}
+body.worldActive #identity > *,
+body.worldActive #tabs,
+body.worldActive #quickChat {
+  border-radius: var(--radius);
+  background: var(--card);
+  backdrop-filter: blur(14px);
+  height: 36px;
+  align-items: center;
+}
+body.worldActive #identity #profile,
+body.worldActive #identity #phase,
+body.worldActive #worldClock {
+  display: flex;
+  padding: 0 9px;
+  font-size: 13px;
+}
+body.worldActive #identity #phase {
+  margin-left: -8px;
+  padding-left: 0;
+}
+body.worldActive #identity #profile {
+  max-width: 18vw;
+  display: block;
+  line-height: 36px;
+}
+body.worldActive #identity #regionLink {
+  order: -2;
+  margin: 0;
+  padding-inline: 11px;
+  white-space: nowrap;
+}
+body.worldActive #viewerMenus {
+  order: -4;
+  flex: none;
+  margin: 0;
+  display: flex;
+}
+body.worldActive #identity #toggleRoster {
+  order: -3;
+}
+body.worldActive #worldClock {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+body.worldActive #identity #sessionMenu > summary,
+body.worldActive #cypherMenu > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+#cypherMenu > summary img {
+  width: 22px;
+  height: 22px;
+}
+#identity #nativeCommands {
+  width: min(246px, 90vw);
+  max-height: 78dvh;
+  overflow: auto;
+  padding: 4px;
+  left: 0;
+  right: auto;
+  top: 42px;
+  position: absolute;
+}
+#identity #nativeCommands input {
+  min-height: 28px;
+  padding: 5px 8px;
+  margin: 0 0 4px;
+  width: 100%;
+}
+#identity #nativeCommands :is(button, summary),
+#seatChoices button,
+#titleMenu :is(summary, button, label),
+#sessionTools button,
+#sessionMenu #exit {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: left;
+  gap: 9px;
+  min-height: 24px;
+  font-weight: 400;
+  cursor: pointer;
+  padding: 3px 8px;
+  width: 100%;
+  background: transparent;
+  font-size: 13px;
+}
+#identity #nativeCommands button {
+  padding-left: 24px;
+}
+#identity #nativeCommands summary span {
+  margin-left: auto;
+}
+#nativeCommands details[open] > summary span {
+  transform: rotate(90deg);
+}
+#identity #nativeCommands :is(button, summary):hover,
+#seatChoices button:hover,
+#titleMenu :is(summary, button, label):hover,
+#sessionTools button:hover,
+#sessionMenu #exit:hover {
+  background: var(--raised);
+}
+#seatChoices,
+#titleMenu {
+  position: fixed;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+#sessionTools {
+  display: grid;
+  gap: 1px;
+}
+body.worldActive #bottomBar {
+  display: flex;
+  flex-flow: row nowrap;
+  gap: 12px;
+  padding: 8px;
+  background: none;
+  justify-content: center;
+}
+body.worldActive #quickChat {
+  display: flex;
+  flex: 0 1 22%;
+  min-width: 150px;
+  padding: 4px;
+  gap: 2px;
+}
+body.worldActive #quickChat input {
+  font-size: 13px;
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+}
+body.worldActive #tabs {
+  display: flex;
+  flex-flow: row nowrap;
+  flex: 0 1 auto;
+  overflow: auto;
+  scrollbar-width: thin;
+  min-width: 0;
+  padding: 4px;
+  gap: 2px;
+}
+body.worldActive #tabs button,
+body.worldActive #quickChat button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--radius);
+  font-size: 11px;
+}
+body.worldActive #tabs button svg,
+body.worldActive #quickChat button svg {
+  width: 18px;
+  height: 18px;
+}
+body.worldActive #tabs button span {
+  display: none;
+}
+body.worldActive #tabs button:disabled {
+  opacity: 0.43;
+  cursor: default;
+}
+body.worldActive #tabs button:enabled:hover,
+body.worldActive #quickChat button:hover,
+body.worldActive #tabs .selected {
+  background: var(--raised);
+}
+body.worldActive #tabs button[aria-pressed="true"],
+body.worldActive #tabs button[aria-expanded="true"] {
+  color: var(--green);
+  background: var(--raised);
+}
+#sessionMenu .menu {
+  max-height: 78dvh;
+  overflow: auto;
+}
+#identity #sessionMenu .menu button {
+  width: 100%;
+  justify-content: flex-start;
+}
+@media (max-width: 960px) {
+  body.worldActive #tabs button:disabled:not(#cameraToggle) {
+    display: none;
+  }
+  body.worldActive #identity #profile,
+  body.worldActive #identity #worldClock {
+    display: none;
+  }
+  body.worldActive #identity #phase {
+    margin: 0;
+    padding: 0 5px;
+  }
+  body.worldActive #bottomBar {
+    gap: 5px;
+  }
+}
+@media (max-width: 700px) {
+  body.worldActive #identity {
+    gap: 3px;
+    margin: 4px;
+  }
+  body.worldActive #identity #phase,
+  body.worldActive #quickChat {
+    display: none;
+  }
+  body.worldActive #tabs {
+    max-width: 100%;
+    flex: 1;
+    justify-content: space-evenly;
+    height: 42px;
+  }
+  body.worldActive #tabs button {
+    width: 34px;
+    height: 34px;
+  }
+  body.worldActive #bottomBar {
+    padding: 4px;
+  }
+  body.worldActive #identity #nativeCommands :is(button, summary) {
+    min-height: 36px;
+  }
+  body.worldActive #identity #nativeCommands {
+    position: fixed;
+    left: 5px;
+    top: 44px;
+  }
+  body.worldActive #viewerMenus {
+    backdrop-filter: none;
+  }
+  body.worldActive #identity #toggleRoster {
+    display: block;
+  }
+}
+
+@media (min-width: 760px) and (min-height: 440px) and (hover: hover) {
+  #identity #nativeCommands:not(.filtered) {
+    width: 206px;
+    overflow: visible;
+  }
+  #identity #nativeCommands:not(.filtered) details[open] > summary {
+    background: var(--raised);
+  }
+  #identity #nativeCommands:not(.filtered) details[open] > summary span {
+    transform: none;
+  }
+  #identity #nativeCommands:not(.filtered) details > div {
+    position: absolute;
+    left: calc(100% - 2px);
+    top: -5px;
+    width: 226px;
+    max-height: calc(100dvh - 98px);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: 0 6px 20px #0007;
+  }
+  #identity #nativeCommands:not(.filtered) details button {
+    padding-inline: 8px;
+  }
+}
+
+/* Camera action grid follows controls.rs. Keep the web snapshot controls
+   separate so their labels cannot shrink the tool buttons. */
+#window-camera #camActions {
+  container-type: inline-size;
+}
+#window-camera #cameraTools #camActions button[data-camera="reset"] {
+  flex: 0 0 28px;
+}
+#window-camera #camActions [aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent);
+}
+#window-camera #camExtras [data-camera="capture"] {
+  flex: 1;
+}
+#window-camera #camMouselook kbd {
+  line-height: 1;
+  padding: 2px 3px;
+  font-size: 11px;
+  background: var(--panel);
+  color: var(--soft);
+}
+@container (max-width: 277px) {
+  #window-camera #camMouselook kbd {
+    display: none;
+  }
+}
+@container (max-width: 248px) {
+  #window-camera #cameraTools #camActions button {
+    font-size: 12px;
+    gap: 3px;
+    padding: 2px;
+  }
+}
+html.compactCamera #window-camera:not(.maximized):has(#camActions) {
+  max-height: calc(41px + 160px * var(--floater-scale, 1));
+}
+html.compactCamera #window-camera #cameraTools > #camActions.camRow {
+  display: flex;
+  order: -1;
+}
+html.compactCamera #window-camera #camActions :is(span, kbd) {
+  display: none;
+}
+
+#objectMenu.pie #contextEdit {
+  --angle: 135deg;
+}
+#objectMenu.pie #contextOpen,
+#objectMenu.pie #contextAboutLand {
+  --angle: 45deg;
+}
+#scene canvas[data-build-pick] {
+  cursor: crosshair !important;
+}
+body.worldActive #identity :is(#viewerBell, #viewerBalance, #viewerAudio) {
+  position: relative;
+  padding: 0 9px;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+body.worldActive #identity #viewerBell svg {
+  width: 17px;
+  height: 17px;
+}
+#viewerBell b {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  padding: 1px 3px;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 10px;
+}
+@media (max-width: 700px) {
+  #identity #viewerBalance {
+    display: none;
+  }
+  body.worldActive #identity #viewerBell {
+    padding: 0 5px;
+  }
+}
+
+#objectMenu.pie #contextRun,
+#objectMenu.pie #contextOffer {
+  --angle: 90deg;
+}
+#objectMenu.pie #contextGroundTeleport {
+  --angle: 135deg;
+}
+#objectMenu.pie #contextGroundSit {
+  --angle: 180deg;
+}
+/* Avatar pie layout from Cypher ui/context/pie.rs. */
+#objectMenu.pie.avatar #contextIM,
+#objectMenu.pie.avatar.self #contextZoom {
+  --angle: 45deg;
+}
+#objectMenu.pie.avatar:not(.self) #contextZoom,
+#objectMenu.pie #contextMyGear {
+  --angle: -90deg;
+}
+#objectMenu.pie :is(#contextMyGroups, #contextBlock) {
+  --angle: -45deg;
+}
+#objectMenu.pie :is(#contextMySit, #contextMyStand, #contextRequest),
+#objectMenu.pie.avatar:not(.self) #contextFocus {
+  --angle: -135deg;
+}
+#objectMenu.pie :is(#contextMyHeight, #contextAddFriend) {
+  --angle: 180deg;
+}
+#objectMenu.pie.avatar.self #contextFocus,
+#objectMenu.pie #contextConversation {
+  --angle: 135deg;
+}
+#objectMenu.pie #contextGoTo {
+  --angle: -90deg;
+}
+#objectMenu.pie #contextFollow {
+  --angle: 0deg;
+}
+#objectMenu.pie #contextMyLook {
+  --angle: 90deg;
+}

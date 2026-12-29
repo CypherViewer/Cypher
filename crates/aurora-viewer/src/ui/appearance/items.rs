@@ -147,7 +147,7 @@ pub(super) fn double_click(
 /// What a double-click on `it` does (`double_click`), when RLVa allows it:
 /// None for what cannot be worn, a worn body part, or a lock. Also the
 /// Favorite Wearables rows' Wear / Take off button.
-pub(super) fn wear_toggle(world: &World, it: &InvItem, worn: bool, outfit: Option<Uuid>) -> Option<Action> {
+pub(crate) fn wear_toggle(world: &World, it: &InvItem, worn: bool, outfit: Option<Uuid>) -> Option<Action> {
     if !matches!(it.asset_type, 5 | 6 | 13) {
         return None;
     }

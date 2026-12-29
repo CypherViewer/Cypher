@@ -66,6 +66,7 @@ pub(super) struct Env<'a> {
     icons: &'a crate::ui::icons::Icons,
     pub now: f64,
     pub pixels_per_point: f32,
+    plate_scale: f32,
     pub semibold: egui::FontFamily,
     /// The plate's own color, opaque: halfway from the night blue of the
     /// brand to the bars' color.
@@ -85,6 +86,18 @@ impl<'a> Env<'a> {
             icons,
             now,
             pixels_per_point: painter.pixels_per_point(),
+            // Give the streamed world a little more room. Scale the layout
+            // itself so the clickable area follows the painted plate.
+            plate_scale: {
+                #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+                let streamed = painter
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(egui::Id::unique("cypher_stream_plates")))
+                    .unwrap_or_default();
+                #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+                let streamed = false;
+                if streamed { SCALE * 0.875 } else { SCALE }
+            },
             semibold: crate::ui::fonts::semibold(painter.ctx()),
             tint: base_tint(p),
             friend: None,
@@ -240,7 +253,7 @@ fn line(env: &Env<'_>, text: &str, format: TextFormat, max_width: f32) -> Arc<Ga
 pub(super) fn face(env: &Env<'_>, level: Level, c: &Content, t: f32) -> Face {
     let _timed = crate::frame_profile::Scope::new("plates_face");
     let p = env.p;
-    let m = Metrics::of(level, SCALE);
+    let m = Metrics::of(level, env.plate_scale);
     let colors = crate::ui::colors::get();
     // FSTagShowDistanceColors: unless a contact set or the relation colors
     // the name (the Legacy Viewer's special_color_override)
@@ -438,14 +451,14 @@ pub(super) fn plate(env: &Env<'_>, tag: &Tag<'_>, st: &State, cache: &mut Cache)
     }
     background(env, surface, st, alpha, farness, c, &mut cache.surface);
     if let Some(look) = look {
-        let width = (2.0 * SCALE).max(1.0 / ppp);
-        light(&|mesh| look.border(mesh, env.p, surface, ppp, t, alpha, width, SCALE));
+        let width = (2.0 * env.plate_scale).max(1.0 / ppp);
+        light(&|mesh| look.border(mesh, env.p, surface, ppp, t, alpha, width, env.plate_scale));
     }
     match from {
         None => contents(env, env.painter, rect, &to, tag, alpha, &mut cache.marks),
         Some((_, from)) => {
             // both levels cross-fade inside the plate as it changes size
-            let clip = Rect::from_min_max(Pos2::new(rect.left(), rect.top() - 16.0 * SCALE), rect.max);
+            let clip = Rect::from_min_max(Pos2::new(rect.left(), rect.top() - 16.0 * env.plate_scale), rect.max);
             let painter = env.painter.with_clip_rect(clip.intersect(env.painter.clip_rect()));
             contents(env, &painter, rect, &from, tag, alpha * (1.0 - st.progress), &mut None);
             contents(env, &painter, rect, &to, tag, alpha * st.progress, &mut cache.marks);
@@ -472,7 +485,7 @@ fn marker_slot(level: Level, c: &Content, face: &Face, rect: Rect) -> Option<Rec
 fn background(env: &Env<'_>, rect: Rect, st: &State, alpha: f32, far: f32, c: &Content, cache: &mut Option<Built<SurfaceKey>>) {
     let _timed = crate::frame_profile::Scope::new("plates_surface");
     let p = env.p;
-    let s = SCALE;
+    let s = env.plate_scale;
     let (tag_tint, tag_blur) =
         crate::ui::surface_opacity::relative(crate::ui::surface_opacity::name_tags(), crate::ui::surface_opacity::NAME_TAGS);
     if st.glass > 0.0 {

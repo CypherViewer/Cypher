@@ -23,7 +23,7 @@ exit /b
 
   Standalone and portable: this file is all you need, and everything stays in
   its folder. It installs what the PC lacks (Git, the Visual Studio C++ tools,
-  Rust, CMake: it asks first), downloads the source from GitHub, builds it,
+  and Rust: it asks first), downloads the source from GitHub, builds it,
   then installs the viewer.
 
   Double-click                 installs, or updates when there is something new
@@ -865,7 +865,6 @@ function Update-SessionPath {
     $known = @(
         (Join-Path $env:USERPROFILE '.cargo\bin')
         (Join-Path $env:ProgramFiles 'Git\cmd')
-        (Join-Path $env:ProgramFiles 'CMake\bin')
     )
     $current = @($env:Path -split ';')
     foreach ($dir in @($registry -split ';') + $known) {
@@ -885,7 +884,6 @@ function Get-Msvc {
 function Get-Tools {
     $git = if (Test-Tool git) { "$(git --version 2>$null)" -replace '^git version\s+', '' -replace '\.windows.*$', '' }
     $rust = if (Test-Tool rustup) { "$(rustup --version 2>$null)" -replace '^rustup\s+(\S+).*$', 'rustup $1' }
-    $cmake = if (Test-Tool cmake) { "$(cmake --version 2>$null | Select-Object -First 1)" -replace '^cmake version\s+', '' }
     @(
         [pscustomobject]@{ Key = 'git'; Label = 'Git'; Version = $git; Id = 'Git.Git'; Extra = @('--scope', 'machine'); Needed = $true; Note = '' }
         [pscustomobject]@{
@@ -894,7 +892,6 @@ function Get-Tools {
             Needed = $true; Note = 'several GB, 10 to 30 min'
         }
         [pscustomobject]@{ Key = 'rust'; Label = 'Rust'; Version = $rust; Id = 'Rustlang.Rustup'; Extra = @(); Needed = $true; Note = '' }
-        [pscustomobject]@{ Key = 'cmake'; Label = 'CMake'; Version = $cmake; Id = 'Kitware.CMake'; Extra = @(); Needed = $false; Note = 'for VR' }
     )
 }
 function Show-Tool($Tool) {
@@ -940,10 +937,7 @@ function Invoke-Retry([string]$What, [scriptblock]$Action) {
 }
 
 # --- Short paths -----------------------------------------------------------------
-# A build's longest path is about 155 characters under cache\release\ (an
-# MSBuild log of the OpenXR loader): past 96 characters for that start, the
-# build runs through a virtual drive. Its letter is kept from one run to the
-# next: a new letter would rebuild everything.
+# Use a stable drive letter for long build paths so Cargo can reuse the cache.
 function Mount-ShortPath {
     $map = @{}
     foreach ($line in @(subst.exe 2>$null)) {
@@ -1394,15 +1388,8 @@ function Invoke-Update {
         Show-Row 'ok' 'Paths' "drive $($ctx.Drive) while it builds"
     }
 
-    # The OpenXR loader built in, like the published exe (needs CMake).
-    if (Test-Tool cmake) {
-        $featureArgs = 'xr-static-loader,aurora-viewer/dlss'
-        $featureText = 'xr-static-loader, dlss'
-    } else {
-        Show-Row 'warn' 'VR' 'no CMake: VR will need an openxr_loader.dll' 'warn'
-        $featureArgs = 'aurora-viewer/dlss'
-        $featureText = 'dlss'
-    }
+    $featureArgs = 'aurora-viewer/dlss'
+    $featureText = 'dlss'
     $timings = Read-Timings
     $duration = if ($firstBuild) { '20 min to 1 h the first time' }
     elseif ($timings.total) { "about $(Format-Human ([TimeSpan]::FromSeconds($timings.total))) last time" }
@@ -1580,25 +1567,6 @@ function Invoke-Demo {
     Show-Row 'ok' 'Git' '2.47.1'
     Show-Row 'ok' 'C++ tools' 'Visual Studio Build Tools 2022'
     Show-Row 'ok' 'Rust' 'rustup 1.28.2'
-    Show-Tool ([pscustomobject]@{ Label = 'CMake'; Version = $null; Needed = $false; Note = 'for VR' })
-    Write-NewLine
-    Show-Note 'Installed with winget, from their publishers. Windows will ask for your permission for some. Answering yes also accepts their licences.'
-    [void](Confirm-Yes 'Install them now? (demo: carries on either way)')
-    Write-NewLine
-    [void](Invoke-Fake 'CMake' 4 1 {
-            param($t, $St)
-            if ($t -lt 0.6) {
-                $St.Percent = 100 * $t / 0.6
-                $St.Count = '33 MB'
-                $St.Detail = 'downloading'
-            } else {
-                $St.Percent = -1
-                $St.Count = ''
-                $St.Detail = 'installing'
-            }
-        })
-    Show-Row 'ok' 'CMake' '3.31.2'
-    Wait-Spin 1200
 
     Enter-Step 2
     [void](Invoke-Fake 'Checking' 1.6 1 {

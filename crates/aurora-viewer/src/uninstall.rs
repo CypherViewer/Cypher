@@ -357,6 +357,7 @@ pub fn folder_candidates(chosen_cache: &[PathBuf], transcripts: &[PathBuf], blen
         (Kind::Settings, crate::settings::default_config_root()),
         (Kind::Cache, crate::settings::default_cache_root()),
     ];
+    out.push((Kind::Cache, crate::folderstorm_characters::profile::profile_caches()));
     out.extend(chosen_cache.iter().map(|dir| (Kind::ChosenCache, dir.clone())));
     out.push((Kind::Logs, crate::logging::logs_dir()));
     out.push((Kind::Instances, crate::instances::folder()));

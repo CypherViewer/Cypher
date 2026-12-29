@@ -19,6 +19,11 @@ use uuid::Uuid;
 
 pub const WINDOW: &str = "owned_land";
 
+/// A click in this one detached panel is handled in its actual browser
+/// map. The same region lookup and confirmation as a map teleport apply.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) type HostedPlace = (String, [u32; 2], [f32; 3], bool);
+
 /// Returns true when the world map should open on a selected parcel.
 pub fn show(ctx: &egui::Context, p: &Palette, world: &mut World, open: &mut bool) -> bool {
     if !*open {
@@ -71,11 +76,28 @@ pub fn show(ctx: &egui::Context, p: &Palette, world: &mut World, open: &mut bool
                                 ui.label(kind);
                             }
                         });
-                        if widgets::icon_button(ui, p, "map", aurora_i18n::tr!("common-show-on-map-2"), true) {
+                        let map = widgets::icon_button(ui, p, "map", aurora_i18n::tr!("common-show-on-map-2"), true);
+                        let teleport = widgets::icon_button(ui, p, "world-filled", aurora_i18n::tr!("common-teleport"), true);
+                        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+                        if (map || teleport)
+                            && ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("cypher_tool_body"))) == Some(egui::Id::unique(WINDOW))
+                        {
+                            let (gx, gy) = (f64::from(parcel.global_x), f64::from(parcel.global_y));
+                            let (x, y) = world.map.local_xy(gx, gy);
+                            let place: HostedPlace = (
+                                parcel.sim_name.clone(),
+                                [((gx - x) / 256.).round() as u32, ((gy - y) / 256.).round() as u32],
+                                [x as f32, y as f32, parcel.global_z],
+                                teleport,
+                            );
+                            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cypher_land_position"), place));
+                            return;
+                        }
+                        if map {
                             map_destination = Some((f64::from(parcel.global_x), f64::from(parcel.global_y)));
                             show_map = true;
                         }
-                        if widgets::icon_button(ui, p, "world-filled", aurora_i18n::tr!("common-teleport"), true) {
+                        if teleport {
                             let (x, y) = world.map.local_xy(f64::from(parcel.global_x), f64::from(parcel.global_y));
                             let pos = glam::Vec3::new(x as f32, y as f32, parcel.global_z);
                             super::context::request(ctx, super::context::CtxAction::TeleportToPlace(parcel.sim_name.clone(), pos));

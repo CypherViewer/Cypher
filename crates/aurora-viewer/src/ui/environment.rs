@@ -267,7 +267,7 @@ impl EnvironmentUi {
 
     /// "Aurora Weather": the weather drawn for this viewer, beside the
     /// Environment window (Aurora's own: the Legacy Viewer has none).
-    fn show_weather(
+    pub(crate) fn show_weather(
         &mut self,
         ctx: &egui::Context,
         p: &Palette,

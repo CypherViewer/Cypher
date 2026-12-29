@@ -186,16 +186,9 @@ When NVIDIA's library refuses DLSS while the viewer runs, FSR draws, DLSS
 stays chosen with its mode and model, and the reason shows under the list
 with a **Try again** button (it is not asked again by itself until another
 device opens). Changing the model makes only the DLSS feature again. The
-second camera and the VR eyes draw DLSS too; when it fails there they draw
-FSR, and Preferences shows the main view's state, plus a start of NVIDIA's
-library refused for any of them. Each eye falls back on its own, so after
-a failure the two eyes can differ (DLSS in one, FSR in the other) until
-**Try again**. For VR the headset's
-device is opened with what DLSS needs too; if NVIDIA's library cannot add
-that, FSR draws while the headset is in use and Preferences says so. DLSS in
-VR was run on Windows by a contributor (Quest 3, Meta's OpenXR runtime
-over Link, 2026-11-24): both eyes drew DLSS, and the window drew it again
-after leaving VR. Not run in VR on Linux.
+second camera also draws with DLSS and falls back to FSR independently.
+Preferences shows the main view’s state and any failure to start
+NVIDIA’s library for either view.
 After a graphics driver reset (the device lost and opened again), DLSS
 starts again on the new device, with any earlier refusal forgotten; if
 NVIDIA's library refuses it there, FSR draws. On Windows that holds only
@@ -204,9 +197,9 @@ off until the viewer restarts (*Windows*, below). Nothing of NVIDIA's
 is called on a lost device. If NVIDIA's library is still busy on the lost
 device after a second, it is left as it is and the new device opens
 without DLSS: FSR draws, and Preferences says so. The same
-holds when a closing window's render thread stays stuck in the GPU or
-the VR runtime with DLSS started on a device that still works: its DLSS
-is kept as it is, never ended under it, and the next device opens without
+holds when a closing window’s render thread stays stuck in the GPU
+with DLSS running on a device that still works. Its DLSS instance remains
+active while that thread uses it, and the next device opens without
 DLSS. If that device was lost, or DLSS had not started, the next device
 starts DLSS as usual; if the thread returns later, its DLSS is shut down
 then, and the devices after it start DLSS again. On Linux, after a library
@@ -320,8 +313,7 @@ which may be newer. On Windows it comes with Streamline's release. It costs more
 the ray-traced shadows or the shadows off, or where the card cannot trace,
 DLSS draws
 super resolution and the guides are not drawn; the choice stays saved. Ray
-Reconstruction never draws in the second camera or the VR eyes, which trace
-nothing. If
+Reconstruction skips the second camera, which traces no rays. If
 Streamline refuses Ray Reconstruction, or the video memory refuses its guides or
 the render targets only it reads, DLSS falls back to super resolution, and
 the log says why; the refusal holds for that card until **Try again**
@@ -535,9 +527,7 @@ Streamline sees the instance and device it makes. Streamline holds one
 device at a time and keeps it until it is shut down. So on Windows, after a
 graphics driver reset that took a device Streamline had started on, DLSS
 stays off until the viewer restarts: FSR draws, and Preferences says so.
-The VR headset opens its own Vulkan instance and
-device through `sl.interposer.dll` too: Streamline is shut down on the
-window's device first and starts again on the headset's. Streamline normally also watches the frames
+Streamline normally also watches the frames
 presented. The viewer calls DLSS without that, which Streamline allows,
 but whether its long-running cleanup then runs has not been checked.
 
@@ -612,7 +602,7 @@ Windows.
   the frames shown: the viewer draws half of it, a third or a quarter with
   `AURORA_DLSS_FG_FRAMES` at 2 or 3.
 - **Vsync off presents under `Immediate`** whenever Streamline is loaded
-  (the window, the windows outside, the VR mirror), not under `Mailbox` as
+  (the main window and detached windows), not under `Mailbox` as
   without it: its frame generation plugin makes every swapchain itself once
   it is loaded and paced a `Mailbox` one at the screen's rate, frame
   generation on or off (60 FPS at most on a 60 Hz screen under SMAA, the
@@ -652,7 +642,7 @@ Windows.
   a render thread was left behind in the GPU, the device is left to the
   process at the exit instead of destroyed (`outside::device_kept_at_exit`;
   the log says `the device is left to the process at exit:` and why), as on
-  Linux with sl-ngx's presenter. A GPU recovery or a switch to or from VR
+  Linux with sl-ngx's presenter. A GPU recovery
   still destroys it.
 
 ## Reflex (experimental)

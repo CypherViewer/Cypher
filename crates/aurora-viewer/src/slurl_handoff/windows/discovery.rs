@@ -40,7 +40,7 @@ impl Scope {
     pub fn current() -> Self {
         Self {
             demo: std::env::var_os("AURORA_DEMO").is_some(),
-            title: crate::cli::title_slug(),
+            title: crate::folderstorm_characters::profile::scope_slug(crate::cli::title_slug()),
         }
     }
 

@@ -1,0 +1,34 @@
+[package]
+name = "cypher-headless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aurora-assets = { path = "../aurora-assets" }
+aurora-llsd = { path = "../aurora-llsd" }
+aurora-prim = { path = "../aurora-prim" }
+aurora-mesh = { path = "../aurora-mesh" }
+aurora-render = { path = "../aurora-render", optional = true }
+base64 = "0.22.1"
+aurora-net = { path = "../aurora-net" }
+aurora-version = { path = "../aurora-version" }
+glam = "0.34.1"
+libc = "0.2.191"
+log = "0.4.34"
+md5 = "0.8.1"
+serde_json = "1.0.151"
+tokio = { version = "1.53.2", features = ["signal"] }
+uuid = "1.27.0"
+
+[lints]
+workspace = true
+
+[features]
+native-render = ["dep:aurora-render"]
+
+[[bin]]
+name = "cypher-viewport"
+path = "src/viewport/main.rs"
+required-features = ["native-render"]

@@ -463,28 +463,22 @@ impl ToolbarSettings {
         }
         true
     }
+    /// Drop obsolete headset controls from legacy layouts, including
+    /// profiles whose old one-time insertion migration already ran.
     pub fn migrate_vr_button(&mut self) -> bool {
-        if self.vr_button_migrated {
-            return false;
-        }
         self.vr_button_migrated = true;
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if !self.left.iter().chain(&self.right).chain(&self.top).any(|b| b.command == "vr_view")
-            && let Some(buttons) = &mut self.buttons
-            && !buttons.is_empty()
-            && !buttons.iter().any(|b| b.command == "vr_view")
+        let mut changed = false;
+        for buttons in self
+            .buttons
+            .iter_mut()
+            .chain([&mut self.left, &mut self.right, &mut self.top])
+            .chain(self.drawers.values_mut().map(|d| &mut d.buttons))
         {
-            let at = buttons.iter().position(|b| b.command == "view").map_or(buttons.len(), |i| i + 1);
-            buttons.insert(
-                at,
-                ToolButton {
-                    command: "vr_view".into(),
-                    icon: "device-vision-pro-filled".into(),
-                    tooltip: String::new(),
-                },
-            );
+            let count = buttons.len();
+            buttons.retain(|button| button.command != "vr_view");
+            changed |= buttons.len() != count;
         }
-        true
+        changed
     }
 
     /// One-time discovery of the Director (0.9.11): a bar the user arranged

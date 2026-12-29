@@ -189,6 +189,14 @@ impl RegionTrackerUi {
     /// when it is minimized (LLFloaterReg::showInstance →
     /// LLFloater::openFloater).
     fn open_map(ctx: &egui::Context, world: &mut World, region: Option<&str>, map_open: &mut bool) {
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("cypher_tool_body"))) == Some(egui::Id::unique(WINDOW)) {
+            if let Some(name) = region {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cypher_tracked_region"), name.to_owned()));
+            }
+            *map_open = true;
+            return;
+        }
         if let Some(name) = region {
             world.map.track_region(name, glam::Vec3::new(128.0, 128.0, 0.0));
             world.map.focus_track = true;

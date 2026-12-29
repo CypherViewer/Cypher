@@ -104,8 +104,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:TAG -ne 'dry-run') { $env:AURORA_VERSION_TAG = $env:TAG }
-          # the OpenXR loader built in: the published exe needs nothing beside it
-          cargo build --release --locked -p aurora-viewer --features xr-static-loader
+          cargo build --release --locked -p aurora-viewer
           cargo build --release --locked -p folderstorm-mcp
           ./scripts/build-tailslide.ps1
       - name: Verify compiled version

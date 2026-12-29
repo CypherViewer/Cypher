@@ -1,0 +1,555 @@
+/* ui/notification_center.rs uses a 360px stack, 6px inset and a
+   compact person card. Leave the rest of the world pointer-transparent. */
+#imToasts {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: min(360px, calc(100% - 12px));
+  display: grid;
+  gap: 7px;
+  z-index: 120;
+  pointer-events: none;
+}
+.imToast {
+  display: flex;
+  align-items: flex-start;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border-radius: var(--radius);
+  box-shadow:
+    inset 2px 0 var(--accent),
+    0 4px 12px #0004;
+  backdrop-filter: blur(var(--floater-blur, 14px));
+  padding: 6px;
+}
+.imToast button {
+  margin: 0;
+  padding: 4px;
+  min-width: 0;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+}
+.imToast button:hover {
+  background: var(--raised);
+}
+.imToast button:first-child {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  flex: 1;
+}
+.imToast .imPicture {
+  width: 32px;
+  height: 32px;
+  grid-row: 1/3;
+}
+.imToast strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.imToast time {
+  font-size: 11px;
+  color: var(--soft);
+}
+.imToast button:first-child > span:last-child {
+  grid-column: 2/-1;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.imToast svg {
+  width: 15px;
+  height: 15px;
+  color: var(--soft);
+}
+
+/* Draw the 232px list and 58px rail from ui/chat/sidebar.rs. */
+#feed {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+#feed.rail {
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+#imPeople,
+#imMain {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+#imPeople {
+  padding: 6px;
+  background: color-mix(in srgb, var(--bar) 62%, transparent);
+}
+#feed #imList .imListTitle {
+  display: block;
+  padding: 8px 7px 3px;
+  color: var(--soft);
+  font-size: 12px;
+}
+#feed #imList .imSection {
+  margin: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#feed #imList .imSection span {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+}
+#feed.rail #imList .imSection {
+  height: 1px;
+  width: 24px;
+  margin: 6px auto 4px;
+  padding: 0;
+  background: var(--raised);
+  font-size: 0;
+}
+#feed.rail #imList .imSection span {
+  display: none;
+}
+#feed #imList .imStart {
+  height: auto;
+  min-height: 30px;
+}
+#feed
+  #imList[data-mark="Tick"]
+  button[aria-current="false"]:has(.imUnread)::after {
+  content: "";
+  background: var(--accent);
+  border-radius: var(--radius);
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 10px;
+  width: 3px;
+}
+#feed #imList[data-mark="Pulse"] button[aria-current="false"]:has(.imUnread) {
+  background-color: color-mix(in srgb, var(--soft) 10%, transparent);
+}
+#feed
+  #imList[data-mark="Glow"]
+  button[aria-current="false"]:has(.imUnread)
+  .imPicture {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--soft) 60%, transparent));
+}
+@media (prefers-reduced-motion: no-preference) {
+  #imList[data-mark="Tick"] .imFlash {
+    animation: imTick 0.55s ease-out 2;
+  }
+  #imList[data-mark="Pulse"] .imFlash {
+    animation: imPulse 0.55s ease-out 2;
+  }
+  #imList[data-mark="Glow"] .imFlash .imPicture {
+    animation: imGlow 0.55s ease-out 2;
+  }
+}
+@keyframes imTick {
+  45% {
+    background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}
+@keyframes imPulse {
+  45% {
+    background-color: color-mix(in srgb, var(--soft) 25%, transparent);
+  }
+}
+@keyframes imGlow {
+  45% {
+    filter: drop-shadow(0 0 7px var(--soft));
+  }
+}
+#feed #imList .imMention .imPicture {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#feed #imList .imMention strong {
+  color: var(--accent);
+}
+#imList {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+#feed svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+#feed input {
+  min-width: 0;
+  margin: 0;
+  min-height: 30px;
+  padding: 5px 7px;
+  flex: 1;
+  font-size: 13px;
+}
+#feed button:where(:not(.chatName, .chatAvatar)) {
+  min-height: 28px;
+  min-width: 28px;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  font-weight: 500;
+  gap: 5px;
+}
+#feed button:where(:not(.chatName, .chatAvatar)):hover,
+#feed #imList button[aria-current="true"] {
+  background: var(--raised);
+}
+#feed :is(.imTools, #imMain > header, #imFindBar, #compose) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+#feed #imList button,
+#feed #imNearby {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  gap: 7px;
+  padding: 5px 7px;
+  justify-content: flex-start;
+  text-align: left;
+  flex: none;
+  overflow: hidden;
+}
+#feed #imList button[aria-current="true"] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+#feed .imPicture,
+.imToast .imPicture {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--field);
+  color: var(--green);
+  font-weight: 600;
+  font-size: 14px;
+}
+#feed .imPicture[data-presence] {
+  position: relative;
+}
+#feed .imPicture[data-presence]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--success, var(--green));
+  box-shadow: 0 0 0 2px var(--field);
+}
+#feed .imPicture[data-presence="away"]::after {
+  background: var(--amber, var(--text));
+}
+#feed .imPicture[data-presence="busy"]::after {
+  background: var(--bad);
+}
+#feed .imPicture[data-presence="offline"]::after {
+  background: var(--muted);
+}
+#feed .imPicture[data-muted] {
+  color: var(--soft);
+  position: relative;
+}
+#feed .imPicture[data-muted]::after {
+  position: absolute;
+  content: "";
+  width: 25px;
+  height: 2px;
+  transform: rotate(-45deg);
+  background: var(--bad);
+  box-shadow: 0 1px 0 var(--field);
+}
+#feed .imSummary {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+  font-size: 13px;
+}
+#feed :is(strong, small) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#feed small {
+  font-size: 12px;
+}
+#imList time {
+  align-self: flex-start;
+  font-size: 10.5px;
+  margin-top: 2px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+#feed .imUnread,
+body.worldActive #quickChat #imBadge {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 11px;
+  border-radius: var(--radius);
+}
+#feed .imUnread {
+  padding: 1px 5px;
+}
+#feed.rail
+  :is(#imFilter, .imSummary, #imList time, #imNearby span:nth-child(2)) {
+  display: none;
+}
+#feed.rail .imTools {
+  justify-content: center;
+}
+#feed.rail .imUnread {
+  position: absolute;
+  right: 0;
+  top: 0;
+  line-height: 15px;
+}
+#imMain {
+  padding: 5px 8px 8px;
+}
+#feed #imMain:has(#imArchive:not([hidden])) > :not(#imArchive) {
+  display: none;
+}
+#feed #imArchive .avBar strong {
+  flex: 1;
+  font-size: 14px;
+}
+#feed #imArchive .avBar button {
+  flex: none;
+  min-height: 27px;
+  font-size: 13px;
+  padding: 4px 7px;
+}
+#feed .imCommands:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#feed .imCommands :is(button, select) {
+  font-size: 13px;
+  min-height: 26px;
+  padding: 3px 6px;
+  width: auto;
+  margin: 0;
+}
+#feed .imCommands select {
+  padding-inline-end: 3px;
+}
+@container (max-width:560px) {
+  #feed .imCommands :is(button, select) {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+}
+#feed .imCommands button:not(:hover) {
+  background: var(--raised);
+}
+#feed .imCommands:empty {
+  display: none;
+}
+#description {
+  font-size: 14px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#imMatches {
+  color: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#recipient {
+  font-size: 12px;
+  margin: 4px 0;
+}
+#recipient input {
+  display: block;
+  width: 100%;
+}
+#imMembers {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: min(210px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: color-mix(in srgb, var(--bar) 55%, transparent);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+}
+#feed #imMembers input {
+  width: 100%;
+  flex: none;
+}
+#imMembers .imMemberRows {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+#imMembers .imMemberRows > strong {
+  display: block;
+  color: var(--soft);
+  margin: 6px 0 3px;
+  font-size: 12px;
+}
+#imMembers :is(.imMember, .imMemberPage) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+}
+#feed #imMembers .imMember button:first-child {
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  font-size: 13px;
+}
+#imMembers .imMember button span:not(.imPicture) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#feed #imMembers .imPicture {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+#feed #imMembers :is(button, small) {
+  font-size: 12px;
+}
+#imMain .chatScroll:has(#imMembers:not([hidden])) #entries {
+  margin-inline-end: 210px;
+}
+#feed .chatScroll:has(#imMembers:not([hidden])) #imLatest {
+  right: 222px;
+}
+#feed #imMain > header button[aria-expanded="true"] {
+  color: var(--accent);
+}
+@container (max-width:600px) {
+  #feed #imMembers {
+    width: 100%;
+    background: var(--panel);
+  }
+  #feed .chatScroll:has(#imMembers:not([hidden])):is(.chatScroll) #entries {
+    margin-inline-end: 0;
+    visibility: hidden;
+  }
+  #feed .chatScroll:has(#imMembers:not([hidden])) #imLatest {
+    visibility: hidden;
+  }
+}
+#entries {
+  height: 100%;
+  padding: 3px 6px;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  font-size: var(--prefs-chat-size, 14px);
+}
+#entries .chatGroup {
+  margin-bottom: 12px;
+  gap: 2px 8px;
+}
+#entries .chatGroup.compact {
+  margin-bottom: 2px;
+}
+#entries .chatAvatar {
+  width: 36px;
+  height: 36px;
+}
+#entries .imBoundary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  color: var(--green);
+  font-size: 11px;
+}
+#entries .imBoundary:before,
+#entries .imBoundary:after {
+  content: "";
+  height: 1px;
+  background: var(--edge);
+  flex: 1;
+}
+#feed #imMain #imFindBar {
+  flex: 1;
+  gap: 2px;
+}
+#feed #imList button:has(.imUnread) strong {
+  font-weight: 700;
+  color: var(--green);
+}
+#feed #imLatest {
+  position: absolute;
+  right: 12px;
+  bottom: 4px;
+  background: var(--dark);
+  min-height: 26px;
+  font-size: 12px;
+}
+#feed #compose textarea {
+  min-height: 32px;
+  font-size: var(--prefs-chat-size, 14px);
+}
+#feed #compose button {
+  height: 32px;
+  width: 32px;
+  background: var(--accent);
+  color: var(--ink);
+}
+@container (max-width:560px) {
+  #feed:not(.rail) #imPeople {
+    grid-column: 1 / -1;
+  }
+  #feed:not(.rail) #imMain {
+    display: none;
+  }
+  #feed:not(.rail) #imPeople .imTools {
+    margin-bottom: 5px;
+  }
+}
+
+#feed #imBack {
+  display: none;
+}
+@container (max-width:560px) {
+  #feed:not(.rail) #imBack {
+    display: flex;
+  }
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=Cypher native Aurora viewport for %i
+After=cypher@%i.service
+PartOf=cypher@%i.service
+
+[Service]
+Type=exec
+UMask=0077
+RuntimeDirectory=cypher-viewport-%i
+RuntimeDirectoryMode=0700
+CacheDirectory=cypher-viewport
+Environment=AURORA_RENDER_THREAD=0
+Environment=XDG_CACHE_HOME=%h/.cache/cypher-viewport
+Environment=GST_REGISTRY=%h/.cache/cypher-viewport/registry.bin
+ExecStart=/usr/bin/python3 -B %h/.local/share/cypher-admin/render.py %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LimitCORE=0
+TimeoutStopSec=6

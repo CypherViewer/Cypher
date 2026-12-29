@@ -46,6 +46,8 @@ use crossbeam_channel::Receiver;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+pub use windows::folderstorm_session_pipe;
+#[cfg(windows)]
 pub use windows::{focused, hand_off, listen, release, window_ready};
 
 /// Longest link received (a SLURL is far shorter).
@@ -101,6 +103,7 @@ mod bus {
     /// `org.cypher_viewer.CypherViewer[.Demo][.T_<title>]`.
     fn bus_name() -> String {
         name_for(std::env::var_os("AURORA_DEMO").is_some(), crate::cli::title_slug().as_deref())
+            + &crate::folderstorm_characters::profile::bus_suffix()
     }
 
     /// A bus name's elements hold only `[A-Za-z0-9_]` and do not start with

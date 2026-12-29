@@ -2,8 +2,6 @@
 //! The glyph atlas uses the same bitmaps as the world material. Each frame is
 //! one textured mesh, with deterministic streams sharing the theme gradient.
 
-pub mod snow;
-
 use crate::theme::Palette;
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, Pos2, Rect, Shape};
@@ -44,30 +42,17 @@ fn gradient(mesh: &mut Mesh, r: Rect, top: Color32, bottom: Color32) {
     mesh.add_triangle(i, i + 2, i + 3);
 }
 
-/// Paint the background over `rect`; `t` = time in seconds, `alpha` fades it,
-/// `snow` (0–1, `snow::amount`) is how much it snows.
-pub fn paint(painter: &egui::Painter, p: &Palette, rect: Rect, t: f32, alpha: f32, snow: f32) {
-    painter.extend(shapes(p, rect, rect, t, alpha, false, snow));
+/// Login, loading and update screens share the same year-round background.
+pub fn paint(painter: &egui::Painter, p: &Palette, rect: Rect, t: f32, alpha: f32) {
+    painter.add(backdrop(p, rect, alpha));
     paint_rain(painter, p, rect, t, alpha * 0.85);
 }
 
-/// The background as a frosted pane shows it: the same sky at the same
-/// moment, out of focus (no stars, the rays of the curtains melted together,
-/// their edges and the ridgelines feathered). The cards of the login screen
-/// draw it under their tint: the blur of the in-world windows only knows the
-/// 3D scene, and there is none behind them. The snow shows through too,
-/// blurred, where it falls outside; only the flakes that reach `visible` are
-/// drawn.
-pub fn frosted(p: &Palette, rect: Rect, visible: Rect, t: f32, snow: f32) -> Vec<Shape> {
-    shapes(p, rect, visible, t, 1.0, true, snow)
-}
-
-/// Shared login glass: a softened sky under the skin's lighter panel tint.
+/// Shared login glass over the background gradient.
 pub const LOGIN_TINT: f32 = 0.56;
 
-/// The sky shown through a login card, with its own lights and panel tint.
-pub fn frosted_pane(p: &Palette, screen: Rect, t: f32, pane: Rect, lights: Vec<Shape>, snow: f32) -> Vec<Shape> {
-    let mut out = frosted(p, screen, pane, t, snow);
+pub fn frosted_pane(p: &Palette, screen: Rect, pane: Rect, lights: Vec<Shape>) -> Vec<Shape> {
+    let mut out = vec![backdrop(p, screen, 1.0)];
     out.extend(lights);
     let alpha = (f32::from(p.panel_alpha) * LOGIN_TINT) as u8;
     out.push(Shape::rect_filled(
@@ -78,18 +63,12 @@ pub fn frosted_pane(p: &Palette, screen: Rect, t: f32, pane: Rect, lights: Vec<S
     out
 }
 
-/// `visible`: the part of `rect` that will show (the flakes elsewhere are
-/// skipped).
-fn shapes(p: &Palette, rect: Rect, visible: Rect, t: f32, alpha: f32, soft: bool, snow: f32) -> Vec<Shape> {
+fn backdrop(p: &Palette, rect: Rect, alpha: f32) -> Shape {
     let mut mesh = Mesh::default();
     let deep = mix(p.navy, Color32::BLACK, 0.5).gamma_multiply(alpha);
     let base = mix(p.navy, Color32::BLACK, 0.28).gamma_multiply(alpha);
     gradient(&mut mesh, rect, deep, base);
-    let mut out = vec![Shape::mesh(mesh)];
-    for depth in [snow::Depth::Far, snow::Depth::Middle, snow::Depth::Near] {
-        out.extend(snow::flakes(p, rect, visible, t, snow * alpha, depth, soft));
-    }
-    out
+    Shape::mesh(mesh)
 }
 
 const RAIN_ATLAS: &[u8] = include_bytes!("../../../../assets/branding/cypher-rain-atlas.png");

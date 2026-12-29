@@ -20,8 +20,7 @@ script counts it the way cargo-llvm-lines does, with nothing to install:
 Usage (from the repository root):
 
     python scripts/compile-cost.py                     # dev profile, the default build
-    python scripts/compile-cost.py --release --features xr-static-loader
-                                                       # what a release build compiles
+    python scripts/compile-cost.py --release           # what a release build compiles
     python scripts/compile-cost.py --compare <dir>     # against an earlier run's folder
     python scripts/compile-cost.py --parse-only --keep # the kept .ll files again
 

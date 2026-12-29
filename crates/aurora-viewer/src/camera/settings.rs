@@ -557,19 +557,6 @@ impl Default for VrSettings {
     }
 }
 
-/// Headset camera mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum VrView {
-    /// At the avatar's eyes, as in mouselook: the head and what is worn on
-    /// it are hidden the same way.
-    #[default]
-    FirstPerson,
-    /// Native avatar orbit, pan and target travel with level headset viewing
-    /// and translation-only automatic framing.
-    Avatar,
-    Flycam,
-}
-
 impl Default for CameraSettings {
     fn default() -> Self {
         let (camera_offset, focus_offset, offset_scale) = CameraPreset::Rear.values().unwrap_or_default();

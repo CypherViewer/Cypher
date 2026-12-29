@@ -1854,23 +1854,13 @@ mod imp {
     /// (that instance has no DLSS extensions, so DLSS would read as the
     /// driver's refusal).
     static PROBE_BUSY: AtomicBool = AtomicBool::new(false);
-    /// The same for the VR headset's instance ([`xr_instance_extensions`]).
-    /// Apart from the window's: the two instances live side by side (the
-    /// window's stays while VR runs), so a headset probe that found Streamline
-    /// busy must not mark the window's next device, made from an instance
-    /// that has the DLSS extensions, and the reverse.
-    static XR_PROBE_BUSY: AtomicBool = AtomicBool::new(false);
-    /// Counts the devices opened (by [`request_device`], or for a headset,
-    /// [`opened_for_xr`]): what a refused start is kept for.
+    /// Count devices opened by [`request_device`] to track refused starts.
     static OPENS: AtomicU64 = AtomicU64::new(0);
     /// The [`OPENS`] at which Streamline refused to start (0: none). The same
     /// device refuses again, so asking at every target rebuild would only
     /// cost a start and an error in the log each time; a new device, or
     /// [`retry`], asks again.
     static REFUSED: AtomicU64 = AtomicU64::new(0);
-    /// The last device was opened for a VR headset (OpenXR picks its
-    /// extensions, not Streamline): DLSS is not offered until another opens.
-    static XR: AtomicBool = AtomicBool::new(false);
     /// Counts the user's asks to try DLSS again (Preferences' button):
     /// each renderer compares it with the one it last saw
     /// ([`retry_asked`]).
@@ -2709,12 +2699,8 @@ mod imp {
         let busy = BUSY.load(Ordering::Relaxed) || GIVEN_UP.load(Ordering::Relaxed);
         #[cfg(not(windows))]
         let busy = BUSY.load(Ordering::Relaxed);
-        // (BUSY first: a VR headset's device opened without Streamline for that
-        // reason is not the headset's doing)
         if busy && forced() != Some(false) && files() {
             S::Busy
-        } else if XR.load(Ordering::Relaxed) && forced() != Some(false) && files() {
-            S::Vr
         } else if ours {
             if FAILED.load(Ordering::Relaxed) { S::Failed } else { S::Ready }
         } else if forced() == Some(false) {
@@ -3272,22 +3258,6 @@ mod imp {
         Some((extra, low_latency))
     }
 
-    /// The library's instance extensions, for the instance OpenXR makes
-    /// for a VR headset (xr_device.rs): None when DLSS is not set up or
-    /// the query failed (the log says why), and the instance is made as
-    /// before.
-    pub(crate) fn xr_instance_extensions(entry: &ash::Entry) -> Option<Vec<&'static CStr>> {
-        if forced() == Some(false) {
-            return None;
-        }
-        let held = idle(&XR_PROBE_BUSY)?;
-        let dir = folder()?;
-        let lib = sl::lib(dir)?;
-        instance_extensions(lib, &held, entry)
-            .map_err(|e| log::error!("DLSS: {e}, for the VR headset's instance: FSR draws"))
-            .ok()
-    }
-
     /// Streamline's lock, when Streamline may be called for a new instance's
     /// extensions: held by the caller across the query, so that no other
     /// thread enters Streamline beside it. None when a thread holds it longer
@@ -3296,7 +3266,7 @@ mod imp {
     /// a render thread left behind ([`kept_for_left_behind`]): Streamline is not
     /// called beside either, and the instance is made without it (FSR
     /// draws on its devices). `probe` keeps the answer for the devices of
-    /// that instance ([`PROBE_BUSY`], [`XR_PROBE_BUSY`]).
+    /// that instance ([`PROBE_BUSY`]).
     fn idle(probe: &AtomicBool) -> Option<std::sync::MutexGuard<'static, Option<Started>>> {
         static SAID: AtomicBool = AtomicBool::new(false);
         let Some(held) = super::lock_within(&STARTED, END_WAIT) else {
@@ -3327,43 +3297,15 @@ mod imp {
         LEFT_BEHIND.load(Ordering::Relaxed) && held.as_ref().is_some_and(|st| !st.lost.get())
     }
 
-    /// The library's device extensions, for the device OpenXR opens for a
-    /// VR headset (xr_device.rs), whose instance has its extensions: None
-    /// when the lock is busy or the query failed (the log says why), and
-    /// the device is opened as before.
-    pub(crate) fn xr_device_extensions(adapter: &wgpu::hal::vulkan::Adapter) -> Option<Vec<&'static CStr>> {
-        let dir = folder()?;
-        let lib = sl::lib(dir)?;
-        let Some(_held) = super::lock_within(&STARTED, END_WAIT) else {
-            log::error!("DLSS: Streamline still busy after {END_WAIT:?}, for the VR headset's device: FSR draws");
-            return None;
-        };
-        device_extensions(lib, adapter)
-            .map_err(|e| log::error!("DLSS: {e}, for the VR headset's device: FSR draws"))
-            .ok()
-    }
-
-    /// A device is being opened: the one opened for DLSS before is
-    /// forgotten until the new one is known ([`request_device`],
-    /// [`opened_for_xr`]), and a start Streamline refused, or a failure shown,
-    /// is the new device's to find again. Streamline started on the previous
-    /// device is let go ([`let_go`]): its renderer is gone (gpu_recovery.rs
-    /// drops it first), and a device left while it works, VR's after the
-    /// runtime closed, is not kept open by Streamline until DLSS starts again,
-    /// which may be never. False when Streamline's lock could not be taken: the
-    /// new device then opens without Streamline ([`BUSY`]), so that the recovery
-    /// finishes. `xr`: the VR headset's device, from its own instance.
-    pub(crate) fn opening_device(xr: bool) -> bool {
+    /// Release the previous device and clear failures before GPU recovery.
+    /// If Streamline is locked, recovery continues without it.
+    fn opening_device() -> bool {
         let free = let_go(Ending::Moving);
         // (also when the start was not let go: its frame generation is the
         // previous device's)
         fg_forget();
         *opened() = None;
-        XR.store(false, Ordering::Relaxed);
-        // Ray Reconstruction is forgotten with it: only [`request_device`]
-        // opens a device with its extensions (a VR headset's has OpenXR's
-        // and super resolution's), and a refusal belongs to the device
-        // Streamline gave it
+        // Ray reconstruction availability belongs to this device.
         RR_DEVICE.store(false, Ordering::Relaxed);
         RR_KNOWN.store(false, Ordering::Relaxed);
         RR_UNAVAILABLE.store(false, Ordering::Relaxed);
@@ -3375,8 +3317,7 @@ mod imp {
         snapshot_rr().forget();
         FAILED.store(false, Ordering::Relaxed);
         REFUSAL.store(false, Ordering::Relaxed);
-        let probe = if xr { &XR_PROBE_BUSY } else { &PROBE_BUSY };
-        BUSY.store(!free || probe.load(Ordering::Relaxed), Ordering::Relaxed);
+        BUSY.store(!free || PROBE_BUSY.load(Ordering::Relaxed), Ordering::Relaxed);
         OPENS.fetch_add(1, Ordering::Relaxed);
         free
     }
@@ -3489,28 +3430,6 @@ mod imp {
                 abandon(old);
                 true
             }
-        }
-    }
-
-    /// OpenXR opened `device` for a VR headset (xr_device.rs). `with_dlss`: with
-    /// the DLSS extensions on its instance and device, and then DLSS draws
-    /// there as on a device of [`request_device`]; without, DLSS is not
-    /// offered while the headset owns the device, and Preferences says why.
-    pub(crate) fn opened_for_xr(adapter: &wgpu::Adapter, device: &wgpu::Device, with_dlss: bool) {
-        // (with the interposer as the loader, `xr_entry`, Streamline
-        // attached to it either way)
-        #[cfg(windows)]
-        held_attached(device);
-        if with_dlss {
-            *opened() = Some((adapter.clone(), device.clone()));
-            log::info!(
-                "DLSS: VR headset's device opened with the DLSS extensions on {}",
-                adapter.get_info().name
-            );
-        } else {
-            *opened() = None;
-            XR.store(true, Ordering::Relaxed);
-            log::info!("DLSS: VR headset's device opened without the DLSS extensions: FSR draws");
         }
     }
 
@@ -3894,32 +3813,6 @@ mod imp {
         Ok(())
     }
 
-    /// Windows: the Vulkan loader for the instance OpenXR makes for a VR
-    /// headset (xr_device.rs): the interposer, the library made ready, so
-    /// that Streamline sees that instance and its device made. None for
-    /// the system's loader (no DLSS in VR then: the log says why).
-    #[cfg(windows)]
-    pub(crate) fn xr_entry() -> Option<ash::Entry> {
-        if forced() == Some(false) {
-            return None;
-        }
-        let dir = folder()?;
-        if !let_go(Ending::Moving) {
-            return None;
-        }
-        let held = idle(&XR_PROBE_BUSY)?;
-        let lib = sl::lib(dir)?;
-        let ready = fresh(lib, &held).and_then(|()| ensure_init(lib));
-        drop(held);
-        match ready {
-            Ok(()) => Some(interposer_entry(lib)),
-            Err(e) => {
-                log::error!("DLSS: {e}, for the VR headset: FSR draws");
-                None
-            }
-        }
-    }
-
     /// The device opened with the DLSS extensions, when [`instance`] made the
     /// instance; `None` to open it the usual way (also when Streamline's way fails).
     pub(crate) fn request_device(
@@ -3931,7 +3824,7 @@ mod imp {
         // (what the last device had for the presenter is not this one's)
         #[cfg(target_os = "linux")]
         PRESENTER_DEVICE.store(0, Ordering::Relaxed);
-        if !opening_device(false) || !INSTANCE.load(Ordering::Relaxed) {
+        if !opening_device() || !INSTANCE.load(Ordering::Relaxed) {
             return None;
         }
         let dir = folder()?;
@@ -8519,29 +8412,6 @@ mod imp {
 
     pub(crate) fn left_behind() {}
 
-    #[cfg(windows)]
-    pub(crate) fn xr_entry() -> Option<ash::Entry> {
-        None
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(crate) fn xr_instance_extensions(_: &ash::Entry) -> Option<Vec<&'static std::ffi::CStr>> {
-        None
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(crate) fn xr_device_extensions(_: &wgpu::hal::vulkan::Adapter) -> Option<Vec<&'static std::ffi::CStr>> {
-        None
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(crate) fn opening_device(_: bool) -> bool {
-        true
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(crate) fn opened_for_xr(_: &wgpu::Adapter, _: &wgpu::Device, _: bool) {}
-
     pub(crate) fn folder_named() -> Option<String> {
         None
     }
@@ -9573,9 +9443,7 @@ pub(crate) use imp::{
 #[cfg(all(feature = "dlss", target_os = "linux"))]
 pub(crate) use imp::{Presenter, pause_presenter, present_pace, presenter_ever_started, reflex_sleep, update};
 #[cfg(windows)]
-pub(crate) use imp::{fg_ever_loaded, forget_instance, reflex_rest, swapchains_past_streamline, xr_entry};
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) use imp::{opened_for_xr, opening_device, xr_device_extensions, xr_instance_extensions};
+pub(crate) use imp::{fg_ever_loaded, forget_instance, reflex_rest, swapchains_past_streamline};
 #[cfg(all(feature = "dlss", windows, target_arch = "x86_64"))]
 pub(crate) use imp::{win_reflex_sleep, win_simulation_end};
 

@@ -1,0 +1,306 @@
+/* Places adopts the native narrow layout and splits the catalogue at 760px. */
+.plWindow {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+  padding: 6px 10px 8px;
+  font-size: 13px;
+  container-type: inline-size;
+}
+.plWindow :is(button, input, select) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  padding: 4px 7px;
+  min-height: 28px;
+  margin: 0;
+}
+.plWindow button {
+  background: none;
+  white-space: nowrap;
+}
+.plWindow button:is(:enabled:hover, [aria-pressed="true"]) {
+  background: var(--raised);
+}
+.plWindow button[aria-pressed="true"],
+.plYes,
+.plIcon {
+  color: var(--green);
+}
+.plWindow select {
+  width: auto;
+  min-width: 0;
+  max-width: 40%;
+}
+.plWindow input,
+.plTools strong,
+.plFooter span,
+.plTitle {
+  min-width: 0;
+  flex: 1;
+}
+.plWindow input {
+  background: var(--field);
+  padding-inline: 9px;
+}
+.plWindow
+  :is(small, .plNotes, .plNo, .plEmpty, .plDay, .plHere, .plFooter, dt) {
+  color: var(--soft);
+  font-size: 12px;
+}
+.plWindow :is(.plTabs, .plTools, .plActions, .plFooter, .plEntry, .plHere) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.plWindow .plTabs {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-block: 2px;
+}
+.plWindow .plTabs button {
+  flex: 1;
+}
+.plIcon,
+.plIcon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.plWindow button .plIcon {
+  color: inherit;
+}
+.plBody,
+.plGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1;
+}
+.plList,
+.plSheet {
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.plList {
+  padding: 2px;
+  background: color-mix(in srgb, var(--field) 52%, transparent);
+  border-radius: var(--radius);
+}
+.plEntry {
+  user-select: none;
+  cursor: pointer;
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+.plEntry:hover {
+  background: var(--raised);
+}
+.plEntry[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+}
+.plWindow .plEntry,
+.plWindow .plTools {
+  gap: 8px;
+}
+.plEntry > small {
+  white-space: nowrap;
+}
+.plWindow strong {
+  font-weight: 600;
+}
+.plWindow :is(.plTitle > *, .plTools strong, .plDetail strong, .plHere) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plEmpty {
+  padding: 18px;
+  text-align: center;
+}
+.plDay {
+  font-weight: 600;
+  padding: 5px 7px;
+  background: var(--bar);
+  position: sticky;
+  top: 0;
+}
+.plDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  max-height: 39%;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  background: var(--bar);
+}
+.plDetail strong {
+  flex: none;
+}
+.plNotes {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  min-height: 0;
+}
+.plActions {
+  justify-content: end;
+  flex-wrap: wrap;
+}
+.plWindow .plLocate {
+  float: right;
+  background: var(--raised);
+  margin: 0 0 3px 6px;
+  color: var(--green);
+  padding-inline: 6px;
+}
+.plWindow .plDistance {
+  color: var(--green);
+}
+.plWindow .plActions button[aria-label] {
+  padding-inline: 6px;
+}
+.plWindow .plActions button {
+  background: var(--raised);
+  padding-inline: 12px;
+}
+.plWindow .plActions .plGo:is(button, :enabled:hover) {
+  background: var(--accent);
+  color: var(--ink);
+}
+.plWindow .plPopup {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  max-height: calc(100% - 8px);
+  max-width: calc(100% - 8px);
+  overflow: auto;
+  padding: 4px;
+  background: var(--panel);
+  border-radius: var(--radius);
+  box-shadow: 0 3px 15px color-mix(in srgb, var(--ink) 50%, transparent);
+}
+.plWindow .plPopup button {
+  padding-inline: 10px;
+  justify-content: flex-start;
+  gap: 9px;
+}
+.plWindow .plPopup button:focus {
+  background: var(--raised);
+}
+.plWindow .plActions button[aria-haspopup="menu"] {
+  padding-inline: 6px;
+}
+.plHere {
+  padding: 6px 8px;
+  background: var(--bar);
+  border-radius: var(--radius);
+}
+.plHere:empty {
+  display: none;
+}
+.plSheet {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.plSheet h3 {
+  font-size: 16px;
+  margin: 0 0 13px;
+  font-weight: 600;
+}
+.plSheet dl {
+  display: grid;
+  grid-template-columns: minmax(85px, 38%) minmax(0, 1fr);
+  margin: 0;
+  gap: 12px;
+}
+.plSheet dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+@container (width < 345px) {
+  .plWindow .plTabs button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .plTabs .plIcon {
+    display: none;
+  }
+  .plGroup .plTabs {
+    flex-wrap: wrap;
+  }
+  .plWindow .plHere:not([hidden]) {
+    display: none;
+  }
+}
+@container (width >= 600px) {
+  .plGroup {
+    flex-direction: row;
+  }
+  .plWindow .plGroup .plTabs {
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 166px;
+  }
+  .plWindow .plGroup .plTabs button {
+    flex: none;
+    justify-content: start;
+    padding: 7px 11px;
+  }
+}
+@container (width < 320px) {
+  .plWindow .plActions button {
+    padding-inline: 6px;
+  }
+  .plWindow .plActions button:not([aria-label]) .plIcon {
+    display: none;
+  }
+}
+@container (width >= 760px) {
+  .plBody {
+    display: grid;
+    grid-template-columns: 20% minmax(206px, 1fr) min(32%, 316px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .plWindow .plBody .plTabs {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .plWindow .plBody .plTabs button {
+    flex: none;
+    justify-content: start;
+    padding: 7px 11px;
+  }
+  .plDetail {
+    max-height: none;
+    padding: 12px;
+    gap: 12px;
+  }
+  .plWindow .plDetail strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 16px;
+  }
+  .plNotes {
+    line-height: 1.7;
+  }
+  .plActions {
+    margin-top: auto;
+  }
+  .plBody:has(.plDetail[hidden]) .plList {
+    grid-column: 2/-1;
+  }
+}

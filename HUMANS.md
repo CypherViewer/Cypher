@@ -577,7 +577,7 @@ notifications; `.command` files on the Desktop for the shortcuts (they can be
 kept in the Dock, right of its line);
 `~/Library/Application Support/org.Aurora.AuroraViewer/logs` for the logs;
 Finder and `pbcopy` for the folder and the clipboard. The Release viewer is
-built like the macOS release (no OpenXR loader, debug info stripped), as a
+built like the macOS release (debug info stripped), as a
 folder like Linux's, not an application bundle. Claude permissions writes the
 rules for the Bash tool, as on Linux.
 
@@ -678,9 +678,6 @@ built.
   commit built is the one GitHub named (a push in between: run it again).
   Once done, even after an error, `src` goes back to `main`: the next
   double-click runs `main`'s script, never the PR's.
-- The OpenXR loader is built in, like in the published zip, when CMake is
-  installed (`winget install Kitware.CMake`); without CMake the script says so,
-  and VR then needs an `openxr_loader.dll` on the PC.
 - Close the viewer of that folder before rebuilding (the script says so).
 
 ## Building and launching by hand

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Keep the web server and browser sessions alive while the worker changes.
+set -eu
+umask 077
+case "${1:-}" in ""|*[!a-z0-9-]*) exit 2;; esac
+[ "${#1}" -le 32 ] || exit 2
+exec 9>"${XDG_RUNTIME_DIR:?}/cypher-handoff-$1"
+flock -n 9
+ctl="$HOME/.local/bin/cypher-headless"
+"$ctl" "$1" logout >/dev/null 2>&1 || :
+sleep 6
+systemctl --user restart "cypher@$1"
+for _ in $(seq 1 24); do
+    if "$ctl" "$1" status >/dev/null 2>&1; then exit 0; fi
+    sleep 2
+done
+exit 1

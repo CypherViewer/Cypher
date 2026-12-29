@@ -693,7 +693,7 @@ impl App {
                 offset: glam::Vec3::ZERO,
             },
             Control::Face(yaw, pitch) => {
-                if self.autopilot.is_some() || self.vr_mode.is_some() || self.world.agent.is_sitting() {
+                if self.autopilot.is_some() || self.world.agent.is_sitting() {
                     return Err(denied());
                 }
                 if self.camera.mouselook() {
@@ -707,7 +707,7 @@ impl App {
                 return Ok(());
             }
             Control::Mouselook(enabled) => {
-                if self.vr_mode.is_some() || self.avatar_studio.active || self.camera.flycam.is_some() {
+                if self.avatar_studio.active || self.camera.flycam.is_some() {
                     return Err(denied());
                 }
                 if self.camera.mouselook() != enabled {

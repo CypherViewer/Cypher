@@ -30,6 +30,9 @@ impl App {
     /// The viewer is in front: one of its windows has the focus, its own
     /// or one outside (`outside::in_front`).
     pub(super) fn in_front(&self) -> bool {
+        if crate::folderstorm_characters::managed::connected() {
+            return self.folderstorm_in_front();
+        }
         crate::outside::in_front(self.focused, self.outside.focused())
     }
 
@@ -526,7 +529,7 @@ mod tests {
     fn the_background_cap_waits_for_another_program_in_front() {
         let settings = Settings::default();
         assert!(settings.background_fps_cap);
-        let cap = |own: bool, outside: bool| frame_cap(&settings, crate::outside::in_front(own, outside), false, true, 60.0, false, None);
+        let cap = |own: bool, outside: bool| frame_cap(&settings, crate::outside::in_front(own, outside), true, 60.0, false, None);
         // the focus in a window outside: the 3D view at its full rate
         assert_eq!(cap(false, true), cap(true, false));
         // another program in front: the background cap

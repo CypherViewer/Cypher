@@ -292,8 +292,8 @@ struct Window {
 /// panel_profile_pick.xml, lltextbase.cpp). Counted in characters, a
 /// text of styled letters (4 bytes each) could pass what the simulator
 /// keeps: the likely cause of #4916, where such a pick was never confirmed.
-pub(super) const PICK_NAME_MAX_BYTES: usize = 254;
-pub(super) const PICK_DESC_MAX_BYTES: usize = 1023;
+pub(crate) const PICK_NAME_MAX_BYTES: usize = 254;
+pub(crate) const PICK_DESC_MAX_BYTES: usize = 1023;
 
 /// How long a saved pick's parcel is waited for before the notice says it
 /// was not confirmed (the simulator answers a stored pick within a second

@@ -223,6 +223,10 @@ fn read_request(pipe: &OwnedHandle, buf: &mut [u8]) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&url).trim().to_owned())
 }
 
+pub fn folderstorm_session_pipe(name: &str) -> io::Result<OwnedHandle> {
+    create_pipe(name, Some(&security::Attributes::new()?))
+}
+
 fn create_pipe(name: &str, security: Option<&security::Attributes>) -> io::Result<OwnedHandle> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};

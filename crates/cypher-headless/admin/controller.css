@@ -1,0 +1,1732 @@
+/* The floater owns its glass, padding here belongs to the contents only. */
+:is(#map, #inventory, #areaSearch, #experiences, #searchPanel) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  gap: 7px;
+  padding: 8px;
+  container-type: inline-size;
+  line-height: 1.35;
+  font-size: 14px;
+  color: var(--text);
+}
+:is(#map, #inventory, #areaSearch, #experiences, #searchPanel)
+  :is(button, input, select, summary) {
+  min-width: 0;
+  min-height: 28px;
+  font: inherit;
+  padding: 4px 7px;
+  margin: 0;
+}
+:is(#map, #inventory, #areaSearch, #experiences, #searchPanel)
+  :is(button, summary) {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+:is(#map, #inventory, #areaSearch, #experiences, #searchPanel) svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+}
+:is(#map, #inventory, #areaSearch, #experiences, #searchPanel)
+  button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent);
+}
+.ctlBar,
+.ctlTabs,
+#travelControls,
+.ctlPlace {
+  display: flex;
+  margin: 0;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+.ctlBar input[type="search"],
+.ctlFill,
+.ctlPlace > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.ctlFooter,
+.ctlStatus,
+#areaState,
+#areaRange,
+#expState,
+#mapTravel,
+#savedPlaces {
+  font-size: 13px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.ctlFooter > button {
+  flex: none;
+}
+#travelControls {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  container-type: inline-size;
+}
+#travelControls button {
+  font-size: 13px;
+  min-height: 31px;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+#map {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  padding: 0;
+}
+#regionMap {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  display: block;
+  background: var(--page);
+  cursor: crosshair;
+}
+#regionMap:active {
+  cursor: grabbing;
+}
+.ctlGlass {
+  position: absolute;
+  background: var(--card);
+  backdrop-filter: blur(9px);
+  border-radius: var(--radius);
+  padding: 5px;
+}
+#map .ctlSearchBox {
+  left: 12px;
+  top: 12px;
+  width: min(330px, calc(100% - 188px));
+  z-index: 1;
+}
+#regionResults,
+#savedPlaces {
+  max-height: 140px;
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+}
+#map :is(#regionResults, #savedPlaces) button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+}
+#map :is(#regionResults, #savedPlaces) button:hover,
+#map summary:hover,
+#map details[open] summary {
+  background: var(--raised);
+}
+#mapMessage:not(:empty) {
+  margin: 3px 5px 0;
+}
+.ctlLayers {
+  right: 12px;
+  top: 12px;
+  display: flex;
+  gap: 2px;
+  z-index: 2;
+}
+#map .ctlLayers summary {
+  display: flex;
+  list-style: none;
+  border-radius: var(--radius);
+}
+.ctlLayers details > div {
+  right: 0;
+  top: calc(100% + 6px);
+  padding: 9px;
+  width: max-content;
+  max-width: calc(100cqw - 24px);
+  max-height: 230px;
+  overflow: auto;
+}
+#map .ctlLayers .ctlSaved {
+  width: min(336px, calc(100cqw - 24px));
+  max-height: calc(100cqh - 72px);
+}
+#map #mapDrawerTabs {
+  gap: 2px;
+  margin-bottom: 6px;
+}
+#map #mapDrawerTabs button {
+  flex: auto;
+  background: transparent;
+  padding-inline: 5px;
+  font-size: 13px;
+}
+#map #mapDrawerTabs button:hover,
+#map #mapEntries button:focus-visible,
+#map #savedPlaces .ctlPlace button:focus-visible,
+#map #mapDrawerTabs button[aria-pressed="true"],
+#map #mapEntries button:hover {
+  background: var(--raised);
+}
+#map #mapDrawerTabs button[aria-pressed="true"] {
+  color: var(--accent);
+}
+#map #mapFilter {
+  width: 100%;
+  box-sizing: border-box;
+}
+#mapEntries {
+  max-height: min(42cqh, 300px);
+  overflow: auto;
+  margin-block: 4px;
+}
+#map #mapEntries button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+}
+#mapEntries small {
+  text-align: right;
+  color: var(--soft);
+}
+#map #mapCount {
+  color: var(--soft);
+  margin: 0;
+}
+#map #mapDirectory .ctlBar button {
+  padding: 4px;
+}
+
+#map .ctlOptions {
+  max-height: calc(100cqh - 72px);
+}
+#mapAtlas small {
+  display: block;
+  margin: 4px;
+  color: var(--muted);
+}
+#mapAtlas a {
+  color: var(--accent);
+}
+.ctlOptions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#map .ctlOptions input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.ctlDetails {
+  bottom: 12px;
+  left: 12px;
+  width: min(440px, calc(100% - 78px));
+  padding: 8px;
+}
+.ctlDetails h3,
+.ctlSaved h3,
+#dirDetails h3 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+#map .ctlDetails > .ctlBar button {
+  background: transparent;
+}
+#map .ctlDetails > .ctlBar button:hover {
+  background: var(--raised);
+}
+.ctlMapNav {
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+  flex-direction: column;
+}
+#mapPosition {
+  color: var(--text);
+  text-shadow: 1px 1px 2px var(--ink);
+  font-size: 12px;
+  padding: 1px 4px;
+  background: var(--card);
+  bottom: 12px;
+  right: 64px;
+  position: absolute;
+}
+.ctlCoordinates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 7px 0;
+}
+#mapGo label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  margin: 0;
+  color: var(--soft);
+}
+#mapGo input {
+  padding: 3px;
+  appearance: textfield;
+}
+#mapGo input::-webkit-inner-spin-button {
+  display: none;
+}
+#mapGo button:first-child {
+  flex: 1;
+}
+#mapTravel {
+  color: var(--green);
+}
+@container (width < 694px) {
+  #mapPosition:has(+ .ctlDetails:not([hidden])) {
+    display: none;
+  }
+}
+@container (width < 415px) {
+  #mapGo button:is(#mapPath, #mapTeleport) svg {
+    display: none;
+  }
+  #mapGo button {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+}
+@container (width < 338px) {
+  #mapGo #mapPath {
+    font-size: 0;
+    gap: 0;
+  }
+  #mapGo button#mapPath svg {
+    display: block;
+  }
+}
+.ctlList {
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  background: var(--field);
+  border-radius: var(--radius);
+  padding: 4px;
+  scrollbar-color: var(--raised) transparent;
+}
+.ctlList small,
+.ctlEmpty {
+  font-size: 13px;
+  color: var(--soft);
+}
+.ctlEmpty {
+  padding: 8px;
+}
+
+#inventory {
+  position: relative;
+}
+#inventory #invTabs {
+  gap: 2px;
+}
+#inventory #invTabs button {
+  flex: 1;
+  background: transparent;
+  color: var(--text);
+  padding: 0 5px;
+}
+#inventory #invTabs button:hover {
+  background: var(--raised);
+}
+#inventory #invTabs button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--accent);
+}
+#inventory .invDragging {
+  opacity: 0.58;
+}
+#inventory :is(#invList, #invPath, #invTree, #invStrip) button.invDrop,
+#inventory #invRoot.invDrop {
+  background: var(--accent);
+  color: var(--ink);
+  outline: 1px solid var(--accent);
+}
+#inventory .invFacts button {
+  margin-right: 3px;
+  margin-bottom: 2px;
+}
+#inventory .invWorn {
+  color: var(--accent);
+}
+.invNavigation {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+#inventory .invNavigation > button,
+#inventory .invSearchBar > button {
+  background: transparent;
+}
+#inventory .invNavigation > button:hover,
+#inventory .invSearchBar > button:hover {
+  background: var(--raised);
+}
+#inventory
+  .invNavigation
+  button:is([aria-pressed="true"], [aria-expanded="true"]),
+#inventory .invSearchBar > button[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--ink);
+}
+#inventory #invFilter {
+  margin-left: auto;
+}
+#invFilter span {
+  display: none;
+}
+#invPath {
+  display: flex;
+  overflow: auto;
+  flex: 0 0 100%;
+  order: 1;
+  min-width: 0;
+  align-items: center;
+  scrollbar-width: thin;
+}
+#invPath button {
+  flex: none;
+  background: transparent;
+  justify-content: flex-start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#invStrip {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  flex: none;
+  scrollbar-width: thin;
+}
+#inventory .invTab {
+  display: flex;
+  align-items: center;
+  background: var(--field);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+#inventory .invTab:has([aria-pressed="true"]) {
+  background: var(--raised);
+}
+#inventory .invTab button {
+  max-width: 13em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  background: transparent;
+}
+#inventory .invTab button[aria-pressed="true"] {
+  color: var(--accent);
+}
+#inventory .invTab button:last-child {
+  display: flex;
+  padding-inline: 4px;
+}
+#inventory .invTab.before {
+  box-shadow: inset 2px 0 var(--accent);
+}
+#inventory .invTab.after {
+  box-shadow: inset -2px 0 var(--accent);
+}
+#inventory .invTab.moving {
+  opacity: 0.6;
+}
+#inventory .invTab button:hover {
+  background: var(--bar);
+}
+#invPathEdit {
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+#inventory #invPathOptions {
+  left: 8px;
+  right: 8px;
+  max-height: min(240px, 48%);
+}
+#inventory #invPathOptions button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+}
+#inventory #invPathOptions small {
+  display: block;
+  padding: 5px;
+  color: var(--soft);
+}
+#inventory #invNewTab {
+  flex: none;
+  background: transparent;
+  color: var(--soft);
+}
+#invPath button + button:before {
+  content: "›";
+  color: var(--soft);
+  margin-right: 4px;
+}
+#invPath button:last-child {
+  color: var(--green);
+}
+.invPopup {
+  position: absolute;
+  top: 39px;
+  right: 8px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 46px);
+  overflow: auto;
+  z-index: 4;
+  background: var(--bar);
+  border-radius: var(--radius);
+  padding: 5px;
+  box-shadow: 0 4px 15px var(--page);
+}
+#inventory .invPopup button,
+#inventory .invPopup label {
+  display: flex;
+  justify-content: flex-start;
+  gap: 7px;
+  align-items: center;
+  background: transparent;
+  width: 100%;
+  min-height: 28px;
+}
+#inventory .invPopup button[aria-pressed="true"] {
+  color: var(--green);
+  background: var(--raised);
+}
+#inventory .invPopup button:hover {
+  background: var(--panel);
+}
+#inventory .invPopup label {
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+#inventory .invPopup input {
+  accent-color: var(--accent);
+  width: 16px;
+  min-height: 16px;
+}
+.invPopup select {
+  flex: 1;
+}
+#invFilters select {
+  flex: 1;
+}
+#inventory #invSelect[aria-pressed="true"],
+#inventory #invFavorite[aria-pressed="true"],
+#inventory #invPane[aria-expanded="true"] {
+  background: var(--raised);
+  color: var(--accent);
+}
+#invFilters,
+#invChips {
+  flex-wrap: wrap;
+}
+#invFilters select {
+  min-width: min(100%, 95px);
+}
+#inventory #invChips button {
+  font-size: 12px;
+  min-height: 22px;
+  color: var(--green);
+}
+#invClipboard {
+  padding-left: 7px;
+  background: var(--field);
+  color: var(--green);
+  border-radius: var(--radius);
+}
+#invClipboard span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#invEdit {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(340px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--bar);
+  box-shadow: 0 4px 15px var(--page);
+}
+#invEditLabel {
+  overflow-wrap: anywhere;
+}
+#invEditState {
+  color: var(--soft);
+}
+#invEditState:empty {
+  display: none;
+}
+#inventory .invItemMenu select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 230px;
+  margin-bottom: 3px;
+}
+.invItemMenu small {
+  display: block;
+  padding: 4px 7px;
+  color: var(--soft);
+}
+.invDocument {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.invDocument strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.invDocument textarea {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--radius);
+  padding: 10px;
+}
+#invScript textarea {
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  tab-size: 4;
+}
+.invDocument .invFind {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.invDocument .invFind input[type="search"] {
+  min-width: 0;
+  flex: 1;
+  margin-inline-end: 4px;
+}
+.invDocument .invFind button {
+  display: flex;
+  padding: 3px;
+}
+.invDocument .invFind svg {
+  width: 16px;
+  height: 16px;
+}
+.invDocument .invFind label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.invDocument .invFind input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.invDocument small {
+  color: var(--soft);
+}
+#invProperties button {
+  align-self: flex-end;
+  font-size: 13px;
+  padding: 4px 9px;
+}
+#invActions {
+  right: auto;
+  width: max-content;
+}
+#invPane {
+  flex: none;
+}
+#invGrip {
+  display: none;
+}
+#invBody {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+#invTree {
+  display: none;
+  min-height: 0;
+  overflow: auto;
+  background: var(--field);
+  border-radius: var(--radius);
+  padding: 5px;
+}
+.invShowTree #invTree {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(100%, var(--tree-width));
+  z-index: 3;
+  background: var(--bar);
+  box-shadow: 0 3px 14px var(--page);
+}
+.invBranch {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+#inventory #invTree button {
+  background: transparent;
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 4px;
+  font-size: 13px;
+}
+#inventory #invTree .invArrow {
+  flex: 0 0 20px;
+  width: 20px;
+  padding: 0;
+  justify-content: center;
+}
+#inventory #invTree .invArrow:disabled {
+  visibility: hidden;
+}
+.invArrow[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+#invTree span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#invTree svg {
+  color: var(--accent);
+}
+#inventory #invTree button[aria-current="page"] {
+  background: var(--raised);
+}
+#invMain {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+  container-name: entries;
+}
+#invColumns {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 10px;
+  margin-bottom: 3px;
+}
+#inventory #invColumns button {
+  color: var(--soft);
+  justify-content: flex-start;
+  padding-inline: 0;
+  font-size: 13px;
+  background: transparent;
+}
+#invColumns button:first-child {
+  flex: 1;
+}
+#invColumns button[value="kind"],
+#invList small {
+  flex: 0 0 100px;
+}
+#inventory #invColumns button[value="created_at"],
+#invList time {
+  display: none;
+  flex: 0 0 116px;
+  color: var(--soft);
+  font-size: 13px;
+}
+@container entries (width >= 440px) {
+  #inventory #invColumns button[value="created_at"],
+  #invList.list time {
+    display: block;
+    text-align: left;
+  }
+}
+#invList .ctlItem {
+  display: flex;
+  gap: 7px;
+  min-height: 24px;
+  padding: 2px 6px;
+  align-items: center;
+  width: 100%;
+  background: transparent;
+  line-height: 20px;
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 400;
+}
+#invList .ctlItem > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+#inventory #invList .invStar svg {
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+  color: var(--accent);
+  vertical-align: -1px;
+}
+#invList small {
+  display: none;
+}
+@container entries (width >= 350px) {
+  #invColumns {
+    display: flex;
+  }
+  #invList.list small {
+    display: block;
+    font-size: 13px;
+    color: var(--soft);
+  }
+}
+.ctlTree {
+  display: flex;
+  color: var(--soft);
+  flex: none;
+}
+.invFolder .ctlTree,
+#invDetails .ctlTree {
+  color: var(--accent);
+}
+#invList .ctlItem.chosen {
+  background: var(--raised);
+  color: var(--green);
+}
+#invList .ctlItem.chosen:hover {
+  background: var(--raised);
+}
+#invList button:hover,
+#inventory #invColumns button:hover,
+#inventory #invTree button:hover,
+#invPath button:hover,
+.ctlResult:hover {
+  background: var(--panel);
+}
+#invProperties {
+  height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  user-select: text;
+}
+#invSelection,
+#invProperties .invCompareBar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-block: 0 6px;
+}
+#invSelection {
+  flex-wrap: wrap;
+}
+#inventory #invSelection button {
+  min-width: 0;
+  padding-inline: 6px;
+  flex: auto;
+}
+#invProperties .invCompareBar select {
+  min-width: 0;
+  flex: 1;
+}
+#invProperties .invCompareBar button {
+  display: flex;
+  margin: 0;
+  padding: 4px;
+  flex: none;
+}
+#invProperties .invCompareBar svg {
+  width: 18px;
+  height: 18px;
+}
+#invProperties .invHeadline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#invProperties .invHeadline svg {
+  width: 36px;
+  height: 36px;
+  color: var(--green);
+}
+#invProperties :is(dt, span, small, thead) {
+  color: var(--soft);
+}
+#invProperties :is(h3, h4, dd, p) {
+  margin: 0;
+}
+#invProperties :is(h4, caption) {
+  color: var(--soft);
+  font-size: 13px;
+  text-align: left;
+  font-weight: 600;
+  margin: 16px 0 6px;
+}
+#invProperties p {
+  white-space: pre-wrap;
+  background: var(--field);
+  border-radius: var(--radius);
+  padding: 8px;
+  min-height: 52px;
+}
+#invProperties dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin-bottom: 0;
+}
+#invProperties table {
+  width: 100%;
+  font-size: 13px;
+  text-align: center;
+  margin-bottom: 12px;
+}
+#invProperties tbody th {
+  font-weight: 400;
+  text-align: left;
+}
+#invProperties :is(td, th) {
+  padding: 4px 0;
+}
+#invProperties input[type="checkbox"] {
+  appearance: none;
+  border: 1px solid var(--edge);
+  border-radius: calc(var(--radius) / 2);
+  vertical-align: middle;
+  background: var(--field);
+  min-height: 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  opacity: 1;
+}
+#invProperties input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+#invProperties input[type="checkbox"]:checked::after {
+  display: block;
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin: 1px 4px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: rotate(42deg);
+}
+#invDetails {
+  max-height: 35%;
+  overflow: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  background: var(--field);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.invFacts {
+  min-width: 0;
+}
+#inventory #invDetails button {
+  font-size: 13px;
+  white-space: normal;
+}
+#invDetails h3,
+#invTree h3,
+#invList h3 {
+  margin: 0;
+  font-size: 14px;
+}
+#invList h3,
+#invTree h3 {
+  padding: 7px;
+  color: var(--soft);
+}
+#invDetails :is(small, p) {
+  font-size: 13px;
+  color: var(--soft);
+  margin: 4px 0;
+}
+#inventory #invDetails svg {
+  width: 34px;
+  height: 34px;
+}
+#invList:is(.gallery, .tiles, .compact, .combination) {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--inv-tile)), 1fr)
+  );
+  gap: 6px;
+  align-content: start;
+}
+#invList:is(.gallery, .combination) .ctlItem {
+  flex-direction: column;
+  padding-block: 10px;
+  gap: 3px;
+}
+#invList:is(.gallery, .combination) .ctlItem > span:nth-child(2) {
+  max-width: 100%;
+  flex: auto;
+  font-size: 13px;
+}
+#invList:is(.gallery, .combination) svg {
+  width: calc(var(--inv-tile) * 0.5);
+  height: calc(var(--inv-tile) * 0.5);
+}
+#invList.combination .invFolder {
+  grid-column: 1/-1;
+  flex-direction: row;
+  padding-block: 3px;
+  gap: 6px;
+}
+#invList.combination .invFolder svg {
+  width: 16px;
+  height: 16px;
+}
+#invList.compact {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 2px;
+}
+#invList.tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+}
+#invList.tiles .ctlItem {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 1px;
+  padding-block: 6px;
+}
+#invList.tiles .ctlTree {
+  grid-row: 1/3;
+}
+#invList.tiles svg {
+  width: 30px;
+  height: 30px;
+}
+#invList.tiles small {
+  display: block;
+}
+#invList .ctlEmpty {
+  grid-column: 1/-1;
+}
+@container (width >= 700px) {
+  #inventory #invPane {
+    display: none;
+  }
+  #invBody {
+    display: grid;
+    grid-template-columns: var(--tree-width) 8px minmax(0, 1fr);
+    column-gap: 0;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  #invTree,
+  .invShowTree #invTree {
+    display: block;
+    grid-row: 1/3;
+    position: static;
+    background: var(--field);
+    box-shadow: none;
+    width: auto;
+    z-index: auto;
+  }
+  #invGrip {
+    display: block;
+    cursor: col-resize;
+    touch-action: none;
+    grid-row: 1/3;
+    grid-column: 2;
+    flex: 0 0 8px;
+  }
+  #invGrip:is(:hover, :focus-visible, :active) {
+    background: linear-gradient(
+      to right,
+      transparent 3px,
+      var(--accent) 3px 5px,
+      transparent 5px
+    );
+  }
+  #invDetails {
+    grid-column: 3;
+    max-height: 100px;
+  }
+  #invFilter span {
+    display: inline;
+  }
+}
+@container (width >= 1020px) {
+  #invPath {
+    order: 0;
+    flex: 1;
+  }
+  #invBody {
+    display: flex;
+    flex-direction: row;
+  }
+  #invTree,
+  .invShowTree #invTree {
+    flex: 0 0 var(--tree-width);
+  }
+  #invDetails {
+    width: 242px;
+    margin-left: 6px;
+    max-height: none;
+    align-items: stretch;
+    flex-direction: column;
+    padding: 14px;
+  }
+  #inventory #invDetails svg {
+    width: 66px;
+    height: 66px;
+    margin: 8px auto 16px;
+  }
+  #invDetails h3 {
+    font-size: 16px;
+  }
+  #invDetails :is(small, p) {
+    margin: 10px 0;
+  }
+}
+@container (width < 327px) {
+  #inventory .invNavigation > button {
+    padding-inline: 4px;
+  }
+}
+.ctlTabs {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#dirTypes button,
+#expTabs button {
+  background: transparent;
+  font-size: 13px;
+}
+#dirTypes button:hover,
+#expTabs button:hover {
+  background: var(--raised);
+}
+.ctlSplit {
+  display: flex;
+  min-height: 0;
+  gap: 7px;
+  flex: 1;
+}
+#dirDetails {
+  width: min(372px, 42%);
+  background: var(--field);
+  border-radius: var(--radius);
+  overflow: auto;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+#dirDetails p {
+  color: var(--soft);
+}
+#dirDetails .dirFacts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin-block: 12px;
+}
+#dirDetails .dirFacts dt {
+  color: var(--soft);
+}
+#dirDetails .dirFacts dd {
+  margin: 0;
+}
+.ctlResult {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 7px;
+  border-radius: var(--radius);
+}
+.ctlResult > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ctlResult > button {
+  flex: none;
+}
+#dirList .ctlResult > div {
+  cursor: pointer;
+}
+#dirList .chosen {
+  background: var(--raised);
+}
+#findArea select {
+  width: auto;
+}
+#areaDistances {
+  display: flex;
+  gap: 3px;
+}
+#areaDistances button {
+  padding: 0;
+  height: 45px;
+  align-items: flex-end;
+  flex: 1;
+  background: var(--field);
+}
+#areaDistances button span {
+  display: block;
+  width: 100%;
+  background: var(--dark);
+  border-radius: var(--radius);
+}
+#areaDistances button[aria-pressed="true"] span,
+#areaDistances button:hover span {
+  background: var(--accent);
+}
+
+@container (width < 540px) {
+  .ctlSplit {
+    flex-direction: column;
+  }
+  #dirDetails {
+    width: 100%;
+    max-height: 64%;
+    padding: 8px;
+  }
+  #dirDetails .dirPreview,
+  #dirDetails .dirFacts {
+    font-size: 13px;
+    margin-block: 6px;
+  }
+  #dirDetails .dirFacts {
+    row-gap: 2px;
+  }
+  #dirDetails p {
+    margin: 4px 0;
+  }
+}
+
+#mapGo,
+#mapSearch {
+  margin: 0;
+}
+#pointDistance {
+  font-size: 12px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+#mapPosition {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  border-radius: var(--radius);
+  padding: 5px 7px;
+}
+#mapPosition:not(:empty)::before {
+  content: "";
+  width: var(--scale-width);
+  height: 6px;
+  border: 1px solid currentColor;
+  border-top: 0;
+}
+@container (width < 350px) {
+  #pointDistance {
+    display: none;
+  }
+  #invList .ctlItem small {
+    font-size: 12px;
+  }
+}
+#map #mapGlobe {
+  background: transparent;
+}
+#map #mapGlobe:hover {
+  background: var(--raised);
+}
+#map #mapGlobe[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent);
+}
+@container (width < 366px) {
+  #map .ctlLayers {
+    right: 7px;
+    top: 7px;
+  }
+  #map .ctlSearchBox {
+    left: 7px;
+    top: 7px;
+    width: calc(100% - 163px);
+  }
+  #map #mapGlobe svg {
+    display: none;
+  }
+}
+
+#miniMap {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  height: 100%;
+  font-size: 13px;
+  container-type: inline-size;
+}
+#miniRadar {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+#miniRadar:active {
+  cursor: grabbing;
+}
+#miniScale,
+#miniOptions,
+.miniBar,
+#miniHint,
+#miniContext {
+  position: absolute;
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: 3px;
+}
+#miniScale {
+  bottom: 5px;
+  left: 5px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+}
+#miniScale::before {
+  content: "";
+  width: var(--mini-width);
+  height: 5px;
+  border: 1px solid currentColor;
+  border-top: none;
+}
+#miniMap button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 23px;
+  min-height: 23px;
+  padding: 3px;
+  background: transparent;
+}
+#miniMap button[aria-pressed="true"],
+#miniMap button:hover {
+  background: var(--raised);
+}
+.miniBar {
+  bottom: 5px;
+  right: 5px;
+  display: flex;
+  gap: 2px;
+}
+#miniOptions {
+  top: 5px;
+  right: 5px;
+}
+#miniMap svg {
+  width: 16px;
+  height: 16px;
+}
+#miniHint {
+  top: 5px;
+  left: 5px;
+  color: var(--text);
+  max-width: calc(100% - 40px);
+  pointer-events: none;
+}
+#miniContext {
+  right: 4px;
+  top: 30px;
+  max-height: calc(100% - 34px);
+  overflow: auto;
+  min-width: min(155px, 96%);
+  z-index: 1;
+  padding: 6px;
+}
+#miniContext label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+}
+#miniContext input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  min-height: 0;
+}
+#miniContext select {
+  font-size: 13px;
+  padding: 2px;
+  min-height: 22px;
+  margin: 0;
+}
+#miniContext button {
+  width: 100%;
+  justify-content: start;
+}
+@media (hover: hover) {
+  #miniMap:not(:hover):not(:focus-within) :is(.miniBar, #miniOptions) {
+    opacity: 0;
+  }
+}
+@container (width < 202px) {
+  #miniMap:hover #miniScale {
+    display: none;
+  }
+}
+
+#dirTools,
+#dirOptions,
+#landLimits,
+.dirNavigation {
+  flex-wrap: wrap;
+}
+#dirOptions select {
+  width: auto;
+  max-width: 100%;
+}
+#dirOptions label {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+#dirOptions input {
+  margin: 0;
+}
+:is(#areaSearch, #searchPanel, #experiences) input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  min-height: 16px;
+}
+#dirDetails .dirHeading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+#dirDetails .dirHeading button {
+  flex: none;
+  background: var(--raised);
+}
+.dirNavigation {
+  margin-top: 6px;
+}
+#dirRatings {
+  gap: 8px;
+}
+#dirTools select {
+  width: auto;
+}
+#dirCount,
+#dirTypes small {
+  color: var(--soft);
+  font-size: 13px;
+}
+#dirTypes [aria-pressed="true"] small {
+  color: var(--ink);
+}
+#landLimits label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#landLimits input {
+  width: 92px;
+}
+.dirPreview {
+  margin-block: 8px;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+#dirDetails h3 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#areaSearch #areaRange {
+  font-size: 13px;
+  min-height: 22px;
+  background: transparent;
+  color: var(--accent);
+  padding: 1px 5px;
+}
+#areaSearch #areaRange:disabled {
+  opacity: 1;
+  color: var(--soft);
+}
+#areaSearch #findArea input[type="search"] {
+  flex: 0 1 50%;
+}
+#areaSearch #areaFilters {
+  display: grid;
+  grid-template-columns: 1fr 1fr 115px auto;
+  gap: 6px;
+  align-items: end;
+}
+#areaFilters label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--soft);
+  min-width: 0;
+}
+#areaSearch #areaKinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(83px, 1fr));
+  grid-column: 1/-1;
+  gap: 6px;
+}
+#areaSearch #areaKinds select {
+  width: 100%;
+  font-size: 12px;
+  min-width: 0;
+}
+#areaSearch {
+  position: relative;
+}
+#areaContext small {
+  padding: 2px 5px;
+}
+#areaSearch .areaGrid.ctlResult:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+#areaSearch .areaActions {
+  display: flex;
+  gap: 3px;
+  justify-content: end;
+}
+#areaSearch .areaActions button {
+  padding-inline: 5px;
+}
+#areaSearch .areaGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 86px 140px;
+  gap: 4px;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 4px;
+}
+#areaSearch #areaColumns {
+  padding-inline: 8px;
+  color: var(--soft);
+}
+#areaSearch #areaColumns button {
+  justify-content: start;
+  background: transparent;
+  font-size: 13px;
+  padding-inline: 0;
+}
+#areaSearch #areaColumns button:hover {
+  color: var(--green);
+}
+#areaSearch .areaGrid span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#areaSearch .areaGrid span:nth-child(2) {
+  font-size: 13px;
+  color: var(--soft);
+}
+#areaSearch .ctlDistance {
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+#areaSearch .areaGrid.ctlResult button {
+  font-size: 13px;
+}
+@container (width < 570px) {
+  #areaSearch #areaFilters {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  #areaSearch .areaGrid {
+    grid-template-columns: minmax(0, 1fr) 62px 134px;
+  }
+  #areaSearch #areaFilters {
+    max-height: 140px;
+    overflow: auto;
+  }
+  #areaSearch #areaColumns button:nth-child(2) {
+    display: none;
+  }
+  #areaSearch .areaGrid.ctlResult span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  #areaSearch .areaGrid span:nth-child(2):empty {
+    display: none;
+  }
+  #areaSearch .areaGrid .ctlDistance,
+  #areaSearch .areaGrid.ctlResult .areaActions {
+    grid-row: 1/3;
+  }
+  #areaSearch .areaGrid .ctlDistance {
+    grid-column: 2;
+  }
+  #areaSearch .areaGrid.ctlResult .areaActions {
+    grid-column: 3;
+  }
+}
+
+#mapMatches {
+  max-height: min(330px, 45cqh);
+  overflow: auto;
+}
+#map #regionResults {
+  max-height: none;
+}
+#mapSuggestions {
+  display: grid;
+  gap: 3px;
+}
+#mapSuggestions button {
+  background: transparent;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#mapSuggestions small {
+  color: var(--soft);
+  flex: none;
+}
+#mapSuggestions button:hover {
+  background: var(--raised);
+}
+#mapTip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  background: var(--bar);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  max-width: min(290px, 75%);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+:is(#map .mapContext, #areaSearch #areaContext) {
+  display: grid;
+  z-index: 6;
+  min-width: min(165px, 90%);
+  max-height: 95%;
+  max-width: 95%;
+  overflow: auto;
+}
+:is(#map .mapContext, #areaSearch #areaContext) button,
+#miniTarget button {
+  background: transparent;
+  justify-content: start;
+}
+#map .mapContext button:focus-visible,
+:is(#map .mapContext, #areaSearch #areaContext) button:hover,
+#miniTarget button:hover {
+  background: var(--raised);
+}
+:is(#map .mapContext, #areaSearch #areaContext) strong,
+#miniTarget strong {
+  display: block;
+  padding: 5px;
+  max-width: 190px;
+  overflow-wrap: anywhere;
+}
+#miniContext {
+  max-width: calc(100% - 8px);
+  overscroll-behavior: contain;
+}
+#miniContext label {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+#miniContext select {
+  min-width: 0;
+  flex: 1 1 86px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+#miniContext:popover-open {
+  position: fixed;
+  width: 208px;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  border: none;
+  inset: auto;
+  box-shadow: 0 3px 14px var(--page);
+}
+#miniTarget select {
+  width: 100%;
+  max-width: min(180px, 85cqw);
+  margin-bottom: 3px;
+}
+#miniHint {
+  overflow-wrap: anywhere;
+  max-height: calc(100% - 38px);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}

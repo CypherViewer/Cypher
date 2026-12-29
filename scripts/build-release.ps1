@@ -151,19 +151,9 @@ try {
     # A shell inherited from a release job must not stamp another commit with
     # its tag. The local build resolves the version from this checkout's Git.
     $previousVersionTag = [Environment]::GetEnvironmentVariable('AURORA_VERSION_TAG', 'Process')
-    # The OpenXR loader built in, like the published exe (release.yml): without
-    # it, VR depends on an openxr_loader.dll found on the PC, which a headset
-    # software update can remove. Building it needs CMake (docs/VR_WINDOWS.md).
-    # On Linux and macOS the published binary has neither (release.yml): no
-    # static loader, and its debug info stripped (about 490 MB with it), as here.
-    $features = @()
     $previousStrip = $env:CARGO_PROFILE_RELEASE_STRIP
     if (-not $onWindows) {
         $env:CARGO_PROFILE_RELEASE_STRIP = 'debuginfo'
-    } elseif (Get-Command cmake -ErrorAction SilentlyContinue) {
-        $features = '--features', 'xr-static-loader'
-    } else {
-        Write-Host 'CMake not found: the OpenXR loader is not built in, VR will need an openxr_loader.dll on this PC. Install CMake (winget install Kitware.CMake) to build it in.' -ForegroundColor Yellow
     }
     try {
         # Removed, not emptied: PowerShell 7 passes $null to a .NET string as
@@ -171,7 +161,7 @@ try {
         Remove-Item -LiteralPath Env:AURORA_VERSION_TAG -ErrorAction SilentlyContinue
         # the Rust version this commit names, one install at a time for the PC
         Install-RustVersion $src
-        Invoke-Checked 'cargo build' { cargo build --release --locked -p aurora-viewer @features }
+        Invoke-Checked 'cargo build' { cargo build --release --locked -p aurora-viewer }
         $tailslideBuild = Join-Path $src 'scripts/build-tailslide.ps1'
         if (Test-Path -LiteralPath $tailslideBuild) {
             Invoke-Checked 'cargo build MCP' { cargo build --release --locked -p folderstorm-mcp }

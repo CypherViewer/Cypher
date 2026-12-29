@@ -572,11 +572,6 @@ are planned or in progress: they are not in the viewer yet.
   headphones (HRTF), and given the reverb of the place around you, changing
   as you walk through a door. Each part has its own switch in Preferences ›
   Sound; HRTF and reverb are off by default.
-- <img src="docs/readme/pill-experimental.svg" alt="Experimental" height="18" align="absmiddle"> **VR headset viewing**: look around the world in stereo with an
-  OpenXR headset, tested on Windows and Linux (the macOS path awaits its
-  first headset), from your avatar's
-  eyes or the desktop camera. Viewing only: exit with Esc to chat, build or
-  move ([setup and limits](docs/VR.md)).
 - **Portals to walk through**: open a portal to a place, drop a landmark
   into the world, or drag a place there from Favorites, Places, the teleport
   history or search results, and walk, run or fly through it to teleport.
@@ -663,8 +658,7 @@ frame on your own PC.
   elsewhere); screen-space indirect light,
   GPU occlusion, enhanced water effects and ray-traced indirect light and
   reflections (all experimental),
-  graphics presets and per-section resets; headset viewing
-  through OpenXR (experimental, view only).
+  graphics presets and per-section resets.
 - **Avatars** — skeleton and Bento animations blended like the Legacy Viewer,
   server bakes, rigged mesh, complexity limits, impostors and look-at;
   a shape editor with textured mesh previews, skin, hair, eyes, tattoo,
@@ -772,7 +766,6 @@ Voice is WebRTC only; Vivox is not supported.
   stay uncompressed and are decoded at each visit).
 - The water effects out of their experimental stage.
 - Immersive sound out of its experimental stage.
-- VR beyond viewing: controllers, menus and moving around in the headset.
 
 The detailed list of what is done, in progress and to do is the team's plan,
 the AV project on It's a Plan; tasks archived at releases before it are in
@@ -1311,8 +1304,6 @@ exe before publishing; the local build also writes it to `version.txt`.
 |---|---|
 | `--title <text>` | Names the window "Cypher Viewer <version> - <text> (Dev)" and its log file |
 | `--fps-limit <fps>` | Caps this instance at 1–500 fps without changing saved preferences |
-| `--vr-mode=first-person\|avatar\|flycam` | Starting camera mode when used with `--vr` |
-| `--vr` | Enters VR once the world shows, with a headset connected (Windows and Linux) |
 | `--language <code>` | Forces the language of this instance (`en`, `fr`, `ja`, or another language added to the catalogues), without changing the saved choice |
 | `--grid <name>` | Selects the login grid: `agni`, `aditi`, a saved grid name/nickname or a login URI (`--loginuri <uri>` too) |
 | `--login-saved` / `--login-saved-account=<username>` | Use the selected saved login or an exact saved username on this grid. Quote a two-part username. Credentials stay in the viewer. |
@@ -1320,6 +1311,7 @@ exe before publishing; the local build also writes it to `version.txt`.
 | `--packaged` | A package manager installs Cypher's updates, as `AURORA_PACKAGED=1` (`docs/LINUX.md`, *Updates*); the link entry Cypher registers passes it, before the link |
 | `<slurl>`, `--url <slurl>` | Starts at this place, or hands it to the viewer already running; must come last |
 | `-h`, `--help` | Shows the help |
+| `--export-map-atlas` | Linux with `cypher-host` only. Write the bundled Agni sector geometry and labels to stdout as JSON and exit before loading settings or opening a display. |
 | `-V`, `--version` | Prints the built version then exits, with no window, log or network |
 | `--uninstall` | Removes what Cypher registered on this computer, prints it and the folders left, then exits, with no window |
 | `--safe` | Starts on the safe graphics (the Potato level); your graphics settings are kept aside and the login screen offers them back |
@@ -1337,8 +1329,6 @@ exe before publishing; the local build also writes it to `version.txt`.
   path of the installed `cypher-viewer.exe` followed by ` --safe`. The Second Life viewer,
   Firestorm and Alchemy list a `--safe` argument too, which no longer does
   anything there.
-- `--vr`: what the VR button's "Restart in VR" passes when the headset was
-  connected after the viewer started (VR is set up at startup).
 - `--language`: also accepts `--language=fr`. An unavailable language falls
   back to English; the argument is meant for demos and screenshots.
 - `<slurl>`: `secondlife://Region/x/y/z`, `hop://grid:port/Region/x/y/z`,
@@ -1476,8 +1466,6 @@ the upstream project; see [TRADEMARKS.md](TRADEMARKS.md). Published Cypher downl
 Cypher Viewer is a third-party viewer independent of Linden Lab.
 Second Life® is a trademark of Linden Research, Inc.
 
-Experimental headset viewing: [cross-platform VR setup and limitations](docs/VR.md).
-
 ## Cypher MCP development
 
 Cypher integrates the Folderstorm2 MCP protocol, sidecar and native viewer bridge. The sidecar communicates over stdio, discovers authenticated loopback endpoints under Cypher's discovery directory and exposes the native tools to an MCP client.
@@ -1491,3 +1479,19 @@ Cypher integrates the Folderstorm2 MCP protocol, sidecar and native viewer bridg
 Build the viewer and sidecar with `cargo build -p aurora-viewer -p folderstorm-mcp`. Start the viewer with `cargo run -p aurora-viewer -- --mcp-api` to enable MCP for that session, or enable Local assistant access in Preferences › Privacy. `CYPHER_MCP_DISCOVERY` can select a separate discovery directory. For an offline viewer demo, run with `AURORA_DEMO=1` or use `viewer_launch` with `demo: true`.
 
 See [quick-start](docs/QUICKSTART.md) for the installed Windows package and autonomous sessions, and [Updates](docs/UPDATES.md) for release channel details.
+
+### Cypher session host (development preview)
+
+Build both binaries with `cargo build -p aurora-viewer -p folderstorm-mcp --locked`.
+Run `cargo run -p aurora-viewer -- --session-host` for the character desk.
+For an isolated viewer use `--profile <name>`. The desk supplies `--managed`
+and private pipes when launching a child. Leave these options out for the ordinary viewer.
+Use offline demo mode for initial trials. This preview retains the recovered five-profile limit. Each managed character runs a full graphical
+viewer process. This preview requires a desktop and does not provide a Debian daemon.
+
+
+### Headless Linux sessions
+
+Build with `cargo build --locked -p cypher-headless` on Linux. See the
+[headless worker guide](crates/cypher-headless/README.md) for installation,
+profile commands, SSH access, MCP and limitations.

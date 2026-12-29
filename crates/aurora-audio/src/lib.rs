@@ -109,6 +109,7 @@ struct Inner {
     stream: Mutex<StreamController>,
     info: Arc<Mutex<OutputInfo>>,
     echo_reference: EchoReference,
+    hosted: Option<Arc<Mutex<output::HostedPlayback>>>,
     // Dropped last: stops the device thread.
     output: output::OutputThread,
 }
@@ -135,7 +136,9 @@ impl std::fmt::Debug for AudioEngine {
 /// An engine whose output device is being opened ([`AudioEngine::start`]).
 /// Dropping it gives the engine up without waiting for the device.
 pub struct EngineStart {
-    inner: Option<Inner>,
+    // Allocate the final handle here to keep pending engines small. Only
+    // poll can hand it out, so it is unique until a successful start.
+    inner: Option<Arc<Inner>>,
     ready: Receiver<Result<(), AudioError>>,
     /// When the device was asked for, until its silence was logged.
     asked: Option<Instant>,
@@ -159,22 +162,25 @@ impl EngineStart {
                 return None;
             }
         };
-        let mut inner = self.inner.take()?;
         Some(match answer {
-            Ok(()) => Ok(AudioEngine { inner: Arc::new(inner) }),
+            Ok(()) => Ok(AudioEngine { inner: self.inner.take()? }),
             Err(e) => {
-                inner.output.leave();
+                self.abandon()?;
                 Err(e)
             }
         })
+    }
+
+    fn abandon(&mut self) -> Option<()> {
+        let mut inner = self.inner.take()?;
+        Arc::get_mut(&mut inner).expect("unpublished engine is unique").output.leave();
+        Some(())
     }
 }
 
 impl Drop for EngineStart {
     fn drop(&mut self) {
-        if let Some(inner) = &mut self.inner {
-            inner.output.leave();
-        }
+        self.abandon();
     }
 }
 
@@ -203,7 +209,31 @@ impl AudioEngine {
     /// device plays, or [`AudioError::NoDevice`] (or `Device`) when there is
     /// no usable output; callers should continue without sound.
     pub fn start(device: Option<String>) -> EngineStart {
+        Self::start_inner(device, false)
+    }
+
+    /// Private, playback-only hosted viewer. No output device or loopback
+    /// capture is opened. Only the interface, ambient and SFX buses play.
+    pub fn start_hosted() -> EngineStart {
+        Self::start_inner(None, true)
+    }
+
+    /// Up to 200 ms of new interleaved, little-endian 32 kHz stereo i16 PCM
+    /// and its cursor. A zero cursor starts at the live edge. Neither a
+    /// desktop engine nor a different login can supply previous samples.
+    pub fn hosted_pcm(&self, login: u128, offset: u64) -> Option<(u64, Vec<u8>)> {
+        let playback = self.inner.hosted.as_ref()?;
+        let mut state = playback.try_lock()?;
+        Some(state.pull(login, offset, Instant::now()))
+    }
+
+    fn start_inner(device: Option<String>, hosted: bool) -> EngineStart {
         let params = Arc::new(SharedParams::new());
+        if hosted {
+            for bus in [Channel::Music, Channel::Media, Channel::Voice] {
+                params.set_enabled(bus, false);
+            }
+        }
         let (cmd_tx, cmd_rx) = bounded(COMMAND_QUEUE);
         // unbounded: a lost report would leave a phantom voice believed
         // playing, and reports only happen on the rare cap-drop path
@@ -211,17 +241,23 @@ impl AudioEngine {
         let mixer = Arc::new(Mutex::new(Mixer::new(params.clone(), cmd_rx, dropped_tx)));
         let info = Arc::new(Mutex::new(OutputInfo::default()));
         let echo_reference = EchoReference::default();
-        let (output, ready) = output::spawn(mixer, device, info.clone(), echo_reference.clone());
+        let hosted = hosted.then(|| Arc::new(Mutex::new(output::HostedPlayback::default())));
+        let (output, ready) = if let Some(state) = &hosted {
+            output::spawn_hosted(mixer, info.clone(), state.clone())
+        } else {
+            output::spawn(mixer, device, info.clone(), echo_reference.clone())
+        };
         EngineStart {
-            inner: Some(Inner {
+            inner: Some(Arc::new(Inner {
                 params,
                 stream: Mutex::new(StreamController::new(cmd_tx.clone())),
                 cmd_tx,
                 dropped_rx,
                 info,
                 echo_reference,
+                hosted,
                 output,
-            }),
+            })),
             ready,
             asked: Some(Instant::now()),
         }
@@ -272,6 +308,9 @@ impl AudioEngine {
     /// Enables / disables a channel. Disabling [`Channel::Music`] also stops
     /// the network stream; re-enabling resumes the last requested URL.
     pub fn set_enabled(&self, ch: Channel, e: bool) {
+        if self.inner.hosted.is_some() && matches!(ch, Channel::Music | Channel::Media | Channel::Voice) {
+            return;
+        }
         self.inner.params.set_enabled(ch, e);
         if ch == Channel::Music {
             self.inner.stream.lock().set_enabled(e);
@@ -287,6 +326,9 @@ impl AudioEngine {
     /// one. An empty URL stops the music. Re-requesting the URL that is
     /// already playing is a no-op.
     pub fn play_stream(&self, url: &str) {
+        if self.inner.hosted.is_some() {
+            return;
+        }
         self.inner.stream.lock().play(url);
     }
 
@@ -688,15 +730,16 @@ mod start_tests {
         let (cmd_tx, _) = bounded(1);
         let (answer, ready) = bounded(1);
         let start = EngineStart {
-            inner: Some(Inner {
+            inner: Some(Arc::new(Inner {
                 stream: Mutex::new(StreamController::new(cmd_tx.clone())),
                 cmd_tx,
                 dropped_rx: bounded(0).1,
                 params,
                 info: Arc::new(Mutex::new(OutputInfo::default())),
                 echo_reference: EchoReference::default(),
+                hosted: None,
                 output: output::OutputThread::detached(),
-            }),
+            })),
             ready,
             asked: None,
         };
@@ -774,6 +817,7 @@ mod command_tests {
                 params,
                 info: Arc::new(Mutex::new(OutputInfo::default())),
                 echo_reference: EchoReference::default(),
+                hosted: None,
                 output: output::OutputThread::detached(),
             }),
         };

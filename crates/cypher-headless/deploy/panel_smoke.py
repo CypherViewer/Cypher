@@ -1,0 +1,277 @@
+"""Verify actual viewer tool bodies in Edge against the disposable desktopdemo.
+
+Run --stdio on the Linux host. On the browser machine pass -- followed by
+the command to run that peer (normally ssh and the remote Python command).
+No control port is published. With no peer, exercise the GPU and CPU painters
+against a tiny generated fixture.
+"""
+
+import base64
+import json
+import mimetypes
+import struct
+import subprocess
+import sys
+import uuid
+import zlib
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def peer():
+    from desktop_smoke import request, status
+
+    state = status()
+    if not state.get("demo") or not state.get("desktop"):
+        raise RuntimeError("Only the offline viewer is allowed")
+    instance = state["instance"]
+    allowed = {
+        "panel": None,
+        "calculate": None,
+        "viewer": {"state"},
+        "places": {"landmarks", "favorites", "history", "land", "region"},
+        "social": {"profile", "groups", "blocked"},
+        "avatar": {"gestures", "appearance", "ao", "movelock"},
+    }
+    for line in sys.stdin:
+        body = json.loads(line)
+        op = body["op"]
+        if op not in allowed or (allowed[op] and body.get("action") not in allowed[op]):
+            raise ValueError("Unexpected smoke operation")
+        args = {k: body[k] for k in ("query", "input", "target", "action") if k in body}
+        args["instance"] = instance
+        wire = request("control.sock", {"op": op, "args": args})
+        print(json.dumps(json.loads(wire)), flush=True)
+
+
+def sample():
+    packet = bytearray(b"CUI1")
+    packet.extend(struct.pack("<7I", 1, 0, 0, 0, 0, 1, 1))
+    packet.extend(bytes([255] * 4))
+    packet.extend(struct.pack("<III4fII", 0, 1, 0, 0, 0, 100, 120, 4, 6))
+    for x, y in [(10, 20), (95, 20), (95, 105), (10, 105)]:
+        packet.extend(struct.pack("<4f4B", x, y, 0, 0, 10, 160, 80, 255))
+    packet.extend(struct.pack("<6I", 0, 1, 2, 0, 2, 3))
+    return base64.b64encode(zlib.compress(packet)).decode()
+
+
+def check(page, proc, names):
+    from preferences_smoke import ASSETS, ROOT, STATE, URL
+
+    def rpc(body):
+        proc.stdin.write(json.dumps(body) + "\n")
+        proc.stdin.flush()
+        payload = proc.stdout.readline()
+        if not payload:
+            raise RuntimeError("Demo peer closed.")
+        return json.loads(payload)
+
+    calls, errors, failures = [], [], []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    def respond(route):
+        req = route.request
+        if not req.url.startswith(URL):
+            return route.abort()
+        path = urlsplit(req.url).path
+        if path == "/api/state":
+            return route.fulfill(json=STATE)
+        if path == "/api/action":
+            body = req.post_data_json
+            if proc and body["op"] == "panel":
+                result = rpc(body)
+                if "error" in result:
+                    failures.append(result["error"])
+                    return route.fulfill(status=400, json=result)
+                frame = result["result"]
+                calls.append(
+                    (
+                        body["target"],
+                        body["input"]["events"],
+                        len(frame.get("packet") or ""),
+                    )
+                )
+                return route.fulfill(json=frame)
+            return route.fulfill(json={})
+        if path.startswith("/api/"):
+            return route.fulfill(json={})
+        name = Path(path).name or "index.html"
+        folder = ROOT / "admin"
+        if name.startswith("cypher-"):
+            folder = ASSETS / "branding"
+        elif name in {"stars.bin", "milky_way.bin"}:
+            folder = ASSETS / "stars"
+        if not (folder / name).is_file():
+            return route.fulfill(status=404)
+        return route.fulfill(
+            path=folder / name, content_type=mimetypes.guess_type(name)[0]
+        )
+
+    page.set_default_timeout(13000)
+    page.route("**/*", respond)
+    page.add_init_script("sessionStorage.cypher='fixture'")
+    page.goto(URL)
+    page.wait_for_selector("#manage")
+    page.get_by_role("button", name="Open session").click()
+    assert not errors, errors
+    for software in [True, False]:
+        actual = page.evaluate(
+            """async ([packet,soft])=>{
+          const canvas=document.createElement('canvas');
+          canvas.width=120;canvas.height=128;
+          const painter=cypherPanelPainter(canvas,soft);
+          painter.draw(await cypherPanelFrame(packet));
+          const view=document.createElement('canvas').getContext('2d');
+          view.drawImage(canvas,0,0);
+          const sample=(x,y)=>Array.from(view.getImageData(x,y,1,1).data);
+          const values=[sample(48,53),sample(107,42)];
+          painter.destroy();return values;
+        }""",
+            [sample(), software],
+        )
+        assert actual == [[10, 160, 80, 255], [0, 0, 0, 0]], actual
+    print(
+        "PASS panel atlas, clipping, triangles and alpha on both rendering paths",
+        flush=True,
+    )
+    if not proc:
+        return
+    for body in [
+        {"op": "calculate", "query": "calc 6*7"},
+        {"op": "calculate", "query": "rolld 1d6"},
+        {"op": "viewer", "action": "state"},
+        *(
+            {"op": "places", "action": k}
+            for k in ["landmarks", "favorites", "history", "land", "region"]
+        ),
+        *({"op": "social", "action": k} for k in ["profile", "groups", "blocked"]),
+        *(
+            {"op": "avatar", "action": k}
+            for k in ["gestures", "appearance", "ao", "movelock"]
+        ),
+    ]:
+        response = rpc(body)
+        if "error" in response:
+            print(
+                "UNAVAILABLE in demo",
+                body["op"],
+                body.get("action"),
+                response["error"],
+                flush=True,
+            )
+        else:
+            assert isinstance(response["result"], dict)
+            if body.get("query") == "calc 6*7":
+                assert "42" in str(response["result"]["lines"])
+            print("PASS", body["op"], body.get("action", "local"), flush=True)
+    base = {
+        "op": "panel",
+        "target": "beacons",
+        "input": {
+            "id": str(uuid.uuid4()),
+            "generation": 0,
+            "width": 330,
+            "height": 520,
+            "events": [],
+        },
+    }
+    assert "error" in rpc({**base, "target": "login"})
+    assert "error" in rpc(
+        {**base, "input": {**base["input"], "events": [{"t": "file"}]}}
+    )
+    assert "error" in rpc({"op": "calculate", "query": "not a command"})
+    assert "packet" in rpc(base)["result"]
+    assert "error" in rpc(base)
+    print("PASS stale/replayed panels and platform input rejected", flush=True)
+    for key in names:
+        page.evaluate("key=>openTool(key)", key)
+        pane = page.locator("#window-" + key)
+        pane.wait_for(state="visible")
+        try:
+            page.wait_for_function(
+                """key=>document.querySelector('#panel-'+key+' canvas')?.dataset.keyboard!==undefined""",
+                arg=key,
+            )
+        except Exception:
+            print("Panel errors", failures, errors, pane.inner_text()[:150], flush=True)
+            raise
+        canvas = pane.locator("canvas")
+        canvas.hover(position={"x": 32, "y": 26})
+        page.wait_for_timeout(500)
+        assert any(k == key and ev for k, ev, _ in calls), key
+        assert any(k == key and size > 1500 for k, _, size in calls), key
+        if "--screens" in sys.argv:
+            pane.screenshot(
+                path=str(ROOT.parents[1] / ".scratch" / ("native-" + key + ".png"))
+            )
+        page.evaluate("key=>desktop.close(key)", key)
+        print(
+            "PASS",
+            key,
+            "largest paint packet",
+            max(n for k, _, n in calls if k == key),
+            flush=True,
+        )
+    assert not failures and not errors, (failures, errors)
+
+
+def main():
+    if "--stdio" in sys.argv:
+        peer()
+        return
+    from playwright.sync_api import sync_playwright
+
+    index = sys.argv.index("--") if "--" in sys.argv else len(sys.argv)
+    proc = (
+        subprocess.Popen(
+            sys.argv[index + 1 :],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        if index < len(sys.argv)
+        else None
+    )
+    names = [
+        "beacons",
+        "environment",
+        "weather",
+        "lighting",
+        "avatarRender",
+        "soundExplorer",
+        "assetBlacklist",
+        "cameraPosition",
+        "ownedLand",
+        "groupTitles",
+        "omniFilter",
+        "bumps",
+        "streamTitle",
+        "streamHistory",
+        "hoverHeight",
+        "regionTracker",
+    ]
+    if "--panels" in sys.argv:
+        names = sys.argv[sys.argv.index("--panels") + 1].split(",")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel="msedge" if "--edge" in sys.argv else None,
+                args=["--enable-unsafe-swiftshader"],
+            )
+            try:
+                check(
+                    browser.new_page(viewport={"width": 1540, "height": 1000}),
+                    proc,
+                    names,
+                )
+            finally:
+                browser.close()
+    finally:
+        if proc:
+            proc.stdin.close()
+            proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

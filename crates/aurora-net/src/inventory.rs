@@ -17,6 +17,21 @@
 
 use aurora_llsd::{Llsd, llsd_map};
 use uuid::Uuid;
+
+/// Shared with the desktop inventory actions. Group ownership does not
+/// grant the agent the owner's permissions on a personal inventory row.
+pub fn owned_by(item: &InvItem, agent: Uuid) -> bool {
+    !item.group_owned && !agent.is_nil() && item.owner == agent
+}
+
+pub fn agent_mask(item: &InvItem, agent: Uuid) -> u32 {
+    if owned_by(item, agent) {
+        item.owner_mask
+    } else {
+        item.everyone_mask
+    }
+}
+
 pub mod ais;
 #[cfg(test)]
 mod gesture_tests;

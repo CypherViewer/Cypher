@@ -3496,3 +3496,7 @@ mod tests {
         }
     }
 }
+
+#[path = "folderstorm_cull.rs"]
+mod folderstorm_cull;
+pub use folderstorm_cull::{folderstorm_freed, folderstorm_release};

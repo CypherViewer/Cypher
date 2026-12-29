@@ -917,6 +917,19 @@ static GLOBAL: std::sync::RwLock<Option<HashMap<String, egui::TextureHandle>>> =
 
 /// Icon from the current skin, by name.
 pub fn global(name: &str) -> Option<egui::TextureHandle> {
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    if let Some(ctx) = TOOL_CONTEXT.with(|slot| slot.borrow().clone()) {
+        // Texture numbers are local to an egui context. Never hand a window
+        // the desktop's handle or a user-supplied skin file.
+        let id = egui::Id::unique(("cypher_tool_icon", name));
+        if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+            return Some(texture);
+        }
+        let image = rasterize_svg(svg(name).or_else(|| alias_target(name).and_then(svg))?, RASTER_PX)?;
+        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+        return Some(texture);
+    }
     GLOBAL.read().ok()?.as_ref()?.get(name).cloned()
 }
 
@@ -1363,4 +1376,21 @@ mod tests {
         assert_eq!(crate::ui::inventory::item_icon(10, 10, 1), "Inv_Script_Luau");
         assert_eq!(inventory_link_name("Inv_Script_Luau"), "Inv_Script_Luau_Link");
     }
+}
+
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+thread_local! {
+    static TOOL_CONTEXT: std::cell::RefCell<Option<egui::Context>>=const{std::cell::RefCell::new(None)};
+}
+
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn tool_icons<T>(ctx: &egui::Context, draw: impl FnOnce() -> T) -> T {
+    struct Restore(Option<egui::Context>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TOOL_CONTEXT.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(TOOL_CONTEXT.with(|slot| slot.replace(Some(ctx.clone()))));
+    draw()
 }

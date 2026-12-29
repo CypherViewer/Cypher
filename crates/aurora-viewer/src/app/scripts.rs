@@ -623,6 +623,30 @@ impl App {
         }
     }
 
+    // Hosted previews never create an editor, request execution status or
+    // touch script experiences. The caller separately requires the owner's
+    // full permissions, with no elevated rights, on the live original.
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    pub(super) fn hosted_script_load(&self, target: ScriptTarget, asset: Uuid, request: Uuid) -> Option<NetCommand> {
+        if self.world.rlva.has("viewscript")
+            || self
+                .world
+                .objects
+                .index_of_uuid(&target.object)
+                .is_some_and(|i| self.world.rlva_locked_attachment(i))
+        {
+            return None;
+        }
+        let info = self.script_info(target)?;
+        (info.owner == self.world.agent_id && info.asset == asset && info.can_read && info.can_edit).then_some(NetCommand::LoadScript {
+            request,
+            target,
+            handle: info.handle,
+            owner: info.owner,
+            asset,
+        })
+    }
+
     pub(super) fn open_script(&mut self, target: ScriptTarget) {
         self.open_script_from(target, None);
     }

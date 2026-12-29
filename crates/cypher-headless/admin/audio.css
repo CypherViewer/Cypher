@@ -1,0 +1,108 @@
+/* ui/audio.rs volume panel and the native Sound and voice rows. */
+.floaterBody > #soundTools {
+  height: 100%;
+  margin: 0;
+}
+#viewerAudio.hasAudio {
+  color: var(--green);
+}
+.soundPane {
+  overflow: auto;
+}
+.soundPane .soundRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+.soundRow small {
+  display: block;
+  font-size: 12px;
+  color: var(--soft);
+}
+.soundChannels {
+  flex: 1;
+}
+#prefs #prefsSoundMix .prefRow.soundChannel,
+.soundPane .soundChannel {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(68px, 22%) minmax(60px, 1fr) 44px 34px 18px;
+  gap: 7px;
+  font-size: 14px;
+}
+#prefs #prefsSoundMix .prefRow.soundChannel.prefFiltered {
+  display: none;
+}
+#prefs .prefRow.soundChannel input[type="range"],
+.soundPane .soundChannel input[type="range"] {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.soundChannel output {
+  font-size: 12px;
+  text-align: right;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.soundPane .soundChannel input[role="switch"] {
+  appearance: none;
+  position: relative;
+  background: var(--raised);
+  width: 34px;
+  height: 19px;
+  border: none;
+  cursor: pointer;
+}
+.soundPane .soundChannel input[role="switch"]:checked {
+  background: var(--accent);
+}
+.soundPane .soundChannel input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 13px;
+  height: 13px;
+  background: var(--text);
+  border-radius: 3px;
+}
+.soundPane .soundChannel input[role="switch"]:checked::after {
+  left: 18px;
+  background: var(--ink);
+}
+#prefs .prefRow.soundChannel input[type="checkbox"]:not([role="switch"]) {
+  appearance: auto;
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+}
+#prefs
+  .prefRow.soundChannel
+  input[type="checkbox"]:not([role="switch"])::after {
+  display: none;
+}
+#prefsSoundDelivery .prefRow button.avPrimary {
+  background: var(--accent);
+  color: var(--ink);
+}
+@container (max-width:310px) {
+  .soundPane .soundChannel {
+    grid-template-columns: 60px minmax(40px, 1fr) 39px 34px 16px;
+    gap: 4px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 650px) {
+  #prefs #prefsSoundMix .prefRow.soundChannel {
+    grid-template-columns: 64px minmax(40px, 1fr) 40px 34px 16px;
+    gap: 4px;
+    font-size: 13px;
+  }
+}

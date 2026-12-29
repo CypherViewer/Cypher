@@ -47,7 +47,6 @@ pub(crate) mod motion;
 pub mod photo_quality_notice;
 pub mod safe_graphics_notice;
 pub(crate) mod software_notice;
-pub mod vr_start_notice;
 
 const REMEMBERED_PASSWORD_MASK: &str = "••••••••••••••••";
 
@@ -227,9 +226,6 @@ pub struct LoginForm {
     /// "Photo quality" was switched off after the last session crashed with
     /// it on (`app/snapshot.rs`, `photo_quality_at_start`).
     pub photo_quality_off: bool,
-    /// This start opened without VR: the last one ended while the VR
-    /// runtime opened the graphics card (`app/vr_start.rs`).
-    pub vr_start_off: bool,
     /// The camera's limits went back on with the settings' version 33
     /// (`Settings::camera_limits_restored`).
     pub camera_limits_restored: bool,
@@ -267,9 +263,6 @@ pub enum LoginAction {
     SafeGraphics(safe_graphics_notice::Choice),
     /// A button of the photo quality card: turned back on (true) or read.
     PhotoQualityOff(bool),
-    /// A button of the VR start card: VR set up at startup again (true) or
-    /// read.
-    VrStartOff(bool),
     /// A button of the camera limits card: the camera preferences (true) or
     /// read.
     CameraLimits(bool),
@@ -382,7 +375,7 @@ pub fn draw_background(ui: &egui::Ui, p: &Palette) {
     let rect = ctx.content_rect();
     let painter = ctx.layer_painter(egui::LayerId::background());
     let t = ctx.input(|i| i.time) as f32;
-    super::aurora_bg::paint(&painter, p, rect, t, 1.0, super::aurora_bg::snow::amount(ctx));
+    super::aurora_bg::paint(&painter, p, rect, t, 1.0);
     // slow animation: ~30 images/s are plenty
     ctx.request_repaint_after(std::time::Duration::from_millis(33));
 }
@@ -1342,14 +1335,7 @@ fn glass_card<R>(
         let mut spill = behind.0;
         spill.set_clip_rect(ctx.content_rect());
         spill.set(behind.1, egui::Shape::Vec(lights.clone()));
-        let mut shapes = super::aurora_bg::frosted_pane(
-            p,
-            ctx.content_rect(),
-            ctx.input(|i| i.time) as f32,
-            rect,
-            lights,
-            super::aurora_bg::snow::amount(ctx),
-        );
+        let mut shapes = super::aurora_bg::frosted_pane(p, ctx.content_rect(), rect, lights);
         let top = |height: f32| egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
         if accent {
             shapes.push(strip(top(2.0), &[(0.0, p.violet), (1.0, p.teal)]));

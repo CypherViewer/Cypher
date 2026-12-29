@@ -1117,7 +1117,7 @@ pub fn day_label(time: u64, now: u64) -> String {
     }
 }
 
-fn outcome_label(o: Outcome) -> &'static str {
+pub(crate) fn outcome_label(o: Outcome) -> &'static str {
     match o {
         Outcome::Answered => aurora_i18n::tr!("ui-notifications-outcome-answered"),
         Outcome::Declined => aurora_i18n::tr!("ui-notifications-outcome-declined"),

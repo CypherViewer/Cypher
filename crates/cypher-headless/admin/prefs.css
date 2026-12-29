@@ -1,0 +1,1540 @@
+/* Match desktop ui/options.rs: 236px category rail, 28px rows and full footer.
+   Narrow windows keep the same category buttons in a horizontal scroll strip. */
+#prefs {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  margin: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  display: grid;
+  grid-template-columns: min(100%, clamp(172px, 24%, 236px)) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  font-size: 14px;
+}
+#prefsRain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.085;
+  pointer-events: none;
+}
+#prefSide,
+#prefMain,
+#prefFoot {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+#prefSide {
+  grid-area: 1/1/3/2;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px 8px 10px;
+  background: color-mix(in srgb, var(--bar) 55%, transparent);
+}
+#prefs :is(input, select, button) {
+  font-size: 13px;
+  margin: 0;
+  min-width: 0;
+  min-height: 28px;
+}
+#prefs button {
+  padding: 4px 10px;
+  line-height: 1.25;
+}
+#prefs label.prefSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 4px 10px 0;
+}
+.prefSearch svg {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+}
+#prefs #prefQuery {
+  text-overflow: ellipsis;
+  padding: 5px 8px 5px 30px;
+  min-height: 30px;
+}
+#prefPages,
+#prefTabs {
+  position: relative;
+}
+#prefPages {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 2px 4px 8px 2px;
+}
+#prefPages h3 {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--green);
+  padding: 12px 6px 4px;
+}
+#prefs #prefPages button {
+  gap: 8px;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 5px 8px;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+}
+#prefPages button svg {
+  color: var(--soft);
+}
+#prefs #prefPages button:hover:enabled,
+#prefs #prefPages [aria-current] {
+  background: var(--raised);
+}
+#prefPages [aria-current] svg {
+  color: var(--green);
+}
+#prefPages b {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: var(--radius);
+  background: var(--dark);
+  color: var(--text);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 500;
+}
+#prefMain {
+  grid-area: 1/2/3/3;
+  display: flex;
+  flex-direction: column;
+  --gutter: clamp(14px, 2.6cqw, 28px);
+}
+#prefHead {
+  padding: 18px var(--gutter) 8px;
+}
+#prefs #prefTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+#prefs #prefAbout {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+#prefTabs {
+  display: flex;
+  overflow-x: auto;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 3px var(--gutter) 5px;
+}
+#prefTabs:empty {
+  display: none;
+}
+#prefs #prefTabs button {
+  white-space: nowrap;
+  flex: none;
+  background: transparent;
+  color: var(--soft);
+}
+#prefs #prefTabs :is(button[aria-pressed="true"], button:hover) {
+  background: var(--raised);
+  color: var(--text);
+}
+#prefBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--gutter) 20px;
+}
+#prefBody h3 {
+  color: var(--green);
+  font-size: 14px;
+  padding: 15px 0 5px;
+  font-weight: 600;
+}
+#prefs .prefRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  color: var(--text);
+  margin: 0;
+  padding: 8px 0;
+  min-height: 40px;
+  font-size: 14px;
+}
+#prefs .tuneHeader,
+#prefs .tuneHeader div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#prefs #tuneStatus {
+  font-weight: 600;
+}
+#prefs .tuneMetrics:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  width: fit-content;
+  margin: 8px 0;
+  gap: 4px 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#prefs .tuneMetrics dd {
+  margin: 0;
+  font-weight: 600;
+}
+#prefs .tuneMetrics dt,
+#prefs .tuneMetrics dd:nth-child(3n),
+#prefs .tuneNote {
+  color: var(--soft);
+  font-weight: normal;
+}
+#prefs .tuneMetrics dd:nth-child(3n),
+#prefs .tuneNote {
+  font-size: 12px;
+}
+#prefs .tuneHeader.prefFiltered ~ :is(.tuneMetrics, .tuneNote),
+#prefs .prefRow.prefFiltered {
+  display: none;
+}
+.prefRow.modifiedSetting > span:first-child {
+  position: relative;
+}
+.prefRow.modifiedSetting > span:first-child::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: -10px;
+  background: var(--accent);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+#prefs .prefRow small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  max-width: 52ch;
+}
+#prefBody :is(input, select):disabled {
+  opacity: 0.5;
+}
+#prefs .prefRow > :is(input:not([type="checkbox"]), select, .prefRange) {
+  width: clamp(143px, 28cqw, 270px);
+  flex: none;
+}
+#prefs .prefRow > button {
+  flex: none;
+  min-width: 105px;
+}
+#prefs .prefRow input[type="color"] {
+  width: 72px;
+  padding: 2px;
+  cursor: pointer;
+}
+:is(#prefs .prefRow, #quickPreferences, #worldLook) input[type="checkbox"] {
+  appearance: none;
+  width: 34px;
+  height: 19px;
+  min-height: 19px;
+  border: none;
+  background: var(--raised);
+  position: relative;
+  cursor: pointer;
+  flex: none;
+  padding: 0;
+  margin: 0;
+}
+:is(#prefs .prefRow, #quickPreferences, #worldLook)
+  input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 13px;
+  height: 13px;
+  background: var(--text);
+  border-radius: 3px;
+}
+:is(#prefs .prefRow, #quickPreferences, #worldLook)
+  input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+:is(#prefs .prefRow, #quickPreferences, #worldLook)
+  input[type="checkbox"]:checked::after {
+  left: 18px;
+  background: var(--ink);
+}
+#worldLook {
+  padding: 9px 10px;
+  overflow: auto;
+  height: 100%;
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+}
+#worldLook fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+}
+#worldLook :is(p, strong, output, #worldLayers span) {
+  color: var(--soft);
+  font-size: 11.5px;
+}
+#worldLook p {
+  margin: 5px 0 8px;
+}
+#worldLook :is(button, input) {
+  font-size: inherit;
+  min-height: 23px;
+  padding: 2px 6px;
+}
+#worldLook button svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+#worldLook
+  :is(
+    .lookTools,
+    .lookSwitch,
+    #worldTabs,
+    #worldChoices div,
+    #worldLayers div,
+    #worldKnobs label
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#worldLook .lookSwitch {
+  gap: 8px;
+}
+#worldLook .lookTools {
+  flex-wrap: wrap;
+}
+#worldLook #worldCount {
+  margin-right: auto;
+}
+#worldLook #worldLayers {
+  margin: 5px 0;
+  max-height: 154px;
+  overflow: auto;
+}
+#worldLook #worldChoices {
+  max-height: 260px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#worldLook #worldChoices strong {
+  display: block;
+  margin: 8px 4px 3px;
+}
+#worldLook :is(#worldLayers div, #worldChoices div) {
+  margin-bottom: 2px;
+}
+#worldLook
+  :is(#worldLayers button:nth-child(2), #worldChoices button:first-child) {
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#worldLook #worldKnobs label {
+  margin: 5px 0;
+}
+#worldLook #worldKnobs label span {
+  flex: 0 1 30%;
+  overflow-wrap: anywhere;
+}
+#worldLook #worldKnobs input[type="range"] {
+  min-width: 40px;
+  flex: 1;
+  width: 0;
+  padding: 0;
+  accent-color: var(--green);
+}
+#worldLook #worldKnobs input[type="color"] {
+  margin-left: auto;
+}
+#worldLook #worldKnobs output {
+  min-width: 46px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#worldLook #worldFind {
+  margin: 9px 0 4px;
+  width: 100%;
+}
+#worldLook #worldTabs {
+  margin-bottom: 5px;
+  flex-wrap: wrap;
+}
+#worldLook #worldTabs button {
+  flex: auto;
+}
+#worldLook #worldTabs button:not(:hover, [aria-pressed="true"]),
+#worldLook #worldChoices button:not(:hover) {
+  background: transparent;
+}
+#worldLook button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--green);
+}
+#worldLook :is(#worldChoices, #worldLayers) button:focus-visible {
+  outline: 1px solid var(--green);
+  outline-offset: -1px;
+}
+#quickPreferences {
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: 13px;
+  container-type: inline-size;
+}
+#quickPreferences label {
+  display: grid;
+  grid-template-columns: minmax(150px, 212px) minmax(80px, 1fr) 84px;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  margin: 0;
+  color: inherit;
+}
+#quickPreferences label:has(:disabled) {
+  color: var(--soft);
+}
+#quickPreferences :is(select, button, input[type="range"]) {
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 13px;
+  min-height: 26px;
+  min-width: 0;
+}
+#quickPreferences label :is(input[type="checkbox"], select) {
+  grid-column: 2/-1;
+}
+#quickPreferences input[type="range"] {
+  width: 100%;
+  padding: 0;
+  accent-color: var(--accent);
+}
+#quickPreferences output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#quickPreferences .quickHeightAction,
+#quickPreferences .quickLinks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+#quickPreferences .quickHeightAction small {
+  color: var(--soft);
+  font-size: 12px;
+  flex: 1;
+}
+#quickPreferences .quickLinks button {
+  flex: 1 0 auto;
+}
+#quickPreferences label:has(:is(#quickHeight, #quickTime)) {
+  border-top: 1px solid var(--edge);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+#quickPreferences p {
+  color: var(--soft);
+  margin: 6px 0;
+}
+@container (width < 400px) {
+  #quickPreferences label {
+    grid-template-columns: minmax(100px, 1fr) 82px;
+    gap: 2px;
+    margin-bottom: 6px;
+  }
+  #quickPreferences label span {
+    grid-column: 1/-1;
+  }
+  #quickPreferences label select {
+    grid-column: 1/-1;
+  }
+  #quickPreferences label:has(input[type="checkbox"]) span {
+    grid-column: 1;
+  }
+}
+#prefs .prefRgba,
+#prefs .prefAxes {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  width: min(100%, 252px);
+}
+#prefs .prefAxes label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+#prefs .prefAxes input {
+  min-width: 0;
+  width: 100%;
+  padding: 4px 5px;
+  min-height: 26px;
+  font-size: 12px;
+}
+#prefs .prefRgba {
+  align-items: center;
+  width: min(100%, 210px);
+}
+#prefs .prefRgba input[type="color"] {
+  width: 40px;
+  height: 25px;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+}
+#prefs .prefRgba input[type="range"] {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--accent);
+  padding: 0;
+}
+#prefs .prefRgba output {
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#prefs .prefRow:has(.prefRgba, .prefAxes) {
+  flex-wrap: wrap;
+}
+.prefRange {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.prefRange input {
+  accent-color: var(--accent);
+  padding: 0;
+  cursor: pointer;
+}
+.prefRange output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 53px;
+  font-size: 13px;
+}
+.prefButtons {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.prefButtons button {
+  white-space: nowrap;
+  flex: none;
+}
+.prefButtons select {
+  width: 140px;
+}
+#prefs #hostSettings button {
+  margin: 12px 0 12px auto;
+}
+#prefs :is(#recommend, #gpuInfo, #prefsBindNote, #prefsHint) {
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+#prefFoot {
+  grid-area: 3/1/4/3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 14px;
+  background: color-mix(in srgb, var(--bar) 45%, transparent);
+}
+#prefs #prefsResetAll {
+  color: var(--bad);
+  background: transparent;
+}
+#prefHint {
+  margin-left: auto;
+  color: var(--soft);
+  font-size: 12px;
+}
+#prefs #donePrefs {
+  min-width: 96px;
+}
+#prefSide :focus-visible,
+#prefTabs :focus-visible {
+  outline-offset: -1px;
+}
+@container (max-width:800px) {
+  #prefHint {
+    width: 0;
+    font-size: 0;
+  }
+  #prefs #prefPages button {
+    font-size: 13px;
+    gap: 5px;
+    padding: 4px 5px;
+  }
+  #prefs .prefRow:has(.prefButtons) {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+@container (max-width:620px) {
+  #prefSide {
+    grid-area: 1/1/2/3;
+    padding: 8px;
+  }
+  #prefMain {
+    grid-area: 2/1/3/3;
+  }
+  #prefs label.prefSearch {
+    margin: 0 0 4px;
+  }
+  #prefPages {
+    display: flex;
+    gap: 6px;
+    padding: 1px 0 3px;
+  }
+  #prefPages h3 {
+    display: none;
+  }
+  #prefs #prefPages button {
+    width: auto;
+    white-space: nowrap;
+    flex: none;
+  }
+  #prefHead {
+    padding-top: 10px;
+    padding-bottom: 3px;
+  }
+  #prefs #prefTitle {
+    font-size: 17px;
+  }
+  #prefBody h3 {
+    padding-top: 9px;
+  }
+  #prefs .prefRow {
+    font-size: 13px;
+    gap: 6px;
+  }
+  #prefs .prefRow:has(> select, > .prefRange, > input:not([type="checkbox"])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #prefs .prefRow.prefFiltered {
+    display: none;
+  }
+  #prefs .prefRow > :is(input:not([type="checkbox"]), select, .prefRange) {
+    width: 100%;
+  }
+  #prefFoot {
+    padding: 6px 10px;
+    gap: 4px;
+    min-height: 42px;
+  }
+  #prefs #donePrefs {
+    min-width: 60px;
+  }
+  #prefs #prefFoot button {
+    font-size: 12px;
+    padding: 5px 7px;
+  }
+  #prefFoot svg {
+    display: none;
+  }
+}
+@container (max-width:440px) {
+  #prefFoot svg {
+    display: block;
+  }
+  #prefFoot button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #prefs .prefRow:has(> button) {
+    flex-wrap: wrap;
+  }
+  #prefs .prefRow:has(> button) button {
+    margin-left: auto;
+  }
+  #prefs .prefButtons button {
+    padding-inline: 6px;
+  }
+}
+@container (max-width:320px) {
+  .prefButtons {
+    flex-wrap: wrap;
+  }
+  .prefButtons select {
+    width: 100%;
+  }
+}
+/* The actual space left inside a floater depends on the UI scale,
+   the window size and the phone keyboard. At very short heights use one
+   continuous scroll area. The title bar remains outside the scroller. */
+#windowBody-prefs {
+  container-type: size;
+}
+@container (max-height: 360px) {
+  #prefAbout {
+    display: none;
+  }
+  #prefHead {
+    padding-block: 5px 0;
+  }
+  #prefs #prefTabs {
+    flex-wrap: nowrap;
+  }
+  #prefSide {
+    padding-block: 5px;
+  }
+  #prefFoot {
+    min-height: 35px;
+    padding-block: 4px;
+  }
+}
+@container (max-height: 245px) {
+  #prefs {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    overflow: visible;
+  }
+  #prefs :is(#prefSide, #prefMain, #prefBody, #prefFoot) {
+    flex: none;
+  }
+  #prefPages {
+    display: flex;
+    gap: 4px;
+    padding: 0;
+  }
+  #prefPages h3 {
+    display: none;
+  }
+  #prefs #prefPages button {
+    flex: none;
+    width: auto;
+  }
+  #prefBody {
+    overscroll-behavior: auto;
+  }
+}
+@container (max-width: 265px) {
+  #prefHead {
+    padding-top: 5px;
+  }
+  #prefAbout {
+    display: none;
+  }
+  #prefFoot {
+    flex-wrap: wrap;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  #prefs #prefFoot button {
+    padding-inline: 4px;
+    min-width: 24px;
+  }
+  #prefs .prefRow:has(.prefRange) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #prefs .prefRange {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  #prefs .prefRange output {
+    margin-left: auto;
+  }
+}
+/* Keep Close clear of the physical resize grip at every zoom level. */
+#prefFoot {
+  padding-right: max(8px, calc(17px / var(--floater-scale, 1)));
+}
+@media (pointer: coarse) {
+  #prefs :is(#prefPages, #prefTabs, #prefFoot) button {
+    min-height: max(28px, calc(32px / var(--floater-scale, 1)));
+  }
+}
+#identity,
+#bottomBar {
+  zoom: var(--bar-scale, 1);
+}
+:is(#entries, #chat-entries) div,
+:is(#chat-compose, #compose, #quickChat) :is(input, textarea) {
+  font-size: var(--prefs-chat-size, 14px);
+}
+html.highContrast {
+  --page: black;
+  --field: black;
+  --panel: black;
+  --bar: black;
+  --card: black;
+  --raised: #262626;
+  --text: white;
+  --soft: white;
+  --edge: white;
+  --green: #b3ffd0;
+  --accent: #69ff9a !important;
+}
+.highContrast :is(button, input, select) {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.highContrast :is(#prefsRain, #rain) {
+  display: none;
+}
+#prefs .cursorExample {
+  padding: 9px;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+  background: var(--field);
+  border-radius: var(--radius);
+}
+html.customPointer body,
+html.customPointer #scene > canvas:not(:active) {
+  cursor: var(--world-cursor-pointer);
+}
+#scene > canvas.native.canTouch:not(:active) {
+  cursor: var(--world-cursor-touch);
+}
+#scene > canvas.native[data-world-cursor="sit"]:not(:active) {
+  cursor: var(--world-cursor-sit);
+}
+#scene > canvas.native[data-world-cursor="buy"]:not(:active) {
+  cursor: var(--world-cursor-buy);
+}
+#scene > canvas.native[data-world-cursor="pay"]:not(:active) {
+  cursor: var(--world-cursor-pay);
+}
+#scene > canvas.native[data-world-cursor="open"]:not(:active) {
+  cursor: var(--world-cursor-open);
+}
+#scene > canvas.native[data-world-cursor="play"]:not(:active) {
+  cursor: var(--world-cursor-play);
+}
+#scene > canvas.native[data-world-cursor="pause"]:not(:active) {
+  cursor: var(--world-cursor-pause);
+}
+#scene > canvas.native[data-world-cursor="media"]:not(:active) {
+  cursor: var(--world-cursor-media);
+}
+#scene > canvas.native[data-world-cursor="zoom"]:not(:active) {
+  cursor: var(--world-cursor-zoom);
+}
+#scene > canvas.native[data-world-cursor="grab"]:not(:active) {
+  cursor: var(--world-cursor-grab);
+}
+/* Native extra-wide target is 24 points. A non-auto standard scrollbar
+   property overrides the browser's custom scrollbar geometry. */
+html.extraWideScroll *,
+html.extraWideScroll.brightScroll * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+html.extraWideScroll *::-webkit-scrollbar {
+  width: 24px;
+  height: 24px;
+  background: var(--field);
+}
+html.extraWideScroll *::-webkit-scrollbar-thumb {
+  border: 4px solid var(--field);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+html.extraWideScroll.brightScroll *::-webkit-scrollbar-thumb,
+html.extraWideScroll *::-webkit-scrollbar-thumb:hover {
+  background: var(--green);
+}
+html.wideScroll * {
+  scrollbar-width: auto;
+}
+html.brightScroll * {
+  scrollbar-color: var(--green) var(--field);
+}
+
+html.arrowScroll {
+  --scroll-size: 6px;
+}
+html.arrowScroll * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+html.arrowScroll.wideScroll {
+  --scroll-size: 14px;
+}
+html.arrowScroll.extraWideScroll {
+  --scroll-size: 24px;
+}
+html.arrowScroll *::-webkit-scrollbar {
+  width: var(--scroll-size);
+  height: var(--scroll-size);
+  background: var(--field);
+}
+html.arrowScroll *::-webkit-scrollbar-thumb {
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+html.arrowScroll.brightScroll *::-webkit-scrollbar-thumb,
+html.arrowScroll *::-webkit-scrollbar-thumb:hover {
+  background: var(--green);
+}
+html.arrowScroll *::-webkit-scrollbar-button {
+  display: none;
+  background: var(--field) center / contain no-repeat;
+  height: max(14px, var(--scroll-size));
+  width: max(14px, var(--scroll-size));
+}
+html.arrowScroll *::-webkit-scrollbar-button:vertical:start:decrement {
+  display: block;
+  background-image: var(--scroll-up);
+}
+html.arrowScroll *::-webkit-scrollbar-button:vertical:end:increment {
+  display: block;
+  background-image: var(--scroll-down);
+}
+html.arrowScroll *::-webkit-scrollbar-button:horizontal:start:decrement {
+  display: block;
+  background-image: var(--scroll-left);
+}
+html.arrowScroll *::-webkit-scrollbar-button:horizontal:end:increment {
+  display: block;
+  background-image: var(--scroll-right);
+}
+html.arrowScroll *::-webkit-scrollbar-button:hover {
+  background-color: var(--raised);
+}
+#scrollAnchor {
+  pointer-events: none;
+  position: fixed;
+  transform: translate(-50%, -50%);
+  z-index: 1000;
+  border-radius: 50%;
+  border: 1px solid var(--text);
+  background: var(--raised);
+}
+#scrollAnchor i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32%;
+  height: 32%;
+  background: var(--scroll-up) center / contain no-repeat;
+  transform: translate(-50%, -50%) rotate(var(--angle, 0deg)) translateY(-70%);
+}
+#scrollAnchor .right {
+  --angle: 90deg;
+}
+#scrollAnchor .down {
+  --angle: 180deg;
+}
+#scrollAnchor .left {
+  --angle: 270deg;
+}
+#windowLayer .autoScrollTarget * {
+  cursor: all-scroll;
+}
+#worldClock {
+  cursor: pointer;
+}
+#nearbyConsole .chatGroup {
+  background-color: color-mix(
+    in srgb,
+    var(--bar) calc(100% * var(--console-opacity, 0.75)),
+    transparent
+  );
+  backdrop-filter: blur(
+    calc(var(--floater-blur, 14px) * min(1, 2 * var(--console-opacity, 0.75)))
+  );
+}
+/* Cypher ui/snap.rs shows the landing outline while the pointer still
+   moves freely. Guide lines extend to the matching edge. */
+#windowLayer .snapLanding {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  outline: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+#windowLayer .snapLanding.resizing {
+  outline: none;
+  background: none;
+}
+#windowLayer .snapLanding > i {
+  position: absolute;
+  pointer-events: none;
+  background: var(--accent);
+}
+/* The map draws tiles over a transparent ocean. Keep the frame itself
+   clear so the world can show through without fading markers or labels. */
+#windowLayer #window-minimap {
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: 0 5px 18px rgb(0 0 0 / calc(0.44 * var(--minimap-opacity, 0.66)));
+}
+#window-minimap .floaterTitle {
+  background: var(--panel);
+}
+#miniRadar {
+  background-color: color-mix(
+    in srgb,
+    #1d475f calc(100% * var(--minimap-opacity, 0.66)),
+    transparent
+  );
+}
+#windowLayer :is(#window-chat, #window-messages) {
+  background-color: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--conversations-opacity)),
+    transparent
+  );
+}
+html.activeChatOpacity #windowLayer :is(#window-chat, #window-messages).front {
+  background-color: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--floater-opacity)),
+    transparent
+  );
+}
+#viewerMenus .menu,
+#sessionMenu .menu,
+#identity #nativeCommands:not(.filtered) details > div,
+#objectMenu {
+  background-color: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--menus-opacity)),
+    transparent
+  );
+  backdrop-filter: blur(var(--floater-blur));
+}
+#objectMenu.pie {
+  background-color: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--pie-opacity)),
+    transparent
+  );
+}
+
+/* The host graphics level is the segmented selector in Graphics > Quality. */
+#nativeLevels {
+  display: flex;
+  gap: 2px;
+  border-radius: var(--radius);
+  padding: 2px;
+  background: var(--field);
+  flex-wrap: wrap;
+}
+#prefs #nativeLevels button {
+  flex: auto;
+  color: var(--soft);
+  background: transparent;
+  white-space: nowrap;
+}
+#prefs #nativeLevels button:hover:enabled {
+  color: var(--text);
+  background: var(--raised);
+}
+#prefs #nativeLevels button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--ink);
+}
+#nativeRecommendation {
+  text-align: right;
+}
+#prefs #nativeGraphicsInfo {
+  font-size: 12px;
+  margin: 5px 0;
+}
+#prefs #nativeGraphicsStatus {
+  padding: 4px var(--gutter);
+  margin: 0;
+}
+#prefs #nativeGraphicsStatus.danger {
+  color: var(--bad);
+}
+#prefs #nativeLevelRow {
+  flex-wrap: wrap;
+}
+#prefs #nativeLevelRow > div {
+  max-width: 100%;
+}
+#prefs #nativeLevelRow > div small {
+  max-width: none;
+}
+#prefs #nativeConnection {
+  margin-top: 12px;
+}
+#prefs #prefTabs {
+  flex-wrap: wrap;
+}
+#prefs #prefTabs button {
+  padding-inline: 8px;
+}
+#prefs [data-settings="graphics"] .prefRow:has([data-native]:disabled),
+#prefs [data-settings="inventory"] .prefRow:has([data-inventory]:disabled) {
+  opacity: 0.7;
+}
+#prefs [data-settings="graphics"] .prefRange output {
+  min-width: 62px;
+}
+@container (max-width:620px) {
+  #prefs #prefTabs {
+    flex-wrap: nowrap;
+  }
+  #prefs #nativeLevelRow {
+    gap: 7px;
+  }
+  #prefs #nativeLevels button {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+}
+
+#prefTitleSample,
+#prefVisionSample {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--soft);
+}
+#prefTitleSample {
+  background: var(--bar);
+  padding: 6px 9px;
+  border-radius: var(--radius);
+}
+#prefVisionSample span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 6px 2px 0;
+  width: 8px;
+  height: 8px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+#prefVisionSample span:first-child::before,
+#phase.online:before,
+#profiles .online small:before {
+  background: var(--success, var(--accent));
+}
+#prefVisionSample span:last-child::before {
+  background: var(--bad);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+html.colorVision #prefVisionSample span:nth-child(2)::before,
+html.colorVision #profiles :not(.online) small:before,
+html.colorVision #phase:not(.online):before {
+  border-radius: 1px;
+}
+/* Two 132px binding cells like ui/options.rs::binding_cell. */
+#prefs .bindingNote {
+  font-size: 12px;
+  margin: 6px 0;
+}
+#prefs .prefKeyPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 0 0 270px;
+  gap: 6px;
+}
+#prefs .prefKeyPair button {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 3px 4px;
+  font-size: 12px;
+}
+#prefs .prefKeyPair [data-listening] {
+  background: var(--accent);
+  color: var(--ink);
+}
+#prefs .prefKeyPair kbd {
+  color: var(--text);
+  background: var(--field);
+  border-radius: 2px;
+  font: inherit;
+  padding: 1px 4px;
+}
+#prefs .prefRow:has(.prefKeyPair) {
+  padding: 4px 0;
+  min-height: 34px;
+}
+@container (max-width: 660px) {
+  #prefs .prefRow:has(.prefKeyPair):not(.prefFiltered) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  #prefs .prefKeyPair {
+    width: min(100%, 320px);
+  }
+}
+
+/* Camera tab. Its two sticks follow controls.rs, including knob travel
+   and the small center target. The window's chrome belongs to Floaters. */
+#window-camera #cameraTools {
+  padding: 10px 12px;
+  justify-content: flex-start;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
+}
+#window-camera #cameraTools button {
+  min-height: 26px;
+  height: 28px;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 13px;
+  gap: 5px;
+}
+#cameraTools .camRow {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+  justify-content: center;
+}
+#window-camera #camTabs :is(#camMove, #camSettings),
+#window-camera #camActions button,
+#window-camera #camLevel {
+  flex: 1;
+  min-width: 0;
+}
+#window-camera #camTabs #camSettings {
+  color: var(--green);
+  background: var(--raised);
+}
+#window-camera #camTabs :is(#camMove, #camPosition) {
+  background: transparent;
+  color: var(--soft);
+}
+#window-camera #camTabs :is(#camMove, #camPosition):hover {
+  background: var(--raised);
+}
+#window-camera #cameraLens {
+  justify-content: space-around;
+  gap: 4px;
+  min-width: 0;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+#window-camera #cameraLens.single {
+  justify-content: center;
+  gap: 24px;
+}
+#window-camera #cameraLens .camStick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+#window-camera #cameraLens .camStick button {
+  touch-action: none;
+  user-select: none;
+  position: relative;
+  border-radius: 50%;
+  background: var(--field);
+  padding: 0;
+  width: 88px;
+  height: 88px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--edge);
+  cursor: grab;
+}
+#window-camera #cameraLens .camStick button:active {
+  cursor: grabbing;
+  transform: none;
+}
+.camStick i {
+  position: absolute;
+  pointer-events: none;
+  inset: 2px;
+  display: flex;
+  justify-content: center;
+  color: var(--soft);
+}
+.camStick i:nth-child(2) {
+  transform: rotate(90deg);
+}
+.camStick i:nth-child(3) {
+  transform: rotate(180deg);
+}
+.camStick i:nth-child(4) {
+  transform: rotate(270deg);
+}
+.camKnob {
+  pointer-events: none;
+  width: 30px;
+  height: 30px;
+  color: var(--green);
+  background: var(--raised);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.camStick button:active .camKnob {
+  background: var(--accent);
+  color: var(--ink);
+}
+.camStick small {
+  font-size: 11px;
+}
+.camZoom {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 88px;
+  gap: 1px;
+}
+#window-camera #cameraLens .camZoom button {
+  padding: 0;
+  width: 24px;
+  min-width: 0;
+  background: transparent;
+  color: var(--soft);
+  min-height: 18px;
+  height: 18px;
+  touch-action: none;
+}
+#window-camera #cameraLens .camZoom button:hover {
+  color: var(--green);
+}
+#window-camera #camZoom {
+  margin: 0;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  min-height: 0;
+  height: 52px;
+  width: 22px;
+  accent-color: var(--accent);
+  padding: 0;
+  touch-action: none;
+}
+#window-camera #cameraTools #camViews button {
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 44px;
+  gap: 2px;
+  font-size: 11px;
+  padding: 4px 0;
+}
+#window-camera #camViews button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent);
+}
+#window-camera #camShot {
+  min-width: 0;
+  min-height: 28px;
+  height: 28px;
+  font-size: 13px;
+  padding: 2px 6px;
+  margin: 0;
+}
+#window-camera #camShots button {
+  flex: none;
+}
+#window-camera #camDelete {
+  color: var(--bad);
+}
+.cypherPresetDialog {
+  padding: 14px;
+  width: min(368px, 94%);
+}
+.cypherPresetDialog h2 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+.cypherPresetDialog form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cypherPresetDialog :is(input, button) {
+  margin: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.cypherPresetDialog input {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.cypherPresetDialog p {
+  flex-basis: 100%;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+#prefPresetDialog input {
+  flex-basis: 100%;
+}
+#prefs #nativeProfiles,
+#prefs #nativeProfiles .prefButtons {
+  flex-wrap: wrap;
+}
+#prefs #nativeProfiles .prefButtons {
+  margin-left: auto;
+}
+#window-camera #cameraTools [data-camera="capture"] {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+html.compactCamera #window-camera:not(.maximized) {
+  max-height: calc(41px + 126px * var(--floater-scale, 1));
+}
+html.compactCamera #window-camera #cameraTools > :not(#cameraLens, #camRoll) {
+  display: none;
+}
+html.compactMove #window-move:not(.maximized) {
+  max-height: calc(41px + 146px * var(--floater-scale, 1));
+}
+html.compactMove #window-move #movement > :not(#travelControls) {
+  display: none;
+}
+
+#prefs .prefFiltered + #prefsSpamBlocks {
+  display: none;
+}
+#prefsSpamBlocks > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px;
+}
+#prefsSpamBlocks span {
+  overflow-wrap: anywhere;
+}
+#prefsSpamBlocks small {
+  display: block;
+  color: var(--soft);
+}
+
+#prefsPadDevice h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 2px;
+  color: var(--text);
+  gap: 8px;
+}
+#prefsPadDevice h4 span,
+#padButtons {
+  color: var(--soft);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+#prefsPadDevice .prefButtons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+#prefsCommandStatus {
+  color: var(--bad);
+}
+#prefs [data-command] {
+  text-align: left;
+}
+#scene:not(:fullscreen, .expanded) {
+  position: relative;
+}
+/* ui/interface.rs hides the bars and windows during mouselook.
+   Preserve the world canvas bounds and the renderer’s fitted image. */
+body.worldActive.mouselookClean
+  :is(
+    #identity,
+    #bottomBar:not(:focus-within),
+    #streamBar,
+    .edgeDock,
+    #windowLayer .floater
+  ) {
+  visibility: hidden;
+}
+#scene #leaveMouselook {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  text-shadow: 1px 1px 2px var(--page);
+  color: var(--text);
+  font-size: clamp(12px, 3vw, 18px);
+  line-height: 1.1;
+  white-space: nowrap;
+  max-width: 96%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 4px 8px;
+}
+#scene #leaveMouselook.locked {
+  pointer-events: none;
+}
+#scene #leaveMouselook.iconOnly,
+#scene #leaveMouselook:hover {
+  background: var(--card);
+}
+#leaveMouselook svg {
+  width: 18px;
+  height: 18px;
+}
+#worldCrosshair {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  line-height: 0;
+}
+#prefs .crosshairSwatch {
+  display: flex;
+  max-width: 70%;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: linear-gradient(to right, var(--page) 50%, var(--text) 50%);
+}
+#prefs .crosshairSwatch svg {
+  min-width: 0;
+  flex-shrink: 1;
+}

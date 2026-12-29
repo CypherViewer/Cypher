@@ -173,7 +173,7 @@ pub fn status_text(seen: &LastSeen, today: (i64, u32, u32)) -> String {
 }
 
 /// Today in SLT, as the dates of the server are.
-fn today() -> (i64, u32, u32) {
+pub(crate) fn today() -> (i64, u32, u32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);

@@ -205,9 +205,11 @@ impl App {
     /// Each frame, after the renderer was asked for one.
     pub(super) fn gpu_stall_frame(&mut self, renderer: &aurora_render::Renderer) {
         let now = Instant::now();
-        // a VR session is not recovered yet (the AV plan): it closes as before
-        let recovers = super::gpu_recovery::enabled(self.settings.gpu_recovery) && !renderer.vr_engaged();
+        let recovers = super::gpu_recovery::enabled(self.settings.gpu_recovery);
         // once per loss, whether it is recovered or closes the viewer
+        if renderer.device_lost() && !self.gpu_stall.lost && self.folderstorm_gpu_loss(recovers) {
+            return;
+        }
         if renderer.device_lost() && !self.gpu_stall.lost {
             crate::crash::open_files_at_loss();
             self.note_state_at_loss(now);
@@ -233,6 +235,7 @@ impl App {
                 LossStep::Close => log::error!("the graphics card is lost a third time within minutes: no recovery"),
             }
         }
+        let foreground = self.folderstorm_gpu_notice_allowed(renderer.stalled_for());
         let stall = &mut self.gpu_stall;
         if renderer.device_lost() {
             if !std::mem::replace(&mut stall.lost, true) {
@@ -279,7 +282,7 @@ impl App {
                     );
                     crate::crash::gpu_stalled(held.as_secs(), setup_note(renderer).as_deref(), renderer.info.software.is_some());
                 }
-                if box_due {
+                if box_due && foreground {
                     let (title, body) = text(held.as_secs(), self.options_ui.gpu_software.as_ref());
                     take_box(stall, show(title, body, true), now);
                 }

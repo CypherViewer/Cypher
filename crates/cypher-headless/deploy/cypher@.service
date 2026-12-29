@@ -1,0 +1,28 @@
+[Unit]
+Description=Cypher headless session %i
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/cypher-headless %i serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+RuntimeDirectory=cypher-%i
+RuntimeDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%t
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UnsetEnvironment=DISPLAY WAYLAND_DISPLAY
+LimitCORE=0
+Nice=5
+
+[Install]
+WantedBy=default.target

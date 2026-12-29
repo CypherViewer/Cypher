@@ -468,7 +468,7 @@ impl App {
 
     /// FSPanelAreaSearchList::onContextMenuItemClick, through the actions
     /// of the object menus (their confirmations and RLVa checks included).
-    fn area_search_action(&mut self, action: Action, now: Instant) {
+    pub(super) fn area_search_action(&mut self, action: Action, now: Instant) {
         use ui::context::CtxAction;
         let position = |app: &Self, id: &Uuid| {
             app.world

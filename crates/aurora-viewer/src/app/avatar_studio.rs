@@ -62,7 +62,7 @@ impl App {
             return;
         }
         let restricted = self.world.rlva_studio_refused();
-        let switch = if !self.in_world() || self.world.teleporting || renderer.vr_engaged() || restricted {
+        let switch = if !self.in_world() || self.world.teleporting || restricted {
             self.panels.avatar_studio = false;
             self.studio_transition.cancel();
             Some(false)

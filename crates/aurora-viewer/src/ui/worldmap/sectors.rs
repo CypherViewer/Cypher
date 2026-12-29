@@ -77,6 +77,7 @@ struct FileSector {
 }
 
 /// A named area of the grid.
+#[cfg_attr(all(target_os = "linux", feature = "cypher-host"), derive(serde::Serialize))]
 pub struct Sector {
     /// The atlas's reference (`21B`, `B1-Or`).
     pub code: String,
@@ -189,6 +190,32 @@ impl Atlas {
         let id = row.get(i)?.1;
         (id != NONE).then(|| self.sectors.get(usize::from(id))).flatten()
     }
+}
+
+/// Offline packaging for the browser. Run the very same raster, border
+/// merge and label placement as the viewer, without requesting any grid data.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn write_web_atlas(out: impl std::io::Write) -> anyhow::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Chart<'a> {
+        bounds: [i32; 4],
+        sectors: &'a [Sector],
+        borders: &'a [[f32; 4]],
+        rows: &'a [Vec<(u16, u16)>],
+        attribution: &'static str,
+    }
+    let a = Atlas::parse(AGNI).map_err(anyhow::Error::msg)?;
+    serde_json::to_writer(
+        out,
+        &Chart {
+            bounds: [a.x0, a.y0, a.x0 + a.w, a.y0 + a.h],
+            sectors: &a.sectors,
+            borders: &a.borders,
+            rows: &a.rows,
+            attribution: "ATLAS Agni 1.0 by Veyrn Ashrynthal (Persistence Lab), CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ - rasterized by Cypher",
+        },
+    )?;
+    Ok(())
 }
 
 /// Agni's atlas, once built: None until then (the first call starts the

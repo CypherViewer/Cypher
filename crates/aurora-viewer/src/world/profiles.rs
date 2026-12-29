@@ -59,6 +59,11 @@ pub struct Profiles {
     /// Pick details (PickInfoReply), by pick id.
     pub picks: HashMap<Uuid, PickInfo>,
     pick_locations: HashMap<Uuid, PickLocation>,
+    /// Full replies for the signed-in avatar's advertised picks. A hosted
+    /// text edit resends the parcel and picture, so a cached local save or
+    /// a partial parcel confirmation cannot establish a fresh base record.
+    #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+    own_pick_reads: HashMap<Uuid, (Uuid, Instant)>,
     /// Classifieds of each avatar (AvatarClassifiedReply).
     pub classified_lists: HashMap<Uuid, Vec<(Uuid, String)>>,
     pub classifieds: HashMap<Uuid, ClassifiedInfo>,
@@ -88,6 +93,8 @@ impl Profiles {
             self.pending.insert(id);
             // A newly opened profile may have been edited by another viewer.
             self.pick_locations.retain(|_, p| p.owner != id || !p.confirmed);
+            #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+            self.own_pick_reads.retain(|_, (owner, _)| *owner != id);
         }
     }
 
@@ -164,6 +171,8 @@ impl Profiles {
 
     /// One of our picks saved (or created): its name in our profile too.
     pub fn pick_saved(&mut self, owner: Uuid, mut pick: PickInfo) {
+        #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+        self.own_pick_reads.remove(&pick.id);
         pick.creator = owner;
         if pick.parcel.is_nil() {
             self.pick_locations.insert(
@@ -223,6 +232,13 @@ impl Profiles {
         }))
     }
 
+    #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+    pub(crate) fn own_pick_read_at(&self, owner: Uuid, id: Uuid) -> Option<Instant> {
+        self.own_pick_reads
+            .get(&id)
+            .and_then(|(creator, at)| (*creator == owner).then_some(*at))
+    }
+
     pub fn pick_received(&mut self, owner: Uuid, pick: PickInfo, now: Instant) {
         if let Some(location) = self.pick_locations.get_mut(&pick.id) {
             let cell = |p: glam::DVec3| (p.truncate() / f64::from(super::land::GRID_STEP)).floor();
@@ -250,10 +266,18 @@ impl Profiles {
                 },
             );
         }
+        #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+        if pick.creator == owner && self.map.get(&owner).is_some_and(|p| p.picks.iter().any(|(id, _)| *id == pick.id)) {
+            self.own_pick_reads.insert(pick.id, (owner, now));
+        } else {
+            self.own_pick_reads.remove(&pick.id);
+        }
         self.picks.insert(pick.id, pick);
     }
 
     pub fn pick_deleted(&mut self, owner: Uuid, id: Uuid) {
+        #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+        self.own_pick_reads.remove(&id);
         self.pick_locations.remove(&id);
         if let Some(p) = self.map.get_mut(&owner) {
             p.picks.retain(|(pid, _)| *pid != id);
@@ -588,6 +612,35 @@ mod tests {
 
     fn date(y: i64, m: u32, d: u32) -> f64 {
         (days_from_civil(y, m, d) * 86_400) as f64
+    }
+
+    #[test]
+    fn own_pick_read_time_ignores_local_saves_and_invalid_replies() {
+        let owner = Uuid::from_u128(6);
+        let id = Uuid::from_u128(7);
+        let now = Instant::now();
+        let mut profiles = Profiles::default();
+        let mut pick = PickInfo {
+            id,
+            creator: owner,
+            parcel: Uuid::from_u128(8),
+            ..Default::default()
+        };
+        profiles.pick_received(owner, pick.clone(), now);
+        assert_eq!(profiles.own_pick_read_at(owner, id), None);
+        profiles.merge_picks(owner, vec![(id, String::new())]);
+        profiles.pick_received(owner, pick.clone(), now);
+        assert_eq!(profiles.own_pick_read_at(owner, id), Some(now));
+        assert_eq!(profiles.own_pick_read_at(id, id), None);
+        profiles.pick_saved(owner, pick.clone());
+        assert_eq!(profiles.own_pick_read_at(owner, id), None);
+        profiles.pick_received(owner, pick.clone(), now);
+        profiles.refresh(owner);
+        assert_eq!(profiles.own_pick_read_at(owner, id), None);
+        profiles.pick_received(owner, pick.clone(), now);
+        pick.creator = id;
+        profiles.pick_received(owner, pick, now);
+        assert_eq!(profiles.own_pick_read_at(owner, id), None);
     }
 
     #[test]

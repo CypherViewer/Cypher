@@ -566,9 +566,9 @@ impl App {
 
     /// The track may not take the view: RLVa holds it (`camera_view_held`;
     /// under its other camera rules the track is bounded like the avatar's
-    /// view), or the view is a headset's.
+    /// view).
     pub(super) fn director_restricted(&self) -> bool {
-        self.world.rlva.camera_view_held() || self.vr_camera.is_some()
+        self.world.rlva.camera_view_held()
     }
 
     /// The current view, as a keyframe keeps it.
@@ -959,7 +959,7 @@ impl App {
         ui::director::playing(ctx, p, &self.director.d, recording);
     }
 
-    fn director_actions(&mut self, actions: Vec<Action>) {
+    pub(super) fn director_actions(&mut self, actions: Vec<Action>) {
         for action in actions {
             match action {
                 Action::AddKey => {

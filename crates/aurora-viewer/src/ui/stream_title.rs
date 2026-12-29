@@ -73,6 +73,25 @@ pub struct Changed {
 }
 
 impl StreamTitleUi {
+    /// Separate remote window bodies, sharing the desktop ticker and timer.
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    pub(crate) fn hosted_title(&mut self, ctx: &egui::Context, p: &Palette, titles: &StreamTitles, open: &mut bool) -> bool {
+        let playing = !titles.current().is_empty();
+        let text = if playing {
+            titles.current().to_owned()
+        } else {
+            aurora_i18n::tr!("stream-title-none").to_owned()
+        };
+        let now = ctx.input(|i| i.time);
+        if self.shown.as_ref().is_none_or(|(t, _)| *t != text) {
+            self.shown = Some((text.clone(), now));
+        }
+        let since = self.shown.as_ref().map_or(now, |(_, s)| *s);
+        let mut history = false;
+        self.window(ctx, p, &text, playing, since, open, &mut history);
+        history
+    }
+
     /// The title window or its text, then the history, while they are
     /// open. `open` is World › Stream title, `history` the history window.
     pub fn show(
@@ -210,7 +229,14 @@ impl StreamTitleUi {
     }
 
     /// The history window. True when its maximum changed.
-    fn history(&mut self, ctx: &egui::Context, p: &Palette, titles: &mut StreamTitles, audio: &mut AudioSettings, open: &mut bool) -> bool {
+    pub(crate) fn history(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Palette,
+        titles: &mut StreamTitles,
+        audio: &mut AudioSettings,
+        open: &mut bool,
+    ) -> bool {
         let mut changed = false;
         // newest first (ADD_TOP)
         let order: Vec<u64> = titles.history().iter().rev().map(|t| t.id).collect();

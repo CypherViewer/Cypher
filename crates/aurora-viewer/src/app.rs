@@ -237,6 +237,42 @@ mod avatar_render_settings;
 mod bridge;
 mod busy_pause;
 mod gaming_mode;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_audio;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_avatar;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_build;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_contacts;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_controls;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_director;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_gestures;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_graphics;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_ground;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_inventory;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_items;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_messages;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_panels;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_pick;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_places;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_social;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_video;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+mod host_viewer;
 mod movelock;
 mod object_export;
 mod partial_blocks;
@@ -311,6 +347,7 @@ mod avatar_align;
 mod debug_settings;
 mod draw_stepping;
 mod far_terrain;
+mod folderstorm_characters;
 mod graphics_start;
 mod grid_status;
 mod group_chat_moderation;
@@ -403,7 +440,6 @@ mod update_notice;
 mod vehicle_hud;
 mod viewer_stats;
 mod viewfinder;
-mod vr_start;
 mod wearable_editor;
 mod wearable_favorites;
 mod world_click_demo;
@@ -626,11 +662,41 @@ fn login_portrait_is_full(width: u32, height: u32, target_w: u32, target_h: u32)
 }
 
 pub struct App {
+    folderstorm_characters: crate::folderstorm_characters::State,
     settings: Settings,
     disk_cache: crate::cache::DiskCache,
     skin: Skin,
     palette: Palette,
+    #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
     net: NetClient,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    net: std::sync::Arc<NetClient>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    hosted: Option<cypher_headless::Hosted>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_panels: host_panels::Panels,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    hosted_history: host_social::HostedHistory,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_items: host_items::State,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_video: host_video::Stream,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_hover: Option<[f32; 2]>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_contacts: host_contacts::State,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_gesture: Option<host_gestures::Gesture>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_pick: Option<host_pick::Batch>,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_places: host_places::State,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_build: host_build::State,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    host_ground: host_ground::State,
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    hosted_director_tick: Option<Instant>,
     gfx: Option<Gfx>,
     /// The restored size, position and maximize state before fullscreen.
     fullscreen_restore: Option<WindowedGeometry>,
@@ -684,32 +750,6 @@ pub struct App {
     avatar_studio: crate::avatar_studio::Studio,
     studio_transition: crate::avatar_studio::Transition,
     studio_photo_session: Option<crate::avatar_studio::PhotoSession>,
-    /// The desktop camera, and our avatar's yaw and pitch, before VR: put
-    /// back when VR ends (the first-person entry turns the avatar to the
-    /// view, as mouselook does).
-    vr_camera: Option<Camera>,
-    vr_mode: Option<crate::camera::VrView>,
-    vr_rig_yaw: f32,
-    vr_head_rotation: glam::Quat,
-    vr_head_pose: Option<aurora_render::HeadPose>,
-    vr_body_follow: crate::camera::vr::BodyFollow,
-    vr_walk_override: crate::camera::vr::WalkOverride,
-    vr_follow_flags: Option<u32>,
-    vr_revision: u64,
-    vr_reference_generation: Option<u64>,
-    vr_focused: bool,
-    vr_toggle: bool,
-    vr_requested_mode: crate::camera::VrView,
-    /// Frames left before a first-person VR entry asks for the headset: the
-    /// session anchors on the view of the frame it starts in, so the eye
-    /// view must have been drawn first.
-    vr_start_in: u8,
-    /// The headset came after startup (VR is set up with the GPU device
-    /// then): the restart dialog is open, its Restart was pressed, and the
-    /// exit under way restarts the viewer with `--vr`.
-    vr_restart_offer: bool,
-    vr_restart: bool,
-    restart_into_vr: bool,
     /// sl-ngx's update for this viewer version finished (Linux,
     /// `aurora_render::dlss_update`): its dialog was opened (once per run),
     /// and what it says while it is open.
@@ -719,21 +759,6 @@ pub struct App {
     /// (dlss_install): the exit under way starts the viewer again
     /// (main.rs).
     restart_after_exit: bool,
-    /// The renderer was asked to set VR up at its start (`open_renderer`):
-    /// otherwise the restart dialog explains that VR is set up only once
-    /// used.
-    vr_set_up: bool,
-    /// The VR runtime closed during this run (SteamVR quit): the renderer
-    /// was made again without it, and VR waits for the next start
-    /// (`reopen_without_vr`).
-    vr_runtime_gone: bool,
-    /// This run opened without the VR runtime after the last start ended
-    /// in its VR step (`app/vr_start.rs`): the VR button offers the restart
-    /// without asking the runtime anything in this run.
-    vr_start_crashed: bool,
-    /// `--vr`: enter VR once the world has shown for a moment.
-    vr_at_start: bool,
-    vr_world_since: Option<Instant>,
     input: MoveInput,
     joystick: joystick::State,
     /// Game Controls: GameControlData and the controller's local control.
@@ -2446,6 +2471,13 @@ impl App {
         }
         // opened in the background: the audio system can take minutes to answer
         let out_device = (!settings.audio.output_device.is_empty()).then(|| settings.audio.output_device.clone());
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let audio_start = if std::env::var_os("CYPHER_DESKTOP_PROFILE").is_some() {
+            aurora_audio::AudioEngine::start_hosted()
+        } else {
+            aurora_audio::AudioEngine::start(out_device)
+        };
+        #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
         let audio_start = aurora_audio::AudioEngine::start(out_device);
         let lib = Arc::new(AvatarLibrary::load());
         // the asset cache store: its key first (the credential store, read
@@ -2549,12 +2581,41 @@ impl App {
         scene.surface_protection = settings.surface_protection();
         let update_demo = ui::update::UpdateDemo::from_env(&settings);
         let rlva_switch = crate::world::rlva::switch::Switch::new(settings.rlva_enabled);
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let net = std::sync::Arc::new(net);
         Ok(Box::new(App {
+            folderstorm_characters: Default::default(),
             area_search_ui: ui::area_search::AreaSearchUi::from_saved(&settings.area_search),
             settings,
             disk_cache,
             skin,
             palette,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_panels: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            hosted_history: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_items: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_video: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_hover: None,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_contacts: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_gesture: None,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_pick: None,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_places: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_build: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            host_ground: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            hosted_director_tick: None,
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            hosted: cypher_headless::Hosted::attach(net.clone(), std::env::var_os("AURORA_DEMO").is_some())?,
             net,
             gfx: None,
             fullscreen_restore: None,
@@ -2601,31 +2662,9 @@ impl App {
             avatar_studio: Default::default(),
             studio_transition: Default::default(),
             studio_photo_session: None,
-            vr_camera: None,
-            vr_mode: None,
-            vr_rig_yaw: 0.0,
-            vr_head_rotation: glam::Quat::IDENTITY,
-            vr_head_pose: None,
-            vr_body_follow: crate::camera::vr::BodyFollow::default(),
-            vr_walk_override: crate::camera::vr::WalkOverride::default(),
-            vr_follow_flags: None,
-            vr_revision: 0,
-            vr_reference_generation: None,
-            vr_focused: false,
-            vr_toggle: false,
-            vr_requested_mode: crate::cli::get().vr_mode,
-            vr_start_in: 0,
-            vr_restart_offer: false,
-            vr_restart: false,
-            restart_into_vr: false,
             dlss_update_offered: false,
             dlss_update_dialog: None,
             restart_after_exit: false,
-            vr_set_up: false,
-            vr_runtime_gone: false,
-            vr_start_crashed: false,
-            vr_at_start: crate::cli::get().vr,
-            vr_world_since: None,
             input: MoveInput::default(),
             joystick: Default::default(),
             game_control: Default::default(),
@@ -3201,9 +3240,6 @@ impl App {
             if items.is_empty() {
                 return;
             }
-        }
-        if let NetCommand::SetAlwaysRun(run) = &mut cmd {
-            *run &= !self.vr_walk_override.active();
         }
         // a region that does not bake: our own bakes stand for the server's
         if let NetCommand::RequestServerAppearance { cof_version } = cmd
@@ -4676,6 +4712,16 @@ impl App {
         self.neighbours_refused = false;
         // the transcripts shown belong to the account that leaves
         self.history_ui = Default::default();
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        {
+            self.hosted_history = Default::default();
+            self.host_contacts = Default::default();
+            self.host_hover = None;
+            self.host_video.invalidate();
+            self.host_items = Default::default();
+            self.cancel_hosted_pick();
+            self.end_hosted_gesture();
+        }
         // and the conversation log's filter and selection
         self.conversation_log_ui = Default::default();
         self.chat_import_closed();
@@ -5746,14 +5792,9 @@ impl App {
             }
             NetEvent::TeleportLocal { .. } => {
                 self.scene.textures.start_arrival();
-                self.vr_rebase_after_travel();
-            }
-            NetEvent::TeleportStarted { .. } => {
-                self.vr_rebase_after_travel();
             }
             NetEvent::TeleportFinished { .. } => {
                 self.scene.textures.start_arrival();
-                self.vr_rebase_after_travel();
                 self.stop_local_typing();
                 // (TeleportFinish is the arrival in another region)
                 self.start_draw_stepping("teleport");
@@ -5798,21 +5839,15 @@ impl App {
                 self.send(NetCommand::SetAlwaysRun(self.walk_run()));
                 // (a border crossing leaves the camera where it is)
                 if !self.world.arrived_by_crossing {
-                    self.vr_rebase_after_travel();
                     let local = self.world.arrived_by_local_teleport;
                     self.keep_look_at_on_arrival();
                     if self.camera.on_teleport_arrival(&self.settings.camera, local) {
                         self.director.level_roll_on_close();
                     }
-                    // the cameras the appearance editor, VR, the outfit
-                    // portrait and Avatar Studio give back when they let go
-                    // arrive too (a flycam or a tilt kept in one would
-                    // otherwise come back with it), like the sit response
-                    // VR's saved camera receives; Avatar Studio's is
-                    // usually given back already, when the teleport starts
+                    // Reset the saved cameras too, so closing a tool after teleport
+                    // cannot restore a flycam or tilt from the previous region.
                     let saved = [
                         self.shape_camera.as_mut(),
-                        self.vr_camera.as_mut(),
                         self.outfit_portrait.as_mut().map(|s| &mut s.camera),
                         self.studio_photo_session.as_mut().map(|s| &mut s.camera),
                     ];
@@ -5869,11 +5904,6 @@ impl App {
                     self.stop_autopilot(false);
                 }
                 self.camera.on_sit_response(object, camera_eye, camera_at, force_mouselook);
-                // VR ignores creator poses, but the saved desktop view must
-                // receive seats entered while the headset is active.
-                if let Some(camera) = &mut self.vr_camera {
-                    camera.on_sit_response(object, camera_eye, camera_at, force_mouselook);
-                }
             }
             NetEvent::CameraConstraint(plane) => self.camera.set_collide_plane(plane, &self.settings.camera),
             NetEvent::RegionRestart(notice) => self.on_region_restart(notice),
@@ -6082,10 +6112,6 @@ impl App {
     }
 
     fn toggle_mouselook(&mut self) {
-        if self.vr_mode.is_some() {
-            self.cycle_gamepad_view();
-            return;
-        }
         self.camera.toggle_mouselook(&mut self.world.agent, &self.settings.camera);
         let ml = self.camera.mouselook();
         self.set_mouselook_grab(ml);
@@ -6111,23 +6137,6 @@ impl App {
             if self.avatar_studio.panning && self.right_gesture.motion(dx, dy, self.egui_ctx.pixels_per_point()) {
                 let height = self.gfx.as_ref().map_or(900.0, |g| g.renderer.size().1 as f32);
                 self.avatar_studio.pan_vertical(dy, height);
-            }
-            return;
-        }
-        let vr = self.gfx.as_ref().is_some_and(|g| g.renderer.vr_engaged());
-        if vr {
-            if self.settings.camera.vr.mouse_look {
-                let turn = -dx * self.settings.mouse_sensitivity * crate::camera::DRAG_RATE;
-                if self.vr_mode == Some(crate::camera::VrView::Avatar) {
-                    if self.focused && !self.egui_ctx.egui_wants_pointer_input() {
-                        self.camera
-                            .orbit_drag(dx, 0.0, self.settings.mouse_sensitivity, &mut self.world.agent);
-                    }
-                } else if let Some(cam) = &mut self.camera.flycam {
-                    cam.rotation = glam::Quat::from_rotation_z(turn) * cam.rotation;
-                } else if self.vr_mode == Some(crate::camera::VrView::FirstPerson) {
-                    self.vr_rig_yaw += turn;
-                }
             }
             return;
         }
@@ -6456,22 +6465,20 @@ impl App {
     /// Restarting it on every press would prolong exactly the state
     /// that blocks cancellation.
     fn escape_reset_camera_view(&mut self) {
-        if self.vr_mode.is_none() {
-            self.world.cancel_friend_join();
-            if self.autopilot.is_some() || self.follow_recovery.is_some() {
-                if self.camera.on_avatar() {
-                    self.stop_autopilot(true);
-                    return;
-                }
-                if self.autopilot.as_ref().is_some_and(|ap| ap.on_arrival.is_some()) {
-                    self.stop_autopilot(true);
-                } else if self.camera.settled_except_animation() {
-                    // A reset glide is still running toward the avatar:
-                    // leave it to finish (the next Escape, once landed,
-                    // cancels) instead of restarting it, which repeated
-                    // presses would prolong indefinitely.
-                    return;
-                }
+        self.world.cancel_friend_join();
+        if self.autopilot.is_some() || self.follow_recovery.is_some() {
+            if self.camera.on_avatar() {
+                self.stop_autopilot(true);
+                return;
+            }
+            if self.autopilot.as_ref().is_some_and(|ap| ap.on_arrival.is_some()) {
+                self.stop_autopilot(true);
+            } else if self.camera.settled_except_animation() {
+                // A reset glide is still running toward the avatar:
+                // leave it to finish (the next Escape, once landed,
+                // cancels) instead of restarting it, which repeated
+                // presses would prolong indefinitely.
+                return;
             }
         }
         self.reset_camera_view_only();
@@ -6486,10 +6493,6 @@ impl App {
     /// action and a pending friend join, exactly as on `main`. Only
     /// `escape_reset_camera_view` stages, through the camera-only core.
     fn reset_camera_view(&mut self) {
-        if self.vr_mode.is_some() {
-            self.reset_gamepad_view();
-            return;
-        }
         self.stop_autopilot(true);
         self.reset_camera_view_only();
     }
@@ -6500,10 +6503,6 @@ impl App {
     /// staged Escape key reaches it directly when it recentres a pure
     /// travel pilot and leaves that pilot going.
     fn reset_camera_view_only(&mut self) {
-        if self.vr_mode.is_some() {
-            self.reset_gamepad_view();
-            return;
-        }
         self.joystick.active = false;
         self.camera.clear_flycam();
         let was = self.camera.mouselook();
@@ -6542,22 +6541,14 @@ impl App {
     /// 2 left, 3 right (turn keys only when they strafe).
     fn run_group(&self, input: &Input) -> Option<u8> {
         // steering with the left button: left / right slide
-        if self.vr_mode == Some(crate::camera::VrView::Flycam) {
-            return None;
-        }
-        let first_person_vr = self.vr_mode == Some(crate::camera::VrView::FirstPerson);
-        let strafe = if first_person_vr {
-            self.settings.camera.vr.mouse_look
-        } else {
-            self.mouse_mode == MouseMode::Steer || self.shift != self.settings.arrows_strafe
-        };
+        let strafe = self.mouse_mode == MouseMode::Steer || self.shift != self.settings.arrows_strafe;
         self.settings.keybinds.held_actions_of(input).into_iter().find_map(|a| match a {
             Action::Forward => Some(0),
             Action::Back => Some(1),
             Action::Left if strafe => Some(2),
             Action::Right if strafe => Some(3),
-            Action::StrafeLeft if !first_person_vr || strafe => Some(2),
-            Action::StrafeRight if !first_person_vr || strafe => Some(3),
+            Action::StrafeLeft => Some(2),
+            Action::StrafeRight => Some(3),
             _ => None,
         })
     }
@@ -6567,6 +6558,37 @@ impl App {
     /// (MMO-style mouse buttons).
     fn mouse_walks(&self) -> bool {
         self.mouse_mode == MouseMode::Steer && if self.steer_by_right { self.left_down } else { self.right_drag }
+    }
+
+    /// A body or own-nameplate press uses the native camera preferences.
+    fn press_own_avatar(&mut self, p: Vec3, ray: (Vec3, Vec3)) {
+        let now = Instant::now();
+        let own_idx = self.world.objects.index_of_uuid(&self.world.agent_id);
+        // ClickOnAvatarKeepsCamera (LLToolPie::handleLeftClickPick):
+        // always LLToolCamera::pickCallback on the hit, then only when the
+        // option is off call setFocusOnAvatar(true) (snap behind + steer).
+        // On: keep camera position, aim at the touched spot, orbit while
+        // stationary; movement / RMB promotes to mouse steer (Legacy Viewer).
+        let s = &self.settings.camera;
+        let object = own_idx.and_then(|i| crate::camera::pick_focus_object(&self.world, i, now));
+        if s.click_avatar_keeps_camera {
+            if self.world.rlva.camera_value("setcam_unlock").is_none() {
+                let (s, joint) = self.own_follow_joint();
+                self.camera.focus_own_surface(p, object, joint, &s);
+            }
+        } else {
+            self.camera.alt_focus(p, object, ray, &mut self.world.agent, s);
+            self.camera.set_focus_on_avatar(true, true, true, &mut self.world.agent, s);
+        }
+        if self.settings.mmo_mouse_buttons {
+            self.begin_avatar_orbit();
+        } else if s.click_avatar_keeps_camera && !self.right_drag {
+            self.camera.begin_drag(false);
+            self.mouse_mode = MouseMode::AvatarKeepOrbit;
+            self.set_mouselook_grab(true);
+        } else {
+            self.begin_mouse_steer();
+        }
     }
 
     /// LLToolCamera's avatar steering, also used by the optional world chord.
@@ -7305,31 +7327,7 @@ impl App {
             // a press on our own plate: its click action waits for a
             // release without a drag (app/plate_click.rs)
             self.own_plate_press(picked.tag);
-            // ClickOnAvatarKeepsCamera (LLToolPie::handleLeftClickPick):
-            // always LLToolCamera::pickCallback on the hit, then only when the
-            // option is off call setFocusOnAvatar(true) (snap behind + steer).
-            // On: keep camera position, aim at the touched spot, orbit while
-            // stationary; movement / RMB promotes to mouse steer (Legacy Viewer).
-            let s = &self.settings.camera;
-            let object = own_idx.and_then(|i| crate::camera::pick_focus_object(&self.world, i, now));
-            if s.click_avatar_keeps_camera {
-                if self.world.rlva.camera_value("setcam_unlock").is_none() {
-                    let (s, joint) = self.own_follow_joint();
-                    self.camera.focus_own_surface(p, object, joint, &s);
-                }
-            } else {
-                self.camera.alt_focus(p, object, ray, &mut self.world.agent, s);
-                self.camera.set_focus_on_avatar(true, true, true, &mut self.world.agent, s);
-            }
-            if self.settings.mmo_mouse_buttons {
-                self.begin_avatar_orbit();
-            } else if s.click_avatar_keeps_camera && !self.right_drag {
-                self.camera.begin_drag(false);
-                self.mouse_mode = MouseMode::AvatarKeepOrbit;
-                self.set_mouselook_grab(true);
-            } else {
-                self.begin_mouse_steer();
-            }
+            self.press_own_avatar(p, ray);
         } else if crate::autopilot::takes_ground_double_click(crate::autopilot::Press {
             double,
             alt: self.alt,
@@ -7851,6 +7849,7 @@ impl App {
     }
 
     fn update_sounds(&mut self) {
+        self.folderstorm_background_alerts();
         self.flush_object_sounds();
         let ui = &self.settings.audio.ui;
         // (in front in any of the viewer's windows: Conversations may be
@@ -8502,13 +8501,21 @@ impl App {
         }
     }
 
+    fn allow_media_autoplay(&self) -> bool {
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if self.hosted.is_some() {
+            return false;
+        }
+        true
+    }
+
     fn update_audio(&mut self) {
         self.take_audio_engine();
         let in_world = self.in_world();
         if in_world {
             self.parcel_music.update(
                 self.world.parcel.as_ref().map(|parcel| parcel.music_url.as_str()),
-                self.settings.audio.music_autoplay,
+                self.settings.audio.music_autoplay && self.allow_media_autoplay(),
             );
         }
         let available = !self.parcel_music.station().is_empty();
@@ -8702,12 +8709,8 @@ impl App {
     /// what it does depends on whether the system minimises its window,
     /// and on another workspace, where this mutes, it keeps the sound.
     fn sync_minimized_mute(&mut self) {
-        let minimized = self
-            .gfx
-            .as_ref()
-            .and_then(|g| self.window_hidden.minimized_for_mute(&g.window))
-            .map(|minimized| effective_window_state(self.focused, minimized, self.vr_camera.is_some()).1);
-        if !self.minimized_mute.update(self.settings.audio.mute_when_minimized, minimized) {
+        let minimized = self.gfx.as_ref().and_then(|g| self.window_hidden.minimized_for_mute(&g.window));
+        if !self.folderstorm_session_mute(minimized) {
             return;
         }
         let mute = self.minimized_mute.active;
@@ -8780,6 +8783,52 @@ impl App {
     fn pump_network_events(&mut self, t_ev: Instant) {
         let covered = matches!(self.screen, Screen::Loading { .. }) || self.tp_overlay.as_ref().is_some_and(|o| o.end.is_none());
         while let Ok((sent, ev)) = self.net.events.try_recv() {
+            // Observe the same event before the world takes ownership. A second
+            // reader on the receiver would steal updates from the desktop scene.
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if self.hosted.is_some() {
+                self.host_places.observe(&ev);
+                self.host_build.observe(&ev);
+                self.host_ground.observe(&ev);
+                self.host_items.observe(&ev);
+            }
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if self.hosted.is_some() && matches!(&ev, NetEvent::InventoryTreeFetched { .. }) {
+                let guards = self.hosted_inventory_guards();
+                if let Some(host) = &mut self.hosted {
+                    host.set_inventory_guards(guards);
+                }
+            }
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if self.hosted.is_some()
+                && matches!(
+                    &ev,
+                    NetEvent::LoggedIn(_)
+                        | NetEvent::TeleportStarted { .. }
+                        | NetEvent::TeleportFinished { .. }
+                        | NetEvent::TeleportLocal { .. }
+                        | NetEvent::MainRegionChanged { .. }
+                )
+            {
+                self.cancel_hosted_pick();
+                self.end_hosted_gesture();
+            }
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if let Some(host) = &mut self.hosted
+                && let Some(folder) = host.observe(&ev)
+                && folder.owner_id == self.world.agent_id
+            {
+                // Web edits have a separate request ID from the desktop
+                // editor. Apply only verified personal-folder pages and edit readbacks.
+                self.world.inventory.apply(vec![folder.clone()]);
+                let items = self.world.inventory.take_accepted_snapshot_items();
+                if !items.is_empty() {
+                    self.net.send(NetCommand::InventoryItemsKnown {
+                        items,
+                        owner: self.world.agent_id,
+                    });
+                }
+            }
             // Bind this account's transcript folder before `world.apply_received`
             // opens `chat_log` or runs auto-import: the account on this grid,
             // the grid of its folders (`sync_chat_log` gives the same one to
@@ -8872,7 +8921,8 @@ impl App {
             g.renderer
                 .stalled_for()
                 .map(|s| (s, gpu_stall::setup_note(&g.renderer), g.renderer.info.software.is_some()))
-        }) {
+        }) && self.folderstorm_gpu_close_counts(stalled)
+        {
             // the whole stall and where the render thread is now
             crate::crash::gpu_stalled(stalled.as_secs(), setup.as_deref(), software);
             crate::crash::gpu_closed();
@@ -8997,10 +9047,6 @@ impl App {
         if let Some(window) = &self.retired_window {
             window.set_visible(false);
         }
-    }
-
-    pub fn requested_vr_restart(&self) -> Option<crate::camera::VrView> {
-        self.restart_into_vr.then_some(self.vr_requested_mode)
     }
 
     /// A plain restart was asked (sl-ngx's update dialog, the DLSS
@@ -9669,6 +9715,13 @@ impl App {
 
     /// Voice session for the current region / parcel, microphone, push-to-talk.
     fn update_voice(&mut self) {
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if self.hosted.is_some() {
+            // A remotely controlled account cannot open a server microphone.
+            self.mic_on = false;
+            self.world.calls.voice_enabled = false;
+            return;
+        }
         let tuning = self.panels.settings && self.options_ui.page == ui::options::Page::Sound;
         // device lists for the preferences (listed once per opening), on a
         // worker: the OS can take seconds to answer (#2867); the last lists
@@ -9710,7 +9763,7 @@ impl App {
             })
             .collect();
         let inputs = crate::voice::VoiceInputs {
-            enabled: self.settings.audio.voice_enabled,
+            enabled: self.settings.audio.voice_enabled && self.folderstorm_characters.managed.voice_allowed(),
             in_world: self.in_world(),
             offline: self.demo,
             tuning,
@@ -10582,9 +10635,6 @@ impl App {
         if self.avatar_studio.active && !self.viewfinder_on() {
             return;
         }
-        if clicks > 0.0 && self.vr_mode == Some(crate::camera::VrView::FirstPerson) {
-            return;
-        }
         let aspect = self.view_aspect();
         if self.camera.scroll_mouselook_zoom(clicks, aspect) {
             return;
@@ -10782,6 +10832,11 @@ impl App {
     }
 
     fn begin_teleport(&mut self, dest: String, show_progress: bool) {
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        {
+            self.host_video.invalidate();
+            self.host_hover = None;
+        }
         self.portal_journey = None;
         self.drop_clicks();
         self.stop_autopilot(true);
@@ -11010,13 +11065,6 @@ impl App {
                 self.settings.save();
             }
         }
-        // in the headset, exactly what the reset view button did before
-        // (ResetOrbit → reset_gamepad_view): each view's own reset, the
-        // avatar view's pan cleared, a flycam levelled and kept flying
-        if self.vr_mode.is_some() {
-            self.reset_gamepad_view();
-            return;
-        }
         // first what the old reset view button cleared (ResetOrbit,
         // reset_camera_view): the autopilot and the joystick's flycam stop
         self.stop_autopilot(true);
@@ -11240,67 +11288,6 @@ impl App {
         self.alt_codes.key_pressed(code, ke.repeat)
     }
 
-    /// The headset has no viewer UI yet. Restrict keyboard actions so an
-    /// accidental shortcut cannot open an invisible window or enter text.
-    /// `modifier_levels_before`: the Shift, Ctrl and Alt levels before this
-    /// event, for a gesture keyed to a modifier pressed alone, as on the
-    /// desktop (`gestures::keys::gesture_mask`).
-    fn vr_keyboard_input(&mut self, key: &winit::event::KeyEvent, modifier_levels_before: u8) {
-        use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-        let PhysicalKey::Code(code) = key.physical_key else {
-            return;
-        };
-        let code = crate::keybinds::binding_code(code, &key.logical_key);
-        let input = Input::key(code);
-        let gesture = crate::gestures::keys::from_key(code, &key.key_without_modifiers());
-        if key.state == ElementState::Released {
-            self.down.remove(&input);
-            self.check_temp_run();
-            if let Some(key) = gesture {
-                self.gesture_state.manager.release(Some(key));
-            }
-            return;
-        }
-        if !self.in_world() || !self.vr_focused || self.exit_prompt.open {
-            return;
-        }
-        let mods = self.key_mods(key);
-        if let Some(gesture) = gesture
-            && (!key.repeat || crate::gestures::Manager::repeat_triggers(gesture))
-            && let Some(mask) =
-                crate::gestures::keys::gesture_mask(gesture, modifier_levels_before, key.repeat, mods.ctrl, mods.shift, mods.alt)
-            && let Some(id) = self.gesture_state.manager.key_trigger(gesture, mask)
-        {
-            self.gesture_play(id, Some(gesture));
-            return;
-        }
-        if !key.repeat && self.settings.keybinds.triggered(&input, mods) == Some(Action::Mouselook) {
-            self.toggle_mouselook();
-            return;
-        }
-        if !key.repeat
-            && self.settings.keybinds.held_actions_of(&input).iter().any(|action| {
-                matches!(
-                    action,
-                    Action::Forward
-                        | Action::Back
-                        | Action::Left
-                        | Action::Right
-                        | Action::StrafeLeft
-                        | Action::StrafeRight
-                        | Action::Up
-                        | Action::Down
-                )
-            })
-        {
-            let group = self.run_group(&input);
-            self.down.insert(input);
-            if let Some(group) = group {
-                self.walk_tap(group, true);
-            }
-        }
-    }
-
     fn update_move_input(&mut self, typing: bool, dt: f32) {
         if (self.avatar_studio.active && !self.viewfinder_on()) || self.studio_transition.busy() {
             self.input = MoveInput::default();
@@ -11313,9 +11300,7 @@ impl App {
             || self.web_has_focus()
             || egui::Popup::is_any_open(&self.egui_ctx)
             || self.snapshots.reel.quick.is_open();
-        // The headset owns keyboard movement; desktop focus can remain on chat
-        // or a popup after sitting, but must not swallow VR vehicle controls.
-        let typing = self.vr_camera.is_none() && (typing || web_or_popup);
+        let typing = typing || web_or_popup;
         let (kb, m) = (&self.settings.keybinds, self.mods());
         // typing in the chat bar, only the keys it hands to the avatar move
         // it (crate::keybinds::chat_bar_moves)
@@ -11364,6 +11349,19 @@ impl App {
             // (app_settings/key_bindings.xml).
             i.stop = k(Action::StopMoving) && !self.world.agent.is_sitting();
         }
+        // Web key levels join the same camera reset, walking, steering,
+        // sitting and crouch path as the desktop keys (including expiry).
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if let Some([forward, side, up, turn]) = self.hosted.as_ref().and_then(cypher_headless::Hosted::motion) {
+            i.forward |= forward > 0;
+            i.back |= forward < 0;
+            i.strafe_left |= side > 0 || (turn > 0 && self.settings.arrows_strafe);
+            i.strafe_right |= side < 0 || (turn < 0 && self.settings.arrows_strafe);
+            i.turn_left |= turn > 0 && !self.settings.arrows_strafe;
+            i.turn_right |= turn < 0 && !self.settings.arrows_strafe;
+            i.up |= up > 0;
+            i.down |= up < 0;
+        }
         // Route only the keyboard. Controls, the joystick and mouse steering
         // still send their own movement, even when they share a held direction.
         let temp_run = (self.temp_run.is_some() || self.joystick.running || self.game_control.running) && !self.world.rlva.has("temprun");
@@ -11371,7 +11369,6 @@ impl App {
             sitting: self.world.agent.is_sitting(),
             in_world: self.in_world(),
             avatar_studio: self.avatar_studio.active,
-            vr: self.vr_camera.is_some(),
             flycam: self.joystick.active,
             free_camera: self.camera.free().is_some(),
             mouselook: self.camera.mouselook(),
@@ -11393,12 +11390,6 @@ impl App {
         i.strafe_right |= held(Action::StrafeRight);
         i.up |= held(Action::Up);
         i.down |= held(Action::Down);
-        if matches!(
-            self.vr_mode,
-            Some(crate::camera::VrView::FirstPerson | crate::camera::VrView::Flycam)
-        ) {
-            i.vr_lateral_keys(self.settings.camera.vr.mouse_look);
-        }
         let now = Instant::now();
         let turn_held = |since: &mut Option<Instant>, input: &MoveInput| {
             if input.turn_left || input.turn_right {
@@ -11560,8 +11551,7 @@ impl App {
             i.resets_camera(self.crouch_toggle.latched())
         };
         let gamepad_movement = gamepad && self.joystick.motion.player_movement_input();
-        if self.vr_mode.is_none()
-            && moving
+        if moving
             && !self.input.resets_camera(self.crouch_toggle.latched())
             && let Some(yaw) = self.camera.gamepad_pan_movement_yaw()
         {
@@ -11570,7 +11560,7 @@ impl App {
         // "Keep the camera still while posing" keeps the camera where the
         // user put it: moving still walks, only the camera reset is skipped.
         let movement_resets_camera = moving && !self.settings.camera.keeps_still(self.ik_editor.posing());
-        if movement_resets_camera && self.mouse_mode != MouseMode::FocusOrbit && self.vr_mode != Some(crate::camera::VrView::Avatar) {
+        if movement_resets_camera && self.mouse_mode != MouseMode::FocusOrbit {
             // A stick held to look up/down keeps its aim while walking,
             // like held mouse steering, instead of fighting the pitch fade.
             let steering = self.mouse_mode == MouseMode::Steer || i.joystick_pitch != 0.0 || gamepad_movement;
@@ -11611,7 +11601,7 @@ impl App {
         let mut rate = [0.0f32; 12];
         let mut unlock = false;
         for (n, a) in CAMERA_KEYS.into_iter().enumerate() {
-            let key = self.vr_camera.is_none() && !typing && self.settings.keybinds.held(a, &self.down, m);
+            let key = !typing && self.settings.keybinds.held(a, &self.down, m);
             let explicit = key || self.controls_held.contains(&a);
             let sitting_active = match n {
                 0 => seated.orbit_cw,
@@ -12626,7 +12616,6 @@ impl App {
         // time to the screen starts here (Performance › latency, pacing.rs)
         if let Some(g) = &mut self.gfx {
             g.renderer.mark_input(Instant::now());
-            self.vr_focused = g.renderer.vr_focused();
             // the compositor's answers, on Wayland (window_hidden.rs); the
             // focus in a window outside is the viewer's too
             self.window_hidden.frame(event_loop, &g.window, wanted, in_front, locked);
@@ -12634,8 +12623,7 @@ impl App {
         self.sync_minimized_mute();
         // a window behind gives its textures back (texture_budget::Background)
         let minimized = self.gfx.as_ref().and_then(|g| g.window.is_minimized()).unwrap_or(false);
-        let presenting = self.gfx.as_ref().is_some_and(|g| g.renderer.vr_engaged());
-        let (focused, minimized) = effective_window_state(self.in_front(), minimized, presenting);
+        let focused = self.in_front();
         self.scene.textures.set_window_state(focused, minimized);
         // (gaming mode gives the textures back too, app/gaming_mode.rs)
         self.scene.textures.set_stepped_back(self.gaming_mode_pauses());
@@ -12922,8 +12910,6 @@ impl App {
             self.session_heartbeat(now);
         }
         self.mouselook_alt_cursor();
-        // (not under a first-person VR entry, mouselook only underneath:
-        // the cursor would stay hidden after VR ends)
         if !self.exit_prompt.open && self.mouselook_capture_enabled() && self.focused && !self.cursor_hold.held() && !self.alt_cursor.free()
         {
             self.set_mouselook_grab(true);
@@ -13061,6 +13047,109 @@ impl App {
             self.inventory_ui.expand_all = Some(true);
         }
         self.sync_chat_log();
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if let Some(mut host) = self.hosted.take() {
+            let mut changed = false;
+            self.expire_hosted_gesture();
+            self.expire_hosted_pick();
+            let watching = host.watching();
+            host.turn(self.settings.rlva_enabled, &mut |method, args| match method {
+                "camera" => self.hosted_camera(args),
+                "seat" | "touch" => self.hosted_contact(method, args),
+                "avatar" => self.hosted_avatar(args),
+                "panel" => self.hosted_panel(args),
+                "items" => self.hosted_items(args),
+                "ground" => self.hosted_ground(args),
+                "audio" => self.hosted_audio(args),
+                "build" => self.hosted_build(args),
+                "director" => self.hosted_director(args),
+                "notifications" => self.hosted_notifications(args),
+                "viewer" => self.hosted_viewer(args),
+                "social" => self.hosted_social(args),
+                "places" => self.hosted_places(args),
+                "calculate" => chat_commands::hosted_report(args),
+                "map_sky" => {
+                    // Same grid, light and origin as ui/worldmap::WorldMap.
+                    let (sun, moon) = self.world.sky_directions;
+                    let (x, y) = crate::ui::minimap::to_global(&self.world, self.world.agent.position);
+                    let sky = (sun.is_finite() && moon.is_finite() && sun.length_squared() > 1e-6).then(|| {
+                        let sun = sun.normalize();
+                        serde_json::json!({"sun": sun.to_array(), "moon": moon.normalize_or(-sun).to_array(),
+                            "position": [x/256.0, y/256.0]})
+                    });
+                    Ok(serde_json::json!({"agni":self.agni(), "sky":sky}))
+                }
+                "people" => self.hosted_people(),
+                "chat" => self.hosted_chat(),
+                "messages" => self.hosted_messages(),
+                "im" => self.hosted_direct_im(args),
+                "graphics" if args["action"] == "autotune" => self.hosted_autotune(args, watching),
+                "graphics" => {
+                    let gfx = self.gfx.as_ref().ok_or("graphics unavailable")?;
+                    let gpu = &gfx.renderer.info;
+                    let public = self.settings.language_is_public;
+                    if let Some(changes) = args.get("changes") {
+                        let preset = ["camera_preset", "camera_offset", "camera_focus_offset", "camera_offset_scale"]
+                            .iter()
+                            .any(|field| changes.get(*field).is_some());
+                        let constraints =
+                            changes.get("camera_disable_constraints").is_some() || changes.get("camera_ignore_sim_constraints").is_some();
+                        if (constraints && self.settings.rlva_enabled)
+                            || ((preset || constraints) && self.world.rlva.camera_preset_locked(uuid::Uuid::nil()))
+                            || (changes.get("camera_fov").is_some()
+                                && (self.viewfinder_on() || self.world.rlva.camera_fov_limits(1.0).is_some()))
+                        {
+                            return Err("The camera setting is currently locked.");
+                        }
+                    }
+                    let bandwidth = bandwidth_kbps(&self.settings);
+                    let hover = if args["action"] == "hover" {
+                        if args.get("changes").is_some()
+                            || args.get("preset").is_some()
+                            || !self.in_world()
+                            || !self.world.hover_height_available()
+                        {
+                            return Err("Hover height is not available.");
+                        }
+                        Some(host_controls::number(args, "value", -3., 3.).map_err(|_| "Invalid hover height.")?)
+                    } else {
+                        None
+                    };
+                    let mut reply = host_graphics::command(&mut self.settings, gpu, args, gfx.window.scale_factor())?;
+                    if let Some(value) = hover {
+                        // Commit the slider release through the native world, which
+                        // also handles a pending capability or region transition.
+                        self.settings.auto_hover_height = false;
+                        self.world.hover_height.preview(value);
+                        self.world.hover_height.commit();
+                        changed = true;
+                    }
+                    reply["hover_height"] = serde_json::json!(self.world.hover_height_available().then(|| self.world.hover_height.value()));
+                    let next = bandwidth_kbps(&self.settings);
+                    if bandwidth != next {
+                        self.net.set_bandwidth(next);
+                    }
+                    if public != self.settings.language_is_public {
+                        self.net
+                            .set_agent_language(aurora_i18n::grid_language(), self.settings.language_is_public);
+                    }
+                    changed |= args.get("changes").is_some() || args.get("preset").is_some() || args["action"] == "profile";
+                    Ok(reply)
+                }
+                _ => Err("unknown viewer operation"),
+            });
+            self.hosted_ground_tick(host.moving());
+            self.hosted = Some(host);
+            if changed {
+                ui::colors::set(&self.settings.colors);
+                self.net.set_asset_connections(crate::net_adapters::mode(&self.settings));
+                let render = self.photo_render_settings();
+                if let Some(gfx) = &mut self.gfx {
+                    gfx.renderer.apply_settings(render);
+                }
+                self.settings.save();
+            }
+        }
         if !still {
             self.pump_network_events(t_ev);
         }
@@ -13440,30 +13529,43 @@ impl App {
         let Some(mut gfx) = self.gfx.take() else {
             return;
         };
-        self.options_ui.vr_default_resolution = gfx.renderer.vr_default_resolution();
-        if let Some(pose) = gfx.renderer.vr_head_pose() {
-            if self.vr_reference_generation.is_some_and(|previous| previous != pose.generation) {
-                self.vr_rebase_reference(false);
+        // Use the normal desktop camera, scene streamer and material pipeline.
+        // The browser heading is measured from north, clockwise.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let stream_allowed = self.in_world() && !self.settings.rlva_enabled;
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let remote_capture = if stream_allowed
+            && let Some(([yaw, pitch, distance], [width, height], display_height)) =
+                self.hosted.as_mut().and_then(cypher_headless::Hosted::next_frame)
+        {
+            // UI scale is a preference in display points, independent of
+            // stream quality. The projector, glyph layout, plate rectangles
+            // and native click path all consume egui's resulting pixel ratio.
+            let zoom = host_gestures::stream_zoom(ui_scale(&self.settings), height, display_height, gfx.window.scale_factor() as f32);
+            if (self.egui_ctx.zoom_factor() - zoom).abs() > 0.001 {
+                self.egui_ctx.set_zoom_factor(zoom);
             }
-            self.vr_reference_generation = Some(pose.generation);
-            self.vr_head_pose = Some(pose);
-        }
-        let pose = self.vr_head_pose.filter(|p| p.fresh() && p.origin == self.world.main_region);
-        self.vr_focused = gfx.renderer.vr_focused() && pose.is_some();
-        if let Some(pose) = pose {
-            self.vr_head_rotation = pose.rotation;
+            self.egui_ctx
+                .data_mut(|d| d.insert_temp(egui::Id::unique("cypher_stream_plates"), true));
+            let target = winit::dpi::PhysicalSize::new(width, height);
+            let ready = gfx.window.inner_size() == target;
+            if !ready && let Some(size) = gfx.window.request_inner_size(target) {
+                gfx.renderer.resize(size.width, size.height);
+            }
+            // Older web clients send an absolute orbit with each frame. Once
+            // a controller connects, let the native camera own focus and easing.
+            if !self.hosted.as_ref().is_some_and(|h| h.interactive()) {
+                self.camera.demo_orbit(
+                    std::f32::consts::FRAC_PI_2 - yaw - self.world.agent.yaw,
+                    pitch,
+                    Some(distance),
+                    &self.settings.camera,
+                );
+            }
+            ready
         } else {
-            self.vr_head_rotation = glam::Quat::IDENTITY;
-        }
-        self.camera
-            .vr_tracking(pose.filter(|p| self.vr_focused && p.revision == self.vr_revision));
-        if gfx.renderer.vr_engaged() && self.vr_mode.is_none() {
-            self.apply_vr_mode(self.vr_requested_mode);
-        }
-        if let Some(pose) = self.vr_head_pose {
-            self.vr_body_follow.reference(pose.generation, self.world.main_region);
-            self.camera.vr_body_offset(self.vr_body_follow.offset());
-        }
+            false
+        };
         self.apply_local_imports(&mut gfx.renderer);
         self.wearable_ui
             .preview
@@ -13495,11 +13597,14 @@ impl App {
         // final camera update. Skip the opening frame as before.
         let keep_photo_view = self.viewfinder_on() && self.settings.photo_fov_before.is_some();
         self.viewfinder_frame(&mut gfx.renderer);
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        self.hosted_director_expire();
         self.director_frame(dt);
         self.director_pointer(&gfx.window);
         self.photo_isolate_frame(&mut gfx.renderer);
         self.studio_frame(&mut gfx.renderer, dt);
         let photo = self.photo_frame(&mut gfx.renderer);
+        let photo = self.folderstorm_monitor_frame(photo, &mut gfx.renderer, minimized);
         let window_aspect = w as f32 / h.max(1) as f32;
         let aspect = photo.as_ref().map_or(window_aspect, |f| f.aspect);
         let photo_tile = photo.as_ref().map_or(glam::Mat4::IDENTITY, |f| f.tile);
@@ -13517,16 +13622,9 @@ impl App {
 
         // ---- agent / camera
         let typing = self.egui_ctx.egui_wants_keyboard_input();
-        let vr_body_yaw = self.world.agent.yaw;
-        if self.vr_camera.is_some() && !self.world.agent.is_sitting() {
-            self.world.agent.yaw = self.vr_rig_yaw;
-        }
         self.update_move_input(typing, dt);
         self.game_control_cursor_visibility();
         self.hold_demo_sky_view();
-        if self.vr_camera.is_some() {
-            self.vr_locomotion(vr_body_yaw, dt);
-        }
         if self.demo
             && let Ok(mode) = std::env::var("AURORA_DEMO_GROUNDING")
             && let Some(input) = crate::demo::grounding::scripted_input(&mode, self.frame_count)
@@ -13536,7 +13634,6 @@ impl App {
         self.local_assistant_navigation(); // Folderstorm: the local assistant's move, before the autopilot
         self.update_autopilot(dt);
         self.update_selection_turn(dt);
-        self.vr_update_body_follow(typing, dt);
         if self.in_world() && self.settings.automatic_land {
             self.world.auto_land(&self.input);
         }
@@ -13609,15 +13706,7 @@ impl App {
             }
             self.update_own_prediction(ml, dt);
             let camera_distance = self.camera.position.distance(self.world.agent.position);
-            let yaw_before_update = self.world.agent.yaw;
             self.world.agent.update(&self.input, ml, dt, camera_distance);
-            if self.vr_camera.is_some() && self.world.agent.is_sitting() {
-                // Seated keys drive the vehicle script, not a second local turn.
-                self.world.agent.yaw = yaw_before_update;
-            } else if self.vr_camera.is_some() {
-                let delta = self.world.agent.yaw - yaw_before_update;
-                self.vr_rig_yaw += (delta + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            }
             if self.demo
                 && let Ok(mode) = std::env::var("AURORA_DEMO_GROUNDING")
             {
@@ -13670,13 +13759,8 @@ impl App {
                 late_camera_settings = Some(camera_settings.clone());
                 late_poser_auto_moves = poser_auto_moves;
             } else {
-                if self.vr_camera.is_some() {
-                    self.camera.update_vr(&mut self.world, &camera_settings, &frame, self.vr_rig_yaw);
-                    self.vr_counter_body_motion();
-                } else {
-                    self.camera.update(&mut self.world, &camera_settings, &frame);
-                    self.director_aim();
-                }
+                self.camera.update(&mut self.world, &camera_settings, &frame);
+                self.director_aim();
             }
             if self.demo
                 && let Some((eye, target)) = crate::demo::projector_camera(self.frame_count)
@@ -13708,36 +13792,12 @@ impl App {
             self.update_pointing();
             self.update_look_at(w as f32, h as f32);
             let mut c = self.studio_agent_controls();
-            if joystick::vr_sends_digital_turns(
-                self.vr_mode.is_some(),
-                self.world.agent.is_sitting(),
-                self.world.agent.rotate_grabbed,
-            ) {
-                // Vehicle scripts, and a script that took left and right
-                // while standing, need the original digital turn controls,
-                // rather than desktop mouselook's turn-to-strafe conversion.
-                c.control_flags = self.world.agent.control_flags(&self.input, false) | (c.control_flags & control::MOUSELOOK);
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if let Some(host) = &self.hosted {
+                host.input(&mut c);
             }
             // the walk to a double-clicked point (src/autopilot.rs)
             c.control_flags = self.autopilot_controls(c.control_flags);
-            if let Some(flags) = self.vr_follow_flags {
-                let linear = control::AT_POS
-                    | control::AT_NEG
-                    | control::LEFT_POS
-                    | control::LEFT_NEG
-                    | control::UP_POS
-                    | control::UP_NEG
-                    | control::FAST_AT
-                    | control::FAST_LEFT
-                    | control::FAST_UP
-                    | control::NUDGE_AT_POS
-                    | control::NUDGE_AT_NEG
-                    | control::NUDGE_LEFT_POS
-                    | control::NUDGE_LEFT_NEG
-                    | control::NUDGE_UP_POS
-                    | control::NUDGE_UP_NEG;
-                c.control_flags = (c.control_flags & !linear) | flags;
-            }
             c.control_flags = crate::movement::controls(
                 c.control_flags,
                 self.movement_runtime.state,
@@ -13894,20 +13954,6 @@ impl App {
             }
             gfx.renderer.apply_settings(self.photo_render_settings());
         }
-        if !gfx.renderer.vr_engaged()
-            && self.vr_start_in == 0
-            && let Some(camera) = self.vr_camera.take()
-        {
-            self.vr_mode = None;
-            self.down.clear();
-            self.check_temp_run();
-            self.last_tap = None;
-            self.vr_focused = false;
-            self.joystick.active = false;
-            self.camera = camera;
-            self.release_cursor(false);
-            gfx.renderer.cut_motion_history();
-        }
         let studio_view = self.studio_view(aspect);
         // (both follow `view` when the late camera update rebuilds it, below)
         let mut render_eye = studio_view.map_or(self.camera.position, |v| v.eye);
@@ -13918,7 +13964,6 @@ impl App {
         };
         let mut view = match studio_view {
             Some(v) => v.view,
-            None if gfx.renderer.vr_engaged() => self.camera.vr_view(self.vr_rig_yaw),
             None => self.camera.view(),
         };
         let mut proj = if self.studio_photo_session.is_some() {
@@ -13945,11 +13990,6 @@ impl App {
         // blended faces: our avatar's hair seen from the front)
         self.second_camera_frame(now, dt);
         cull.second = self.second_camera_planes();
-        // The experimental XR worker can look in any direction after these
-        // CPU lists are prepared; per-eye GPU culling still uses the real frusta.
-        if gfx.renderer.vr_engaged() || (self.demo && std::env::var_os("AURORA_DEMO_XR_WORLD").is_some()) {
-            cull.planes = [glam::Vec4::W; 6];
-        }
         // debug: frozen culling view (move around to see what it drops)
         if self.settings.debug.freeze_culling {
             cull = *self.frozen_cull.get_or_insert(cull);
@@ -14184,11 +14224,14 @@ impl App {
                 self.settings.grid,
                 crate::settings::GridChoice::SecondLife | crate::settings::GridChoice::SecondLifeBeta
             ));
+            let preview = self.hover_height_ui.previewing_offset();
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            let preview = preview || self.host_panels.previewing_hover();
             self.scene.update_auto_hover(
                 &mut self.world,
                 self.settings.auto_hover_height,
                 self.settings.auto_hover_offset,
-                !self.hover_height_ui.previewing_offset(),
+                !preview,
                 world_frame,
             );
             for anim in completed {
@@ -14311,17 +14354,19 @@ impl App {
             // shapes. The tools may be open behind the photo view, or in a
             // window outside. (Nor in an inventory item's picture, from its
             // bare frame to its capture: `ImageJobs::photo_pending`, #5652.)
-            let bare = self.photo_full_frame()
-                || self.director_playing()
-                || self.director_filming()
-                || self.interface.ui_off
-                || self.inventory_images.photo_pending();
+            let bare_capture =
+                self.photo_full_frame() || self.director_playing() || self.director_filming() || self.inventory_images.photo_pending();
+            let bare = bare_capture || self.interface.ui_off;
             // (and LiveMesh's Fit lab clipping map)
             if bare {
                 self.scene.fit_clip = None;
             }
             self.build.wireframe_supported = gfx.renderer.supports_selection_wireframe();
             let mut highlights = self.build.prepare_highlights(&self.world, &self.settings.build, bare);
+            #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+            if !bare_capture && self.hosted.is_some() {
+                self.host_build.highlights(&self.world, &self.settings.build, &mut highlights);
+            }
             if !bare {
                 // the object of the open Pay, Buy or Open window
                 let window = || self.interactions.outline(&self.world, self.camera.mouselook());
@@ -14398,13 +14443,8 @@ impl App {
                 {
                     frame.now = now;
                 }
-                if self.vr_camera.is_some() {
-                    self.camera.update_vr(&mut self.world, &camera_settings, &frame, self.vr_rig_yaw);
-                    self.vr_counter_body_motion();
-                } else {
-                    self.camera.update(&mut self.world, &camera_settings, &frame);
-                    self.director_aim();
-                }
+                self.camera.update(&mut self.world, &camera_settings, &frame);
+                self.director_aim();
                 if let Some(controls) = late_controls {
                     // AgentUpdate must describe the displayed eye and aim,
                     // keeping the movement, script and RLVa flags prepared above.
@@ -14432,11 +14472,7 @@ impl App {
                 self.net.send(NetCommand::SetFov(self.sent_fov));
             }
             if camera_changed && (studio_view.is_none() || self.studio_photo_session.is_some()) {
-                view = if gfx.renderer.vr_engaged() {
-                    self.camera.vr_view(self.vr_rig_yaw)
-                } else {
-                    self.camera.view()
-                };
+                view = self.camera.view();
                 proj = frame_proj(&self.camera);
                 vp = proj * view;
                 // The renderer places objects relative to `camera_pos` and
@@ -14454,9 +14490,6 @@ impl App {
                 cull.second = self.second_camera_planes();
                 if self.settings.debug.freeze_culling {
                     cull = *self.frozen_cull.get_or_insert(cull);
-                }
-                if gfx.renderer.vr_engaged() || (self.demo && std::env::var_os("AURORA_DEMO_XR_WORLD").is_some()) {
-                    cull.planes = [glam::Vec4::W; 6];
                 }
                 self.scene.fov_y = self.camera.fov_y;
                 self.build.cam = crate::build::geom::Cam::for_world(
@@ -14488,10 +14521,10 @@ impl App {
                     camera: self.camera.position,
                     ear: crate::scene::sounds::ear_position(a.media_sounds_ear, self.camera.position, self.world.agent.position),
                     settings: &self.settings.media,
-                    autoplay: a.media_autoplay,
+                    autoplay: a.media_autoplay && self.allow_media_autoplay(),
                     channel_volume: self.media_volume(),
                     agent_speed: self.world.agent.velocity.length(),
-                    window_focused: effective_window_state(self.in_front(), false, self.vr_camera.is_some()).0,
+                    window_focused: self.in_front(),
                     gaming_mode: self.gaming_mode.on,
                     net: (!self.demo).then(|| (self.net.runtime(), self.net.caps_http())),
                     cache_dir: &cache_dir,
@@ -15364,9 +15397,9 @@ impl App {
             crate::scene::snow_trail::SnowTrails::press(&mut self.scene, &self.world, centre, reach, world_clock(), snowing);
         }
         // demo: every frame drawn from the camera has the position its view
-        // looks from (#3645). The Avatar Studio and VR place their own eyes,
+        // looks from (#3645). Avatar Studio places its own eye,
         // and the shake pans the view alone.
-        if self.demo && studio_view.is_none() && !gfx.renderer.vr_engaged() && self.camera.shake == Vec3::ZERO {
+        if self.demo && studio_view.is_none() && self.camera.shake == Vec3::ZERO {
             use std::sync::atomic::{AtomicU32, Ordering};
             static BEHIND: AtomicU32 = AtomicU32::new(0);
             let gap = crate::camera::view_eye_gap(view, render_eye);
@@ -15535,16 +15568,7 @@ impl App {
                 let wanted = self.build.face_mode() || self.build.picks_faces() || !self.scene.pattern_faces.is_empty();
                 self.scene.face_select_texture(&mut gfx.renderer, wanted)
             },
-            vr_origin: self.world.main_region,
-            vr_revision: self.vr_revision,
             view,
-            vr_rig: if self.camera.flycam.is_some() {
-                aurora_render::stereo_view::RigMode::Flycam
-            } else if self.vr_mode == Some(crate::camera::VrView::FirstPerson) {
-                aurora_render::stereo_view::RigMode::FirstPerson
-            } else {
-                aurora_render::stereo_view::RigMode::Avatar
-            },
             proj,
             photo_tile,
             photo_scale,
@@ -15683,7 +15707,7 @@ impl App {
                 ..{
                     let mut look = self.weather_now.rain_look(&self.weather_wind);
                     // the sand snakes turn with the wind about the camera,
-                    // the same for every view (the VR eyes too)
+                    // the same for every view
                     look.wind_frame = self
                         .sand_frame
                         .step(self.camera.position.truncate(), glam::Vec2::from_angle(look.heading_angle()));
@@ -15716,11 +15740,8 @@ impl App {
                     if on { &self.weather_now.debris_pictures_leaves } else { &none },
                     if on { &self.weather_now.debris_pictures_paper } else { &none },
                 );
-                // not in VR yet: each eye would simulate its own pool (two
-                // different sets of particles, no depth between the eyes)
                 self.weather_now
                     .debris_look(self.weather_now.quality_index())
-                    .filter(|_| !gfx.renderer.vr_engaged())
                     .map(|look| aurora_render::DebrisLook { pictures, ..look })
             },
             fog: self.weather_now.fog_look(
@@ -15800,6 +15821,7 @@ impl App {
         ui::fonts::preview::release_unused(&self.egui_ctx);
         let tearoff_release = self.outside_frame_start(event_loop, &gfx.window, &mut gfx.renderer);
         let mut raw = gfx.egui_state.take_egui_input(&gfx.window);
+        self.folderstorm_bar_inset(&mut raw);
         if let Some(release) = tearoff_release {
             // End the old press before processing any new pointer input.
             raw.events.splice(..0, [release, egui::Event::PointerGone]);
@@ -16322,6 +16344,21 @@ impl App {
         self.look_hover = None;
         self.hover_tips.avatar = None;
         let tips_on = self.hover_tips_on();
+        let world_pointer = !self.interface_under_cursor() && !ctx.egui_wants_pointer_input();
+        // X11's egui pointer is unrelated to the world-only image. Browser
+        // controls mask their own events before they reach this viewport.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let world_pointer = if let Some(host) = &self.hosted {
+            if self.host_gesture.is_none()
+                && let Some([x, y]) = self.host_hover
+            {
+                let (w, h) = gfx.renderer.size();
+                self.cursor_pos = (x * w.saturating_sub(1) as f32, y * h.saturating_sub(1) as f32);
+            }
+            stream_allowed && host.watching() && self.host_hover.is_some() && self.host_gesture.is_none()
+        } else {
+            world_pointer
+        };
         if matches!(self.screen, Screen::World)
             && !self.build.open
             && !self.alt
@@ -16330,8 +16367,7 @@ impl App {
             && self.mouse_mode == MouseMode::None
             && !self.camera.mouselook()
             && self.media_cursor.is_none()
-            && !self.interface_under_cursor()
-            && !ctx.egui_wants_pointer_input()
+            && world_pointer
         {
             let hud = self.scene.hover_hud(&self.world, self.cursor_pos);
             if hud.is_some() {
@@ -16410,7 +16446,7 @@ impl App {
             full.platform_output.cursor_icon = egui::CursorIcon::PointingHand;
             full.platform_output.cursor_image = self.cursors.image(crate::interaction::Action::Touch, false);
         }
-        if !self.interface_under_cursor() && !ctx.egui_wants_pointer_input() && self.beacon_hover() {
+        if world_pointer && self.beacon_hover() {
             full.platform_output.cursor_icon = egui::CursorIcon::PointingHand;
             full.platform_output.cursor_image = self.cursors.image(crate::interaction::Action::Touch, false);
         }
@@ -16555,7 +16591,6 @@ impl App {
             apply_ui_scale(&self.egui_ctx, &self.settings);
         }
         crate::theme::apply_motion(&self.egui_ctx, self.settings.reduce_motion);
-        crate::ui::aurora_bg::snow::update(&self.egui_ctx, self.settings.reduce_motion);
         self.demo_gains_tick(Instant::now());
         // Preferences saved once per closing, whatever closed them (their
         // cross or Close in `draw_options`, or the toolbar button, the menu
@@ -16624,81 +16659,6 @@ impl App {
             self.net.set_asset_connections(crate::net_adapters::mode(&self.settings));
         }
         self.handle_actions(actions, event_loop);
-        if self.vr_at_start && self.in_world() {
-            // the scene around has a moment to arrive before the headset
-            let since = *self.vr_world_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_secs(2) {
-                self.vr_at_start = false;
-                self.vr_toggle = true;
-            }
-        }
-        if std::mem::take(&mut self.vr_restart) {
-            self.restart_into_vr = true;
-            self.confirm_exit(ui::exit::Action::Quit);
-        }
-        if self.vr_start_in > 0 {
-            self.vr_start_in -= 1;
-            self.vr_toggle |= self.vr_start_in == 0;
-        }
-        // no VR device at startup: a headset there now needs a restart (the
-        // GPU device is opened through the VR runtime, at startup only)
-        if self.vr_toggle && gfx.renderer.vr_state() == aurora_render::VrState::Unavailable {
-            self.vr_toggle = false;
-            // (after a VR start that crashed, the runtime is not loaded
-            // again in this run, not even to look for a headset)
-            if self.vr_start_crashed || aurora_render::vr_headset_ready() {
-                self.vr_restart_offer = true;
-            } else {
-                self.world
-                    .system_notice(aurora_i18n::tr!("vr-unavailable"), crate::world::notice_topics::Topic::Warning);
-            }
-        }
-        if std::mem::take(&mut self.vr_toggle) {
-            let engaged = gfx.renderer.vr_engaged();
-            // the headset anchors on the view of the frame VR starts in: from
-            // the avatar's eyes by default (mouselook, its head hidden),
-            // which first has to be drawn; the desktop camera's place
-            // otherwise
-            if !engaged
-                && self.vr_camera.is_none()
-                && self.vr_requested_mode == crate::camera::VrView::FirstPerson
-                && self.settings.camera.enable_mouselook
-            {
-                self.vr_camera = Some(self.camera.clone());
-                self.vr_rig_yaw = self.world.agent.yaw;
-                self.camera.change_to_mouselook(&mut self.world.agent, &self.settings.camera, false);
-                // straight to the eyes, without the position smoothing; one
-                // more frame for the render thread's packet in flight
-                self.camera.snap();
-                self.vr_start_in = 3;
-            } else if gfx.renderer.set_vr_enabled(!engaged) {
-                if !engaged {
-                    let (c, head) = (self.camera.position, self.world.agent.position);
-                    log::info!(
-                        "VR requested: camera {:?} at {:.2} {:.2} {:.2}, avatar at {:.2} {:.2} {:.2}",
-                        self.camera.mode,
-                        c.x,
-                        c.y,
-                        c.z,
-                        head.x,
-                        head.y,
-                        head.z
-                    );
-                    if self.vr_camera.is_none() {
-                        self.vr_camera = Some(self.camera.clone());
-                        self.vr_rig_yaw = self.world.agent.yaw;
-                    }
-                    self.down.clear();
-                    self.drop_clicks();
-                    self.on_left_release();
-                    self.release_cursor(true);
-                }
-            } else {
-                self.world
-                    .system_notice(aurora_i18n::tr!("vr-unavailable"), crate::world::notice_topics::Topic::Warning);
-            }
-        }
-
         for r in std::mem::take(&mut self.build.ui.requests) {
             self.on_build_request(r);
         }
@@ -16835,20 +16795,36 @@ impl App {
                 textures.reduce_for_render(renderer, frame);
             }
         };
+        // Director's live film tap is after world labels and vision
+        // restrictions, before all viewer controls and modal overlays.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let remote_still = self.hosted.as_ref().is_some_and(|host| {
+            self.host_video
+                .begin(&mut gfx.renderer, host, stream_allowed, remote_capture, self.egui_ctx.zoom_factor())
+        });
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if remote_still {
+            gfx.renderer.capture_scene = true;
+        }
         let stats = if self.demo && gfx.renderer.capture_request && std::env::var_os("AURORA_DEMO_RENDER_TEXTURE").is_some() {
             gfx.renderer.capture_world_with_texture_update(fp, lists, &mut reduce_textures)
         } else {
             gfx.renderer
                 .render_with_texture_update(fp, lists, Some(egui_frame), &mut reduce_textures)
         };
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if let Some(host) = &mut self.hosted {
+            self.host_video.finish(&mut gfx.renderer, host, remote_still);
+        }
         self.window_hidden.presented(stats.presented);
         self.window_hidden.unshown(stats.unshown);
         self.photo_gpu_time(&stats);
         self.capture_360_drawn(&mut gfx.renderer);
+        self.folderstorm_monitor_drawn(&mut gfx.renderer);
         self.photo_drawn(&mut gfx.renderer);
         self.last_render = stats;
-        self.busy_pause_frame(gfx.renderer.vr_engaged());
-        self.gaming_mode_frame(gfx.renderer.vr_engaged());
+        self.busy_pause_frame();
+        self.gaming_mode_frame();
         if stats.presented && !gfx.shown && !self.exit_windows_hidden {
             gfx.shown = true;
             // On Windows, maximizing can show even a hidden window. Defer
@@ -16907,10 +16883,12 @@ impl App {
         self.screen_rate.poll(&gfx.window, Instant::now());
         let monitor_hz = self.screen_rate.hz();
         let timed = self.capture.is_some() || self.frame_profile.enabled();
+        let foreground = self.in_front();
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let foreground = foreground || self.hosted.as_ref().is_some_and(cypher_headless::Hosted::watching);
         let cap = frame_cap(
             &self.settings,
-            self.in_front(),
-            gfx.renderer.vr_engaged(),
+            foreground,
             self.in_world(),
             monitor_hz,
             timed,
@@ -16920,7 +16898,7 @@ impl App {
         // (instances.rs)
         let cap = crate::instances::throttle(
             cap,
-            self.in_front(),
+            foreground,
             self.instances.peers().in_front(),
             timed || !self.settings.background_fps_cap,
         );
@@ -16935,7 +16913,8 @@ impl App {
         // Low Power Mode, or a computer that runs hot: a lower cap, last,
         // so that it knows the rate it lowers (app/power_saving.rs)
         let shown = shown_rate(cap, vsync, monitor_hz);
-        let cap = self.power_saving_cap(cap, shown, timed, gfx.renderer.vr_engaged());
+        let cap = self.folderstorm_characters_frame(cap, timed, minimized);
+        let cap = self.power_saving_cap(cap, shown, timed);
         // (after it: frame generation rests while it holds the rate)
         gfx.renderer
             .set_frame_generation_allowed(frame_generation_allowed(self.in_front(), timed, self.power_saving.lowers()));
@@ -17676,6 +17655,7 @@ impl App {
         self.monitor_frame(&gfx.renderer);
         self.crash_state(&gfx.renderer, &gfx.window);
         self.gpu_stall_frame(&gfx.renderer);
+        self.folderstorm_gpu_diag_frame(&gfx.renderer, &gfx.window);
         self.gfx = Some(gfx);
         if let Some(safe) = self.gpu_stall.recover.take() {
             if !self.recover_from_gpu_loss(event_loop, safe) {
@@ -17686,29 +17666,6 @@ impl App {
         }
         if std::mem::take(&mut self.gpu_stall.close) {
             self.close_while_gpu_stalled(event_loop);
-            return;
-        }
-        // the VR runtime is closing (SteamVR quit) and ends the process soon
-        // if its device is still open: a new renderer without it, once the
-        // desktop camera is back (gpu_recovery.rs)
-        if !self.vr_runtime_gone
-            && self.vr_camera.is_none()
-            && self
-                .gfx
-                .as_ref()
-                .is_some_and(|g| g.renderer.vr_runtime_lost() && !g.renderer.vr_engaged())
-        {
-            if !self.reopen_without_vr(event_loop) {
-                // its new device lost while it started (#4508): reported as
-                // the loss it is, as after a recovery from a loss; another
-                // failure (no window, no adapter) is not a loss
-                if aurora_render::loss_details().is_some() {
-                    // this loss never reaches gpu_stall_frame: its state is noted here
-                    self.note_state_at_loss(Instant::now());
-                    crate::crash::gpu_lost();
-                }
-                self.close_while_gpu_stalled(event_loop);
-            }
             return;
         }
         self.release_postponed_cursor();
@@ -19528,7 +19485,6 @@ impl App {
             LoginAction::CopyVersion => self.copy_version(),
             LoginAction::SafeGraphics(choice) => self.safe_graphics_choice(choice),
             LoginAction::PhotoQualityOff(back_on) => self.photo_quality_off_answer(back_on),
-            LoginAction::VrStartOff(back_on) => self.vr_start_off_answer(back_on),
             LoginAction::CameraLimits(open) => {
                 self.login_form.camera_limits_restored = false;
                 if open {
@@ -19986,16 +19942,6 @@ impl App {
             BarAction::ToggleInterface => self.toggle_interface(),
             BarAction::ToggleUiFeature => self.toggle_ui_feature(),
             BarAction::HideInterface => self.interface.set_hidden(&self.egui_ctx, true),
-            BarAction::VrView(mode) => {
-                if self.vr_mode.is_some() {
-                    if self.vr_mode != Some(mode) {
-                        self.apply_vr_mode(mode);
-                    }
-                } else {
-                    self.vr_requested_mode = mode;
-                    self.vr_toggle = true;
-                }
-            }
             BarAction::ToggleImmersive => self.toggle_immersive(),
             BarAction::ToggleGamingMode => self.toggle_gaming_mode(),
             BarAction::ImmersiveHuds(visible) => self.set_immersive_huds(visible),
@@ -21706,9 +21652,6 @@ impl App {
     }
 
     fn draw_ui(&mut self, ui: &mut egui::Ui, projector: &ui::hud::Projector, renderer: &Renderer) -> UiActions {
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(egui::Id::unique("vr-active"), renderer.vr_engaged()));
-        // the Avatar Welcome Pack's page, worked out once for the toolbar and the window
         let avatar_welcome_page = self.avatar_welcome_page();
         // the toolbar's Sit / Stand button, greyed when RLVa would refuse it
         // (RlvActions::canStand / canGroundSit, the same check as the send)
@@ -22574,12 +22517,9 @@ impl App {
                     fps_limit: self.settings.fps_limit,
                     // vsync as the window presents, like the frame limiter:
                     // DLSS frame generation can present without it while the
-                    // setting is on (`presents_in_vsync`), and with a headset on
-                    // the mode is the desktop mirror's, unpaced where the
-                    // surface offers it (`vr_mirror::Mirror`); the saved cap is
-                    // no target while the headset paces the frames (`frame_cap`)
+                    // setting is on (`presents_in_vsync`).
                     fps_target: ui::bars::fps_target(
-                        self.settings.fps_cap && !renderer.vr_engaged(),
+                        self.settings.fps_cap,
                         self.settings.fps_limit,
                         presents_in_vsync(renderer.present_mode(), renderer.vsync()),
                         // a screen with no reported rate gives no vsync target
@@ -23420,74 +23360,16 @@ impl App {
                     self.settings.debug.probes.then(|| self.probes.debug_list()),
                     &self.lod_infos,
                 );
-                if self.vr_restart_offer {
-                    ui::widgets::Modal::new(egui::Id::unique("vr-restart")).show(&ctx, |ui| {
-                        ui.set_max_width(430.0);
-                        let (title, body) = vr_start::restart_offer_text(self.vr_start_crashed, self.vr_set_up);
-                        ui.heading(title);
-                        ui.label(body);
-                        ui.horizontal(|ui| {
-                            if ui::widgets::action_button(
-                                ui,
-                                &p,
-                                "x",
-                                aurora_i18n::text("common-cancel"),
-                                ui::widgets::ActionKind::Flat,
-                                egui::vec2(0.0, 28.0),
-                            )
-                            .clicked()
-                            {
-                                self.vr_restart_offer = false;
-                            }
-                            if ui::widgets::action_button(
-                                ui,
-                                &p,
-                                "refresh",
-                                aurora_i18n::text("vr-restart-confirm"),
-                                ui::widgets::ActionKind::Primary,
-                                egui::vec2(0.0, 28.0),
-                            )
-                            .clicked()
-                            {
-                                self.vr_restart_offer = false;
-                                self.vr_restart = true;
-                                // VR is wanted here: set it up at the next starts
-                                // too, so the button enters it at once (#2309)
-                                self.settings.camera.vr_at_start = true;
-                            }
-                        });
-                    });
-                }
-                let vr_active = ctx.data(|data| data.get_temp::<bool>(egui::Id::unique("vr-active")).unwrap_or(false));
-                if vr_active {
-                    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("vr-exit-hint")));
-                    aurora_render::vr_hint_marker(&painter, true);
-                    let text = aurora_i18n::tr!("app-vr-leave", key = aurora_i18n::tr!("keybinds-esc").to_string());
-                    let at = egui::pos2(ctx.content_rect().center().x, ctx.content_rect().bottom() - 16.0);
-                    let font = egui::FontId::proportional(18.0);
-                    // Match the desktop mouselook instructions; this layer is excluded from both eyes.
-                    painter.text(
-                        at + egui::vec2(1.0, 1.0),
-                        egui::Align2::CENTER_BOTTOM,
-                        &text,
-                        font.clone(),
-                        p.navy.gamma_multiply(0.6),
-                    );
-                    painter.text(at, egui::Align2::CENTER_BOTTOM, &text, font, p.ink.gamma_multiply(0.6));
-                    aurora_render::vr_hint_marker(&painter, false);
-                }
                 // Game Controls' ShowCrosshair: the crosshair in the middle
                 // of the world view while the flycam flies
                 // (LLViewerWindow::draw, crosshairs.tga)
-                if self.camera.flycam.is_some() && self.settings.game_control.flycam_crosshair && !self.camera.mouselook() && !vr_active {
+                if self.camera.flycam.is_some() && self.settings.game_control.flycam_crosshair && !self.camera.mouselook() {
                     let c = ctx.content_rect().center();
                     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("flycam-xhair")));
                     let picture = ui::crosshair::picture(&ctx, &self.settings.crosshair);
                     ui::crosshair::draw(&painter, c, &self.settings.crosshair, picture.as_ref());
                 }
-                // (a first-person VR entry is mouselook underneath: its
-                // crosshair and instructions stay off the desktop mirror)
-                if self.camera.mouselook() && !vr_active {
+                if self.camera.mouselook() {
                     let c = ctx.content_rect().center();
                     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("xhair")));
                     // LLToolGun::draw: in the middle of the world view; the
@@ -24600,6 +24482,7 @@ impl App {
                 for action in ui::inventory::task_drop::confirm(&ctx, &p, &mut self.task_transfer) {
                     self.apply_inventory_action(action);
                 }
+                self.folderstorm_characters_notice(&ctx, &p);
                 crate::mcp_bridge::ask::show(&ctx, &p); // Folderstorm: local assistant's Ask dialog
                 if let Some(confirm) = ui::object_actions::confirm_copy(&ctx, &p, &mut self.contents_copies.confirm) {
                     self.contents_copy_confirmed(confirm);
@@ -25945,8 +25828,6 @@ impl ApplicationHandler for App {
             crate::mac_window_menu::install();
         }
         sync_auto_render_scale(&mut self.settings, window.scale_factor());
-        // without VR when the last start ended in its VR step (#6217)
-        self.vr_start_crash_at_start();
         // Build dense offline shirts while the graphics device starts.
         if std::env::var_os("AURORA_DEMO").is_some() {
             self.demo_shirts = crate::scene::animesh::DemoShirts::start(&self.scene);
@@ -29553,6 +29434,9 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.gfx.is_none() {
+            self.folderstorm_sleep_event(&event);
+        }
         // the emoji a remote desktop types as two halves, which winit loses,
         // given back to the press of the second (wide_chars.rs)
         #[cfg(windows)]
@@ -29625,25 +29509,6 @@ impl ApplicationHandler for App {
             }
             return;
         }
-        // VR exit owns Escape before egui, pickers, chat or camera shortcuts.
-        if self.gfx.as_ref().is_some_and(|g| g.renderer.vr_engaged())
-            && let WindowEvent::KeyboardInput { event: key, .. } = &event
-            && key.state == ElementState::Pressed
-            && key.physical_key == PhysicalKey::Code(KeyCode::Escape)
-            && let Some(gfx) = &self.gfx
-        {
-            gfx.renderer.set_vr_enabled(false);
-            gfx.window.request_redraw();
-            return;
-        }
-
-        if self.gfx.as_ref().is_some_and(|g| g.renderer.vr_engaged())
-            && let WindowEvent::KeyboardInput { event: key, .. } = &event
-        {
-            self.vr_keyboard_input(key, modifier_levels_before);
-            return;
-        }
-
         if let WindowEvent::Ime(ime) = &event {
             use winit::event::Ime;
             match ime {
@@ -30396,15 +30261,12 @@ impl ApplicationHandler for App {
             // Behind another window, the mouse is not the viewer's: Wayland
             // keeps sending the relative motion of a pointer over the
             // viewer's surface after the focus went, and mouselook turned
-            // with it. An engaged headset keeps its mouse turn (the VR
-            // branch of camera_mouse_delta, same test); a VR entry not yet
-            // engaged does not, its motion would turn desktop mouselook.
+            // with it.
             // Like LLViewerWindow::handleFocusLost ->
             // LLToolMgr::onAppFocusLost, which takes the mouselook tool away
             // until the focus comes back (Firestorm,
             // indra/newview/llviewerwindow.cpp).
-            let headset = self.gfx.as_ref().is_some_and(|g| g.renderer.vr_engaged());
-            if !self.focused && !headset {
+            if !self.focused {
                 return;
             }
             let dy = if self.settings.invert_mouse { -delta.1 } else { delta.1 };
@@ -30418,6 +30280,10 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.folderstorm_managed_pump(event_loop);
+        if self.folderstorm_asleep() {
+            return;
+        }
         self.between.turn("loop_events");
         crate::crash::pumped();
         if self.start_waits {
@@ -30503,24 +30369,7 @@ fn wait_until(until: Instant) {
 /// desktop compositor and makes the whole machine stutter on some setups.
 /// `timed` runs (AURORA_CAPTURE, AURORA_PROFILE) count or measure frames,
 /// often in a window that never had the focus: no background cap there.
-fn effective_window_state(window_focused: bool, minimized: bool, headset_presenting: bool) -> (bool, bool) {
-    (window_focused || headset_presenting, minimized && !headset_presenting)
-}
-
-fn frame_cap(
-    s: &Settings,
-    focused: bool,
-    headset_engaged: bool,
-    in_world: bool,
-    monitor_hz: f32,
-    timed: bool,
-    fps_limit: Option<u32>,
-) -> f32 {
-    // The OpenXR frame waiter paces VR. Desktop foreground/background limits
-    // must not throttle simulation while the headset is presenting.
-    if headset_engaged {
-        return fps_limit.map_or(0.0, |limit| limit as f32);
-    }
+fn frame_cap(s: &Settings, focused: bool, in_world: bool, monitor_hz: f32, timed: bool, fps_limit: Option<u32>) -> f32 {
     let mut cap = if s.fps_cap { s.fps_limit as f32 } else { f32::INFINITY };
     if let Some(limit) = fps_limit {
         cap = cap.min(limit as f32);
@@ -30645,7 +30494,6 @@ struct SeatedView {
     sitting: bool,
     in_world: bool,
     avatar_studio: bool,
-    vr: bool,
     /// The joystick flycam.
     flycam: bool,
     free_camera: bool,
@@ -30660,14 +30508,7 @@ impl SeatedView {
     /// stay whole for the flycam, which flies them and leaves the avatar,
     /// a vehicle and a script that took the controls nothing (#4613).
     fn camera_keys(self) -> bool {
-        self.sitting
-            && self.in_world
-            && !self.avatar_studio
-            && !self.vr
-            && !self.flycam
-            && !self.free_camera
-            && !self.mouselook
-            && !self.sit_camera
+        self.sitting && self.in_world && !self.avatar_studio && !self.flycam && !self.free_camera && !self.mouselook && !self.sit_camera
     }
 }
 
@@ -30815,29 +30656,8 @@ fn capture_files(path: &std::path::Path, frames: &str) -> Vec<(u64, std::path::P
         .collect()
 }
 
-/// Start this viewer again with `--vr`, as the process ends: the identity
-/// of this instance is kept (title, frame cap, language, grid), not the
-/// one-time login or start place.
-pub fn restart_with_vr(mode: crate::camera::VrView) {
-    let Some(mut command) = restart_command() else {
-        log::warn!("restart into VR: the viewer's path is unknown");
-        return;
-    };
-    let mode = match mode {
-        crate::camera::VrView::FirstPerson => "first-person",
-        crate::camera::VrView::Avatar => "avatar",
-        crate::camera::VrView::Flycam => "flycam",
-    };
-    command.arg("--vr").arg(format!("--vr-mode={mode}"));
-    match command.spawn() {
-        Ok(_) => log::info!("restarting into VR"),
-        Err(e) => log::warn!("restart into VR failed: {e}"),
-    }
-}
-
 /// Start this viewer again as the process ends (a restart asked from a
-/// dialog: the DLSS installation, dlss_install, or sl-ngx's update): the
-/// same identity as `restart_with_vr`.
+/// dialog: the DLSS installation, dlss_install, or sl-ngx's update).
 pub fn restart_plain() {
     let Some(mut command) = restart_command() else {
         log::warn!("restart: the viewer's path is unknown");
@@ -30862,6 +30682,7 @@ fn restart_command() -> Option<std::process::Command> {
     if let Some(language) = &cli.language {
         command.arg("--language").arg(language);
     }
+    command.args(crate::folderstorm_characters::profile::restart_args());
     // a viewer a link started has the package's word only on its arguments
     if crate::updater::packaged() {
         command.arg("--packaged");
@@ -31342,7 +31163,6 @@ mod tests {
                 "every key left for the flycam"
             );
             for other in [
-                SeatedView { vr: true, ..seated },
                 SeatedView { mouselook: true, ..seated },
                 SeatedView {
                     sit_camera: true,
@@ -31724,29 +31544,13 @@ mod tests {
             super::apply_test_fps_limit(&mut settings, value);
             assert_eq!((settings.fps_cap, settings.fps_limit), (enabled, limit), "{value}");
             if !enabled {
-                assert_eq!(frame_cap(&settings, false, false, true, 144.0, true, None), 0.0);
+                assert_eq!(frame_cap(&settings, false, true, 144.0, true, None), 0.0);
             }
         }
     }
 
     #[test]
-    fn vr_runtime_visibility_keeps_textures_resident_with_a_minimized_mirror() {
-        use super::effective_window_state;
-        use std::time::{Duration, Instant};
-        let mut background = crate::scene::texture_budget::Background::default();
-        let now = Instant::now();
-        let (front, minimized) = effective_window_state(false, true, false);
-        assert!(background.update(now, front, minimized, true));
-        assert!(background.paused());
-        let (front, minimized) = effective_window_state(false, true, true);
-        assert!(!background.update(now + Duration::from_secs(120), front, minimized, true));
-        assert!(!background.paused());
-        let (front, minimized) = effective_window_state(false, true, false);
-        assert!(background.update(now + Duration::from_secs(121), front, minimized, true));
-    }
-
-    #[test]
-    fn vr_runtime_focus_uses_headset_pacing_without_desktop_focus() {
+    fn frame_cap_respects_background_and_explicit_limits() {
         let settings = Settings {
             fps_cap: true,
             fps_limit: 30,
@@ -31754,9 +31558,9 @@ mod tests {
             background_fps_limit: 15,
             ..Settings::default()
         };
-        assert_eq!(frame_cap(&settings, false, true, true, 60.0, false, None), 0.0);
-        assert_eq!(frame_cap(&settings, false, false, true, 60.0, false, None), 15.0);
-        assert_eq!(frame_cap(&settings, false, true, true, 60.0, false, Some(120)), 120.0);
+        assert_eq!(frame_cap(&settings, false, true, 60.0, false, None), 15.0);
+        assert_eq!(frame_cap(&settings, true, true, 60.0, false, Some(120)), 30.0);
+        assert_eq!(frame_cap(&settings, false, true, 60.0, false, Some(10)), 10.0);
     }
 
     #[test]
@@ -31794,7 +31598,7 @@ mod tests {
             ..Settings::default()
         };
         // the cap is the frames shown, frame generation or not
-        let shown = frame_cap(&capped, true, false, true, 144.0, false, None);
+        let shown = frame_cap(&capped, true, true, 144.0, false, None);
         assert_eq!(shown, 90.0);
         // none known to be generated: drawn as shown
         assert_eq!(shown_per_drawn(None), 1.0);
@@ -31810,8 +31614,8 @@ mod tests {
         assert_eq!(drawn_cap(2.0, 4.0), 1.0);
         assert_eq!(shown_per_drawn(Some(f32::NAN)), 1.0);
         // the background, out-of-world and process caps are frames shown too
-        assert_eq!(drawn_cap(frame_cap(&capped, false, false, true, 144.0, false, None), 2.0), 7.5);
-        assert_eq!(drawn_cap(frame_cap(&capped, true, false, true, 144.0, false, Some(60)), 2.0), 30.0);
+        assert_eq!(drawn_cap(frame_cap(&capped, false, true, 144.0, false, None), 2.0), 7.5);
+        assert_eq!(drawn_cap(frame_cap(&capped, true, true, 144.0, false, Some(60)), 2.0), 30.0);
     }
 
     #[test]
@@ -31867,10 +31671,10 @@ mod tests {
             ..Settings::default()
         };
         // in world: free unless the user asks for a cap
-        assert_eq!(frame_cap(&free, true, false, true, 144.0, false, None), 0.0);
-        assert_eq!(frame_cap(&free, false, false, true, 144.0, false, None), 0.0);
+        assert_eq!(frame_cap(&free, true, true, 144.0, false, None), 0.0);
+        assert_eq!(frame_cap(&free, false, true, 144.0, false, None), 0.0);
         // outside the world (login): never above the screen rate
-        assert_eq!(frame_cap(&free, true, false, false, 144.0, false, None), 144.0);
+        assert_eq!(frame_cap(&free, true, false, 144.0, false, None), 144.0);
         let capped = Settings {
             fps_cap: true,
             fps_limit: 90,
@@ -31878,27 +31682,27 @@ mod tests {
             background_fps_limit: 15,
             ..Settings::default()
         };
-        assert_eq!(frame_cap(&capped, true, false, true, 144.0, false, None), 90.0);
-        assert_eq!(frame_cap(&capped, true, false, false, 144.0, false, None), 90.0);
-        assert_eq!(frame_cap(&capped, true, false, false, 60.0, false, None), 60.0);
+        assert_eq!(frame_cap(&capped, true, true, 144.0, false, None), 90.0);
+        assert_eq!(frame_cap(&capped, true, false, 144.0, false, None), 90.0);
+        assert_eq!(frame_cap(&capped, true, false, 60.0, false, None), 60.0);
         // not focused: the lower of the two caps
-        assert_eq!(frame_cap(&capped, false, false, true, 144.0, false, None), 15.0);
-        assert_eq!(frame_cap(&capped, false, false, false, 144.0, false, None), 15.0);
+        assert_eq!(frame_cap(&capped, false, true, 144.0, false, None), 15.0);
+        assert_eq!(frame_cap(&capped, false, false, 144.0, false, None), 15.0);
         // captures and profiles keep their pace without the focus
-        assert_eq!(frame_cap(&capped, false, false, true, 144.0, true, None), 90.0);
-        assert_eq!(frame_cap(&free, false, false, false, 144.0, true, None), 144.0);
-        assert_eq!(frame_cap(&free, true, false, true, 144.0, true, None), 0.0);
-        assert_eq!(frame_cap(&free, true, false, true, 144.0, false, Some(500)), 500.0);
+        assert_eq!(frame_cap(&capped, false, true, 144.0, true, None), 90.0);
+        assert_eq!(frame_cap(&free, false, false, 144.0, true, None), 144.0);
+        assert_eq!(frame_cap(&free, true, true, 144.0, true, None), 0.0);
+        assert_eq!(frame_cap(&free, true, true, 144.0, false, Some(500)), 500.0);
         // A process cap survives preferences, capture mode and loss of focus.
         for focused in [false, true] {
             for in_world in [false, true] {
                 for timed in [false, true] {
-                    assert_eq!(frame_cap(&free, focused, false, in_world, 144.0, timed, Some(60)), 60.0);
-                    assert!(frame_cap(&capped, focused, false, in_world, 144.0, timed, Some(60)) <= 60.0);
+                    assert_eq!(frame_cap(&free, focused, in_world, 144.0, timed, Some(60)), 60.0);
+                    assert!(frame_cap(&capped, focused, in_world, 144.0, timed, Some(60)) <= 60.0);
                 }
             }
         }
-        assert_eq!(frame_cap(&capped, true, false, true, 144.0, false, Some(30)), 30.0);
+        assert_eq!(frame_cap(&capped, true, true, 144.0, false, Some(30)), 30.0);
     }
 
     #[test]

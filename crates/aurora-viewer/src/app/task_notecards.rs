@@ -121,6 +121,29 @@ impl App {
         ))
     }
 
+    // Same metadata and preview command as the editor. Hosted contents
+    // additionally require a freshly verified, fully owned editable note.
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    pub(super) fn hosted_task_note_load(&self, object: Uuid, item: Uuid, asset: Uuid) -> Option<NetCommand> {
+        let idx = self.world.objects.index_of_uuid(&object)?;
+        if self.world.rlva.has("viewnote") || self.world.rlva_locked_attachment(idx) || !self.build.contents_editable(&self.world, idx) {
+            return None;
+        }
+        let metadata = self.task_notecard_item(object, item)?;
+        if metadata.asset_type != 7
+            || metadata.asset_id != asset
+            || asset.is_nil()
+            || rules::agent_mask(&metadata, self.world.agent_id) & (rules::COPY | rules::MODIFY) != (rules::COPY | rules::MODIFY)
+        {
+            return None;
+        }
+        Some(NetCommand::PreviewTaskNotecard {
+            handle: self.world.objects.get(idx)?.key.region,
+            object,
+            item: Box::new(metadata),
+        })
+    }
+
     pub(super) fn open_task_notecard(&mut self, object: Uuid, item: Uuid) {
         if self.world.rlva.has("viewnote") {
             self.rlva_view_blocked(7);

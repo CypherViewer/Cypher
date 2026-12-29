@@ -32,6 +32,8 @@ mod globe;
 mod overlay;
 mod projection;
 mod sectors;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) use sectors::write_web_atlas;
 mod sky;
 
 use super::map_tiles::{MAP_LEVELS, MapTiles, scale_to_level, tile_origin};

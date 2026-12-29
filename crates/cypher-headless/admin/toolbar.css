@@ -1,0 +1,428 @@
+/* Match Cypher's toolbar/editor.rs tiles and keep the existing dock's native
+   layout until its owner explicitly changes the display or sizing mode. */
+#toolbarButtons {
+  display: flex;
+  flex-flow: column;
+  container-type: inline-size;
+  min-width: 0;
+  height: 100%;
+  padding: 8px 10px;
+  gap: 8px;
+  color: var(--text);
+  font-size: 12px;
+}
+#toolbarButtons {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#toolbarButtons #dockVisible {
+  min-height: 0;
+  accent-color: var(--green);
+}
+#toolbarButtons #dockAppearance label {
+  min-width: 0;
+  max-width: 100%;
+}
+#toolbarButtons #dockIcon {
+  max-width: 156px;
+}
+#toolbarButtons .dockControls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#toolbarButtons .dockControls label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  color: inherit;
+  gap: 6px;
+  margin: 0 auto 0 0;
+}
+#toolbarButtons #dockLock {
+  width: 15px;
+  min-height: 0;
+  height: 15px;
+  accent-color: var(--green);
+}
+#toolbarButtons :is(button, input, select),
+.dockPopup button {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  max-width: 100%;
+  min-width: 0;
+  width: auto;
+  min-height: 27px;
+  padding: 3px 8px;
+}
+#toolbarButtons #dockLibrary label {
+  flex: 1 1 250px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+#toolbarButtons #dockPreset {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+#toolbarButtons #dockModified {
+  color: var(--green);
+}
+#toolbarButtons #dockSearch {
+  flex: 1 1 135px;
+}
+#toolbarButtons #dockCategory {
+  max-width: 180px;
+  flex: 1 1 140px;
+}
+#toolbarButtons #dockButton {
+  flex: 1 1 156px;
+}
+#toolbarButtons .dockControls button[aria-pressed="true"] {
+  background: var(--dark);
+  color: var(--text);
+}
+#toolbarButtons strong {
+  margin-right: 6px;
+  font-size: 13px;
+}
+#toolbarButtons p,
+#dockStatus {
+  margin: 0;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+#dockStatus:empty {
+  display: none;
+}
+#dockTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr));
+  gap: 4px;
+  align-content: start;
+  overflow-y: auto;
+  min-height: 78px;
+  flex: 1;
+  scrollbar-width: thin;
+}
+#toolbarButtons #dockTiles button {
+  height: 27px;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  cursor: grab;
+  user-select: none;
+}
+#dockTiles svg {
+  height: 15px;
+  width: 15px;
+  flex: none;
+}
+#dockTiles span,
+#tabs [data-display] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#toolbarButtons #dockTiles button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--soft);
+}
+#toolbarButtons #dockTiles button:is(.editing, :hover, :focus-visible) {
+  color: var(--green);
+  background: var(--raised);
+}
+.dockPopup {
+  margin: 0;
+  inset: auto;
+  padding: 4px;
+  min-width: 160px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+}
+.dockPopup button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+}
+.dockPopup button:is(:hover, :focus-visible) {
+  background: var(--raised);
+}
+.dockPrompt {
+  max-width: min(390px, 92vw);
+}
+.dockPrompt button {
+  margin-right: 5px;
+}
+#nativeCommands .commandKeys {
+  font: inherit;
+  font-size: 11px;
+  color: var(--soft);
+  margin-left: auto;
+  white-space: nowrap;
+}
+#identity #nativeCommands:not(.filtered) details:has(.commandKeys) > div {
+  min-width: min(248px, 100vw - 56px);
+}
+#prefs .prefRange .barPercent {
+  flex: none;
+  width: 62px;
+  padding: 4px 6px;
+  min-height: 26px;
+  font-size: 13px;
+}
+.fitPlaceBar body.worldActive #identity #regionLink {
+  flex: 0 1 auto;
+  margin-right: auto;
+}
+[data-tool-dock] .dockGlyph {
+  font-style: normal;
+}
+[data-tool-dock] button:is([data-display="text"], :has(svg)) .dockGlyph {
+  display: none;
+}
+#workspace {
+  position: relative;
+}
+body.worldActive .edgeDock {
+  position: absolute;
+  display: flex;
+  padding: 4px;
+  gap: 2px;
+  z-index: 3;
+  border-radius: var(--radius);
+  background: color-mix(
+    in srgb,
+    var(--panel) calc(100% * var(--island-opacity, 0.95)),
+    transparent
+  );
+  backdrop-filter: blur(var(--floater-blur, 14px));
+  zoom: var(--bar-scale, 1);
+  align-items: center;
+  overflow: auto;
+  scrollbar-width: thin;
+  --button-size: 28px;
+}
+body.worldActive .edgeDock.emptyDock {
+  outline: 1px dashed var(--edge);
+  min-width: calc(var(--button-size) + 8px);
+  min-height: calc(var(--button-size) + 8px);
+}
+body.worldActive .edgeDock[data-tool-dock="top"] {
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 100px);
+}
+body.worldActive
+  .edgeDock[data-tool-dock="top"]:is(.emptyDock, [data-sizing="fill"]) {
+  width: calc(100% - 100px);
+}
+body.worldActive .edgeDock[data-tool-dock="top"][data-align="start"] {
+  left: 50px;
+  transform: none;
+}
+body.worldActive .edgeDock[data-tool-dock="top"][data-align="end"] {
+  right: 50px;
+  left: auto;
+  transform: none;
+}
+body.worldActive .edgeDock:not([data-tool-dock="top"]) {
+  top: 50%;
+  transform: translateY(-50%);
+  flex-flow: column;
+  max-height: calc(100% - 100px);
+  max-width: min(180px, 38%);
+}
+body.worldActive .edgeDock[data-tool-dock="left"] {
+  left: 6px;
+}
+body.worldActive .edgeDock[data-tool-dock="right"] {
+  right: 6px;
+}
+body.worldActive
+  .edgeDock:not([data-tool-dock="top"]):is(.emptyDock, [data-sizing="fill"]) {
+  height: calc(100% - 100px);
+}
+body.worldActive .edgeDock:not([data-tool-dock="top"])[data-align="start"] {
+  top: 50px;
+  transform: none;
+}
+body.worldActive .edgeDock:not([data-tool-dock="top"])[data-align="end"] {
+  top: auto;
+  bottom: 50px;
+  transform: none;
+}
+body.worldActive .edgeDock button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--button-size);
+  height: var(--button-size);
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border-radius: var(--radius);
+  font-size: 11px;
+}
+body.worldActive .edgeDock button svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+body.worldActive .edgeDock button:disabled {
+  opacity: 0.43;
+}
+body.worldActive
+  .edgeDock
+  button:is(:hover, .selected, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--raised);
+}
+body.worldActive
+  .edgeDock
+  button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--green);
+}
+body.worldActive .edgeDock [data-display="icons"] span,
+body.worldActive .edgeDock [data-display="text"] svg {
+  display: none;
+}
+body.worldActive .edgeDock [data-display]:not([data-display="icons"]) {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+  width: auto;
+  max-width: min(175px, 100%);
+  padding-inline: 7px;
+}
+body.worldActive .edgeDock [data-display] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  order: 1;
+}
+body.worldActive
+  .edgeDock[data-sizing="fixed"]:has([data-display]:not([data-display="icons"]))
+  button {
+  width: min(124px, 100%);
+}
+body.worldActive .edgeDock[data-sizing="fill"] button {
+  flex: 1 0 auto;
+}
+@media (pointer: coarse) {
+  body.worldActive .edgeDock {
+    --button-size: 34px;
+  }
+}
+#tabs .unpinned {
+  display: none !important;
+}
+body.worldActive #tabs.emptyDock {
+  min-width: 120px;
+  min-height: 34px;
+}
+body.worldActive #tabs[data-align="center"],
+body.worldActive #tabs[data-align="end"],
+body.worldActive #tabs[data-sizing="fill"] {
+  flex: 1;
+}
+body.worldActive #tabs[data-align="center"] {
+  justify-content: safe center;
+}
+body.worldActive #tabs[data-align="end"] {
+  justify-content: safe end;
+}
+body.worldActive #tabs button:is([data-display="text"], [data-display="both"]) {
+  display: flex;
+  flex-flow: row nowrap;
+  gap: 4px;
+  justify-content: center;
+  width: auto;
+  max-width: 175px;
+  padding-inline: 7px;
+}
+body.worldActive
+  #tabs
+  button:is([data-display="text"], [data-display="both"])
+  span {
+  display: block;
+  order: 1;
+}
+body.worldActive #tabs button[data-display="text"] svg {
+  display: none;
+}
+body.worldActive
+  #tabs[data-sizing="fixed"]:has(button:not(.unpinned, [data-display="icons"]))
+  button[data-display] {
+  width: 94px;
+}
+body.worldActive #tabs[data-sizing="fill"] button[data-display] {
+  flex: 1 0 auto;
+  max-width: none;
+}
+[data-tool-dock]:is(#tabs, #dock-top) button.insertBefore {
+  box-shadow: inset 2px 0 var(--green);
+}
+[data-tool-dock]:is(#tabs, #dock-top) button.insertAfter {
+  box-shadow: inset -2px 0 var(--green);
+}
+[data-tool-dock]:is(#dock-left, #dock-right) button.insertBefore {
+  box-shadow: inset 0 2px var(--green);
+}
+[data-tool-dock]:is(#dock-left, #dock-right) button.insertAfter {
+  box-shadow: inset 0 -2px var(--green);
+}
+body.worldActive .edgeDock.dockTarget,
+.dockTarget {
+  outline: 1px solid var(--green);
+  outline-offset: -1px;
+}
+body.worldActive #tabs[data-align="start"] {
+  justify-content: safe start;
+}
+body.worldActive #tabs[data-align] {
+  overflow-y: hidden;
+}
+body.worldActive #tabs[data-align] svg {
+  flex: none;
+}
+@container (width < 470px) {
+  #toolbarButtons .dockControls:has(#dockUndo) label,
+  #toolbarButtons #dockSearch {
+    flex-basis: 100%;
+  }
+  #toolbarButtons .dockControls:has(#dockUndo) button,
+  #toolbarButtons #dockEdit button {
+    flex: 1 1 auto;
+  }
+  #toolbarButtons #dockButton {
+    flex: 1 1 50%;
+  }
+  #toolbarButtons #dockDisplay {
+    flex: 1 1 42%;
+  }
+}
+@media (min-width: 760px) and (min-height: 440px) and (hover: hover) {
+  #identity #nativeCommands:not(.filtered) details[open] > div {
+    max-height: calc(100dvh - 175px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+@media (pointer: coarse) {
+  #toolbarButtons #dockTiles button,
+  #toolbarButtons .dockControls :is(button, select) {
+    min-height: 34px;
+  }
+}

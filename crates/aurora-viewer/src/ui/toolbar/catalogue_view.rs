@@ -143,7 +143,6 @@ pub(super) fn category(command: &str) -> Category {
         | "quickprefs"
         | "immersive"
         | "view"
-        | "vr_view"
         | "name_tags"
         | "hide_interface"
         | "huds"

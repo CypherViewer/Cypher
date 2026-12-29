@@ -57,6 +57,12 @@ impl App {
             .then(crate::demo::hover_tips::scenario)
             .flatten()
             .unwrap_or_else(|| (self.settings.hover_tips.clone(), self.settings.classic_hover_tips));
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let hosted = self.hosted.is_some();
+        #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+        let hosted = false;
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let shown = shown && (!hosted || (self.host_hover.is_some() && self.host_gesture.is_none()));
         if !tips::any_enabled(&settings) || !shown {
             self.hover_tips.timing.hide();
             self.hover_tips.rect = None;
@@ -65,7 +71,9 @@ impl App {
         }
         // avatars alone: no parcel asked nor shown, not even the readout's
         // second line
-        settings.land &= settings.enabled;
+        // A streamed parcel title must not disclose a hidden location,
+        // including the second line of the readout.
+        settings.land &= settings.enabled && !(hosted && self.world.rlva.has("showloc"));
         let now = Instant::now();
         let hovered = match self.hover_tips.avatar {
             Some((idx, at)) => tips::subject_at(&self.world, Some(idx), at).map(|s| (s, at)),
@@ -97,9 +105,14 @@ impl App {
         // the demo's resting cursor (AURORA_DEMO_HOVER) moves only the
         // world's, egui has no pointer then
         let ppp = ctx.pixels_per_point();
-        let pointer = ctx
-            .input(|i| i.pointer.latest_pos())
-            .or_else(|| self.demo.then(|| egui::pos2(self.cursor_pos.0 / ppp, self.cursor_pos.1 / ppp)));
+        let world_cursor = || egui::pos2(self.cursor_pos.0 / ppp, self.cursor_pos.1 / ppp);
+        // The remote cursor drives the viewer's world pick only. Never
+        // inject it into egui, which also runs the private desktop UI.
+        let pointer = if hosted {
+            Some(world_cursor())
+        } else {
+            ctx.input(|i| i.pointer.latest_pos()).or_else(|| self.demo.then(world_cursor))
+        };
         let frame = tips::Frame {
             subject,
             pointer,
@@ -159,6 +172,13 @@ impl App {
         } else {
             None
         };
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if hosted {
+            crate::ui::hover_tips::world_tip(ctx, p, tip.as_ref(), land.as_ref(), settings.form, legacy, shown.anchor);
+            self.hover_tips.rect = None;
+            self.hover_tips.last = tip;
+            return None;
+        }
         let drawn = crate::ui::hover_tips::show(ctx, p, tip.as_ref(), land.as_ref(), settings.form, legacy, shown.anchor);
         if self.demo
             && tip.is_some()

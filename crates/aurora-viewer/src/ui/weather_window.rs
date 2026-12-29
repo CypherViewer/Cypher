@@ -1346,6 +1346,16 @@ static CHOOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// a button to take it out, and one to add more (a file chooser, off the
 /// frame); none: the drawn shapes.
 fn pictures_rows(ui: &mut egui::Ui, p: &Palette, list: &mut Vec<std::path::PathBuf>, set: PictureSet) {
+    // A streamed weather tool cannot open the host file chooser or list
+    // its private picture filenames. Built-in debris stays available.
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    if ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::Id>(egui::Id::unique("cypher_tool_body")))
+        .is_some()
+    {
+        return;
+    }
     use crate::scene::debris_textures::MAX;
     if let Ok(mut picked) = PICKED.lock() {
         picked.retain(|(s, files)| {

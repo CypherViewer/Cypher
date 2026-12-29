@@ -63,11 +63,11 @@ impl App {
         let actions = self.group_titles_ui.show(ctx, p, &view, &mut open);
         self.panels.group_titles = open;
         for action in actions {
-            self.on_group_titles_action(action, region.as_deref());
+            self.on_group_titles_action(ctx, action, region.as_deref());
         }
     }
 
-    fn on_group_titles_action(&mut self, action: TitlesAction, region: Option<&str>) {
+    fn on_group_titles_action(&mut self, ctx: &egui::Context, action: TitlesAction, region: Option<&str>) {
         let titles = &mut self.world.region_titles;
         match action {
             // FSFloaterGroupTitles::activateGroupTitle
@@ -79,7 +79,7 @@ impl App {
                     self.send(NetCommand::ActivateGroup(group));
                 }
             }
-            TitlesAction::Info(group) => ui::group_profile::request_open(&self.egui_ctx, group),
+            TitlesAction::Info(group) => ui::group_profile::request_open(ctx, group),
             TitlesAction::Refresh => {
                 let groups: Vec<Uuid> = self.world.groups.groups.iter().map(|g| g.id).collect();
                 titles.refresh_titles(groups);

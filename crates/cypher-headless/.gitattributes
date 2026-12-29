@@ -1,0 +1,4 @@
+admin/cypher-code text eol=lf
+deploy/cypher-login text eol=lf
+*.service text eol=lf
+*.py text eol=lf

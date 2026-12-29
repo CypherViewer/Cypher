@@ -370,12 +370,6 @@ impl BodyFollow {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct FramingInput {
-    pub recenter: bool,
-    pub zoom: f32,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
 pub struct WalkOverride {
     active: bool,
 }
