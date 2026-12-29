@@ -14,7 +14,7 @@ See the [quick-start](QUICKSTART.md) for installation, Codex setup and basic usa
 | Appearance | `outfits_list`, `outfit_wear`, `items_wear`, `items_take_off`, `worn_items`, `wait_for_bake` |
 | Camera, poses and gestures | `camera_get`, `camera_preset`, `camera_shot`, `camera_snapshot`, `camera_reset`, `pose_start`, `pose_update`, `pose_save`, `gesture_play` |
 | World and navigation | `world_location`, `world_parcel`, `world_nearby_objects`, `world_nearby_avatars`, `navigation_move_to`, `navigation_flying_set`, `navigation_teleport`, `navigation_status`, `navigation_stop` |
-| Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
+| Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_edit`, `build_object_link`, `build_object_unlink`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
 | Contents and next-owner permissions | `object_contents_list`, `object_contents_put`, `object_contents_rename`, `object_contents_remove`, `inventory_permissions_get`, `inventory_next_owner_set`, `build_object_next_owner_set` |
 | Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
 | Offline script compiler | `lsl_compile` |
@@ -52,6 +52,60 @@ These examples use the MCP tool name followed by its JSON arguments. In a client
 2. Inspect the operation result and candidate object IDs, verify which object was created, and record the selection with `object_rez_identify`. Read `build_object_get` for a current revision before making transform, surface or material changes.
 3. Compile the LSL source locally with `lsl_compile`. For a new script, use the inventory creation tools and `object_contents_put` with the target's fresh contents snapshot. Read `object_script_get`, then pass the current snapshot/hash and source to `object_script_preview` and `object_script_save_compile` using the live tool schema. Verify both source-save and compile results. A successful source save alone does not prove compilation succeeded.
 4. Verify running state with `object_script_status`. Use `script_debug_poll` to establish an output cursor, then exercise the object with `object_touch` or `object_channel_send`. Use `script_test_begin` and `script_test_status` for repeatable in-world tests. A `camera_snapshot` or `build_object_get` can verify the final visible result.
+
+### Link or unlink groups of prims
+
+Use these tools for rezzed objects you own and can move and modify. They
+require both Read and Build permissions. Check `viewer_status` for
+`capabilities.building` version 3 or later. The sidecar can list a tool
+even when the selected viewer is older.
+
+1. Find each prim's UUID with `world_nearby_objects`. Inspect its `root_id`
+   and `prim_ids` using `build_object_get` with `permissions:true`. Repeat
+   this read for **every UUID named in the change**, including the root
+   when specified. Each prim needs its own revision from the same login,
+   valid for 120 seconds.
+2. Choose one of the calls below. Replace the placeholder IDs and revisions
+   with the values from those reads and supply a new `client_request_id`.
+3. Read the affected objects again to verify the resulting roots and
+   membership. Refresh revisions before another edit. If the result is
+   uncertain, check `assistant_operation_status` and inspect the scene
+   before deciding what remains to be done.
+
+**Join groups with `build_object_link`.** The destination `object_id`
+stays the root. Each entry in `children` is a different independent root.
+It can be a standalone prim or an existing linkset. The combined linkset
+can contain up to 256 prims including the destination root. Region limits
+can be lower.
+
+```json
+{"object_id":"ROOT","revision":"R1","children":[{"object_id":"ROOT_B","revision":"B1"},{"object_id":"ROOT_C","revision":"C1"}],"client_request_id":"join-01"}
+```
+
+**Detach prims with `build_object_unlink`.** Choose exactly one scope.
+
+| Scope | Arguments |
+| --- | --- |
+| One child | `{"object_id":"CHILD","revision":"C2","client_request_id":"detach-01"}` |
+| Selected children of the named root | `{"object_id":"ROOT","revision":"R2","children":[{"object_id":"CHILD_B","revision":"B2"},{"object_id":"CHILD_C","revision":"C2"}],"client_request_id":"detach-02"}` |
+| Dissolve the entire linkset | `{"object_id":"ROOT","revision":"R2","all":true,"client_request_id":"dissolve-01"}` |
+
+Never combine `children` with `all`, repeat a prim, or include the root
+in its own children. A root alone cannot authorize a full unlink.
+
+`build_object_edit` accepts the same arguments with `"action":"link"`
+or `"action":"unlink"`. Use the named tools for new integrations.
+Building version 2 supports only the original edit forms for linking
+up to 15 standalone children to a standalone root or unlinking one child.
+
+The repository includes two checks under `crates/cypher-headless/deploy`.
+Run `python mcp_link_smoke.py <path-to-cypher-mcp>` to check the installed
+catalogue without contacting a viewer. To exercise the commands, launch a
+fresh default plaza with `AURORA_DEMO=1`, a private `CYPHER_MCP_DISCOVERY`
+directory, `--mcp-api` and a dedicated profile. Run
+`python mcp_link_demo_smoke.py <path-to-cypher-mcp> --pid <demo-pid> --discovery <directory>`.
+It checks the pinned demo login, combines six panels into several linksets,
+separates selected prims, then checks every original transform.
 
 ### Recover from failures
 

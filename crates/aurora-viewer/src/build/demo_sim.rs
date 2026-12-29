@@ -674,7 +674,17 @@ impl DemoSim {
                 vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
             }
             BuildCmd::Link { handle, local_ids } => {
-                let ids = Self::uuids(world, *handle, local_ids);
+                // The wire message carries roots only. The simulator
+                // flattens every incoming family under the chosen root.
+                // Snapshot all transforms before applying a single update.
+                let mut seen = std::collections::HashSet::new();
+                let ids: Vec<_> = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id))
+                    .flat_map(|idx| super::family(world, idx))
+                    .filter_map(|idx| world.objects.get(idx).map(|o| o.full_id))
+                    .filter(|id| seen.insert(*id))
+                    .collect();
                 let Some(root) = ids.first().and_then(|id| world.objects.index_of_uuid(id)) else {
                     return Vec::new();
                 };

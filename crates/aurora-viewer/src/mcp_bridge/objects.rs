@@ -237,8 +237,9 @@ pub struct Objects {
     /// Folderstorm: the roots whose owner the building group's reads asked
     /// for (mcp-building.md).
     owner_asks: HashSet<Uuid>,
-    /// Only roots requested by a permission read or a write verification.
+    /// Only prims requested by a permission read or a write verification.
     permissions: HashMap<Uuid, Option<ObjectProps>>,
+    permission_order: VecDeque<Uuid>,
 }
 
 /// One prim the tools may act on.
@@ -599,6 +600,7 @@ impl Objects {
                 .map(|p| p.owner_id)
                 .filter(|o| !o.is_nil())
                 .or_else(|| self.owners.get(id).map(|(o, _)| *o))
+                .or_else(|| self.permissions(*id).map(|p| p.owner_id))
         };
         seen(&object).or_else(|| root.and_then(|r| seen(&r)))
     }
@@ -1515,9 +1517,15 @@ impl Objects {
     }
 
     pub(super) fn request_permissions(&mut self, object: Uuid, handle: u64, local_id: u32) {
-        if self.permissions.len() >= 256 {
-            self.permissions.clear();
+        // A full selection can have 256 permission reads. Roll the
+        // oldest one off instead of dropping the first half of a batch.
+        self.permission_order.retain(|key| *key != object);
+        if self.permission_order.len() >= super::building::REVISIONS_MAX
+            && let Some(old) = self.permission_order.pop_front()
+        {
+            self.permissions.remove(&old);
         }
+        self.permission_order.push_back(object);
         self.permissions.insert(object, None);
         if !self
             .wants

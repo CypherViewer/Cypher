@@ -15,7 +15,7 @@
 //!   keeps the older meaning for a sidecar declaring the older version); a
 //!   broken wire raises `API_VERSION`.
 
-use crate::protocol::{ErrorCode, ToolError, ToolSpec};
+use crate::protocol::{ErrorCode, ToolError, ToolSpec, building};
 use std::collections::BTreeMap;
 
 /// `{group: version}`.
@@ -96,7 +96,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 1),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 1),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 2),       // Folderstorm: building (mcp-building.md)
+    (BUILDING, 3),       // Dedicated link/unlink and grouped edits.
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
@@ -117,11 +117,11 @@ pub fn assumed() -> Capabilities {
     [(INVENTORY.to_owned(), 1)].into_iter().collect()
 }
 
-/// Whether a viewer implementing `viewer` has `spec` (version 1 of its
-/// group, or later).
+/// Whether a viewer implements the minimum group version for this tool.
 pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
     let minimum = match spec.name {
-        "build_object_edit" | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
+        building::LINK | building::UNLINK => 3,
+        building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
     };
     viewer.get(spec.group).is_some_and(|version| *version >= minimum)
@@ -195,6 +195,20 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    // Version 2 understands single-child unlink and up to 15 standalone
+    // roots per link request. Do not strip a scope selector for old viewers.
+    if spec.name == building::EDIT && viewer.get(BUILDING).is_none_or(|version| *version < 3) {
+        let children = arguments.get("children");
+        if arguments.get("all").is_some()
+            || (arguments["action"] == "unlink" && children.is_some())
+            || children.and_then(serde_json::Value::as_array).is_some_and(|rows| rows.len() > 15)
+        {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Update the viewer for grouped link and unlink operations",
+            ));
+        }
+    }
     if spec.name == "items_wear" && arguments.get("attachment_point").is_some() && viewer.get(INVENTORY).is_none_or(|version| *version < 2)
     {
         return Err(ToolError::new(
@@ -279,6 +293,45 @@ mod tests {
         assert_ne!(other.session(), Some(second.as_str()));
         assert!(!is_viewer_session("vs-12"));
         assert!(!is_viewer_session(&format!("xx-{}", &first[3..])));
+    }
+
+    #[test]
+    fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
+        let current = capabilities();
+        assert_eq!(current[BUILDING], 3);
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 2);
+        for name in [building::LINK, building::UNLINK] {
+            let spec = protocol::tool(name).expect("listed");
+            assert!(supports(&current, spec));
+            assert!(!supports(&previous, spec));
+            assert!(!supports(&assumed(), spec));
+        }
+        let edit = protocol::tool(building::EDIT).expect("edit");
+        assert!(supports(&previous, edit));
+        let roots = |n: usize| {
+            (0..n)
+                .map(|i| json!({"object_id":format!("object-{i}"),"revision":format!("read-{i}")}))
+                .collect::<Vec<_>>()
+        };
+        for legacy in [
+            json!({"action":"link","children":roots(15)}),
+            json!({"action":"unlink"}),
+            json!({"action":"name","value":"Example"}),
+        ] {
+            assert!(check_arguments(&previous, edit, &legacy).is_ok());
+        }
+        for grouped in [
+            json!({"action":"link","children":roots(16)}),
+            json!({"action":"unlink","children":roots(1)}),
+            json!({"action":"unlink","all":true}),
+        ] {
+            assert_eq!(
+                check_arguments(&previous, edit, &grouped).expect_err("requires v3").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&current, edit, &grouped).is_ok());
+        }
     }
 
     #[test]

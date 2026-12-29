@@ -13,6 +13,8 @@ use std::time::Duration;
 
 pub const OBJECT_GET: &str = "build_object_get";
 pub const EDIT: &str = "build_object_edit";
+pub const LINK: &str = "build_object_link";
+pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
@@ -24,6 +26,8 @@ pub const NEXT_OWNER_SET: &str = "inventory_next_owner_set";
 
 /// How long an object revision stays valid (the C++ 120 s).
 pub const REVISION_SECONDS: u64 = 120;
+/// Total prims in a linkset, including the destination root.
+pub const LINK_MAX: usize = 256;
 /// The most faces a read gives and an edit names (the C++ 64).
 pub const FACES_MAX: usize = 64;
 /// How far from the avatar a position may be, in metres.
@@ -83,6 +87,7 @@ const fn change(name: &'static str, description: &'static str, class: Class, sch
 const OBJECT_ID: &str =
     "The exact prim's UUID of an object you own and may modify (from world_nearby_objects): never a name or a local id.";
 const REVISION: &str = "The revision of a fresh build_object_get of this object (120 seconds).";
+const EDIT_REVISION: &str = "Revision from build_object_get with permissions=true on this exact prim, valid for 120 seconds.";
 
 fn id(description: &str) -> Value {
     json!({"type": "string", "description": description})
@@ -124,9 +129,50 @@ fn object_get_schema() -> Value {
     json!({
         "type": "object",
         "properties": {"object_id": id(OBJECT_ID), "permissions": {"type":"boolean", "default":false,
-            "description":"Request current permission masks and a revision for build_object_next_owner_set."}},
+            "description":"Request current permission masks. Required for each prim named in build_object_link, build_object_unlink, build_object_edit or build_object_next_owner_set."}},
         "required": ["object_id"],
         "additionalProperties": false
+    })
+}
+
+fn children(description: &str) -> Value {
+    json!({
+        "type":"array","description":description,"minItems":1,"maxItems":LINK_MAX - 1,"uniqueItems":true,
+        "items":{
+            "type":"object",
+            "properties":{"object_id":id(OBJECT_ID),"revision":id(EDIT_REVISION)},
+            "required":["object_id","revision"],"additionalProperties":false
+        }
+    })
+}
+
+fn all_children() -> Value {
+    json!({"type":"boolean","enum":[true],"description":"Dissolve the entire linkset of object_id. Omit children when setting all."})
+}
+
+fn link_schema() -> Value {
+    json!({
+        "type":"object",
+        "properties":{
+            "object_id":id("UUID of the destination root. It stays the root of the combined linkset."),
+            "revision":id(EDIT_REVISION),
+            "children":children("Distinct other roots to attach. Each may be a single prim or a whole linkset.")
+        },
+        "required":["object_id","revision","children"],"additionalProperties":false
+    })
+}
+
+fn unlink_schema() -> Value {
+    json!({
+        "type":"object",
+        "properties":{
+            "object_id":id("UUID of the child to detach, or the root when using children or all."),
+            "revision":id(EDIT_REVISION),
+            "children":children("Distinct current children of the specified root to detach. Omit all."),
+            "all":all_children()
+        },
+        "not":{"required":["children","all"]},
+        "required":["object_id","revision"],"additionalProperties":false
     })
 }
 
@@ -135,14 +181,13 @@ fn edit_schema() -> Value {
         "type":"object",
         "properties":{
             "object_id": id(OBJECT_ID),
-            "revision":id(REVISION),
+            "revision":id(EDIT_REVISION),
             "action":{"type":"string","enum":["name","description","link","unlink","delete","return"]},
             "value":{"type":"string","maxLength":127,"description":"Required only for name or description."},
-            "children":{"type":"array","minItems":1,"maxItems":15,"items":{
-                "type":"object","properties":{"object_id":id(OBJECT_ID),"revision":id(REVISION)},
-                "required":["object_id","revision"],"additionalProperties":false
-            }}
+            "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
+            "all":all_children()
         },
+        "not":{"required":["children","all"]},
         "required":["object_id","revision","action"],"additionalProperties":false
     })
 }
@@ -272,9 +317,21 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         EDIT,
-        "Edit one owned, movable, modifiable rezzed prim. Read build_object_get with permissions=true for each prim first. Set name or description with value. Link standalone children to this standalone root, unlink one child, delete a root to Trash or return a root to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
+        "Edit owned, movable, modifiable rezzed prims. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
         Class::Build,
         edit_schema,
+    ),
+    change(
+        LINK,
+        "Join owned, movable, modifiable rezzed objects into one linkset. Give the destination root as object_id and one or more other independent roots as children. Existing linksets merge under the destination root, up to 256 prims in total. Use fresh build_object_get revisions with permissions=true for every named object and a new client_request_id. Read again to verify.",
+        Class::Build,
+        link_schema,
+    ),
+    change(
+        UNLINK,
+        "Detach owned, movable, modifiable rezzed prims. For one child give its object_id alone with revision and client_request_id. For a group give the root and children to detach. To dissolve the whole linkset give the root and all=true. Never combine all with children. Read build_object_get with permissions=true for each named prim first and verify membership after the change.",
+        Class::Build,
+        unlink_schema,
     ),
     change(
         TRANSFORM,
@@ -355,6 +412,7 @@ mod tests {
             }
             if t.changes() {
                 assert!(is_change(t.name) && needs_client_request_id(t.name), "{}", t.name);
+                assert!(t.needs_client_request_id(), "{}", t.name);
                 let listed = t.input_schema();
                 assert!(
                     listed["required"]
@@ -366,10 +424,46 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 10);
+        assert_eq!(BUILDING_TOOLS.len(), 12);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
+    }
+
+    #[test]
+    fn linksets_require_exact_revisions_and_unambiguous_selectors() {
+        let schema = |name| super::super::tool(name).expect("listed").input_schema();
+        let link = schema(LINK);
+        let unlink = schema(UNLINK);
+        let edit = schema(EDIT);
+        assert_eq!(link["required"], json!(["object_id", "revision", "children", "client_request_id"]));
+        assert_eq!(unlink["required"], json!(["object_id", "revision", "client_request_id"]));
+        assert_eq!(edit["required"], json!(["object_id", "revision", "action", "client_request_id"]));
+        for spec in [&link, &unlink, &edit] {
+            let props = &spec["properties"];
+            let children = &props["children"];
+            assert_eq!(children["minItems"], 1);
+            assert_eq!(children["maxItems"], LINK_MAX - 1);
+            assert_eq!(children["uniqueItems"], true);
+            let child = &children["items"];
+            assert_eq!(child["required"], json!(["object_id", "revision"]));
+            assert_eq!(child["additionalProperties"], false);
+            assert_eq!(child["properties"]["revision"], props["revision"]);
+            assert!(
+                props["revision"]["description"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("permissions=true"))
+            );
+        }
+        assert!(link["properties"].get("all").is_none());
+        for spec in [&unlink, &edit] {
+            assert_eq!(spec["properties"]["all"]["enum"], json!([true]));
+            assert_eq!(spec["not"], json!({"required":["children","all"]}));
+        }
+        for spec in [&link, &unlink] {
+            assert!(spec["properties"].get("action").is_none());
+            assert!(spec["properties"].get("value").is_none());
+        }
     }
 
     /// The next owner change follows its own class's level (the human's
@@ -380,6 +474,9 @@ mod tests {
             OBJECT_NEXT_OWNER,
             NEXT_OWNER_SET,
             OBJECT_GET,
+            EDIT,
+            LINK,
+            UNLINK,
             TRANSFORM,
             SURFACE,
             MATERIAL,

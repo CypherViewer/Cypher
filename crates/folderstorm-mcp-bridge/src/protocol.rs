@@ -319,7 +319,7 @@ impl ToolSpec {
         {
             properties.insert(crate::receipts::CLIENT_REQUEST_ID.to_owned(), assistant::client_request_id_schema());
         }
-        // a teleport cannot be looked at afterwards: its id is required
+        // Required ids are listed once, including for all building changes.
         if self.needs_client_request_id() {
             match schema["required"].as_array_mut() {
                 Some(required) => required.push(json!(crate::receipts::CLIENT_REQUEST_ID)),
@@ -331,7 +331,6 @@ impl ToolSpec {
         if objects::needs_client_request_id(self.name)
             || task_scripts::needs_client_request_id(self.name)
             || script_testing::needs_client_request_id(self.name)
-            || building::needs_client_request_id(self.name)
         {
             match schema["required"].as_array_mut() {
                 Some(required) => required.push(json!(crate::receipts::CLIENT_REQUEST_ID)),
@@ -347,6 +346,7 @@ impl ToolSpec {
     pub fn needs_client_request_id(&self) -> bool {
         matches!(self.name, "inventory_offer" | "inventory_offer_respond")
             || navigation::needs_client_request_id(self.name)
+            || building::needs_client_request_id(self.name)
             // Folderstorm: a gesture played, a pose file saved (mcp-gestures.md)
             || gestures::needs_client_request_id(self.name)
             || posing::needs_client_request_id(self.name)

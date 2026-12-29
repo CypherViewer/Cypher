@@ -853,6 +853,207 @@ fn link_edit_child_and_unlink_through_the_demo_simulator() {
     assert_eq!(get(&mut desk, &world, child)["root_id"], json!(child));
 }
 
+fn demo_roots(world: &mut World, count: u32) -> Vec<Uuid> {
+    let sample = world.objects.get(index(world)).expect("demo prim");
+    let handle = sample.key.region;
+    let mut ids = vec![sample.full_id];
+    let objects = (1..count)
+        .map(|n| {
+            let mut o = crate::build::replace::demo_update(sample);
+            o.local_id = 1_700_000 + n;
+            o.full_id = prim_id(o.local_id);
+            o.owner_id = DEMO_AGENT;
+            o.position += Vec3::new((n % 16) as f32 * 0.38, (n / 16) as f32 * 0.38, 0.0);
+            o.rotation = glam::Quat::from_rotation_z(n as f32 * 0.3);
+            ids.push(o.full_id);
+            o
+        })
+        .collect();
+    let _ = world.apply(NetEvent::ObjectUpdates { handle, objects });
+    ids
+}
+
+fn link_read(desk: &mut Desk, world: &World, id: Uuid, now: Instant) -> Value {
+    let (get, read) = call(OBJECT_GET, json!({"object_id":id,"permissions":true}));
+    desk.take(get, &ctx(world), now);
+    serve(desk, world, DEMO_AGENT, now);
+    let v = answered(&read).expect("permission read");
+    json!({"object_id":id,"revision":v["revision"]})
+}
+
+fn link_request(desk: &mut Desk, world: &World, ids: &[Uuid], key: &str, now: Instant) -> Value {
+    let mut args = link_read(desk, world, ids[0], now);
+    args["client_request_id"] = json!(key);
+    if ids.len() > 1 {
+        args["children"] = Value::Array(ids[1..].iter().map(|id| link_read(desk, world, *id, now)).collect());
+    }
+    args
+}
+
+#[test]
+fn named_link_and_unlink_preserve_transforms_and_unselected_children() {
+    use folderstorm_mcp_bridge::protocol::building::{LINK, UNLINK};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 6);
+    let transform = |world: &World, id: &Uuid| {
+        let idx = world.objects.index_of_uuid(id).expect("loaded");
+        crate::build::replace::region_transform(world, idx).expect("region transform")
+    };
+    let initial: Vec<_> = ids.iter().map(|id| transform(&world, id)).collect();
+    let mut apply = |tool: &str, selection: &[Uuid], key: &str, all: bool| {
+        let mut args = link_request(&mut desk, &world, selection, key, now);
+        if all {
+            args["all"] = json!(true);
+        }
+        let (change, answer) = call(tool, args);
+        desk.take(change, &ctx(&world), now);
+        let Some(work) = run(&mut desk, &world, now) else {
+            panic!("request failed: {:?}", answer.try_recv());
+        };
+        let cmd = sent(Some(work)).command;
+        desk.tick_reads(&world, now);
+        assert!(answer.try_recv().is_err(), "no success before a scene update");
+        for ev in sim.reply(&world, &cmd) {
+            let _ = world.apply(ev);
+        }
+        desk.tick_reads(&world, now);
+        let reply = answered(&answer).expect("change");
+        assert_eq!(reply["done"], true);
+        for (i, id) in ids.iter().enumerate() {
+            let (p, r) = transform(&world, id);
+            assert!(
+                p.distance(initial[i].0) < 0.001 && r.dot(initial[i].1).abs() > 0.9999,
+                "changed pose of prim {i}"
+            );
+        }
+        (cmd, reply)
+    };
+    apply(LINK, &ids[..2], "first-pair", false);
+    apply(LINK, &ids[2..5], "second-group", false);
+    let (cmd, merged) = apply(LINK, &[ids[0], ids[2], ids[5]], "merge-sets", false);
+    assert!(matches!(cmd,BuildCmd::Link{local_ids,..} if local_ids==vec![BOX_LOCAL,1_700_002,1_700_005]));
+    assert_eq!(merged["prim_ids"].as_array().expect("family").len(), 6);
+    let (cmd, partial) = apply(UNLINK, &[ids[0], ids[1], ids[3]], "separate-two", false);
+    assert!(matches!(cmd,BuildCmd::Delink{local_ids,..} if local_ids.len()==2 && !local_ids.contains(&BOX_LOCAL)));
+    assert_eq!(partial["detached_ids"].as_array().expect("detached").len(), 2);
+    assert!(partial["prim_ids"].as_array().expect("preserved").contains(&json!(ids[2])));
+    let (_, one) = apply(UNLINK, &ids[4..5], "separate-one", false);
+    assert_eq!(one["detached_ids"], json!([ids[4]]));
+    let (_, again) = apply(LINK, &[ids[0], ids[4]], "append-one", false);
+    assert_eq!(again["prim_ids"].as_array().expect("children").len(), 4);
+    let (_, all) = apply(UNLINK, &ids[..1], "unlink-all", true);
+    assert_eq!(all["prim_ids"], json!([ids[0]]));
+    for id in ids {
+        assert_eq!(
+            world
+                .objects
+                .get(world.objects.index_of_uuid(&id).expect("present"))
+                .expect("prim")
+                .parent_id,
+            0
+        );
+    }
+}
+
+#[test]
+fn linkset_rejects_ambiguous_root_stale_member_and_non_member_at_send() {
+    use folderstorm_mcp_bridge::protocol::building::{LINK, UNLINK};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 4);
+    for (i, bad) in [
+        json!({"all":false}),
+        json!({"all":true,"children":[]}),
+        json!({"children":[]}),
+        json!({"action":"delete"}),
+        json!({}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = link_request(&mut desk, &world, &ids[..1], &format!("bad-{i}"), now);
+        args.as_object_mut()
+            .expect("request")
+            .extend(bad.as_object().expect("fields").clone());
+        assert!(plan(&mut desk, &world, UNLINK, args, now).is_err());
+    }
+    let dup = link_request(&mut desk, &world, &[ids[0], ids[1], ids[1]], "duplicate", now);
+    assert!(plan(&mut desk, &world, LINK, dup, now).is_err());
+    let selection = link_request(&mut desk, &world, &ids[..3], "changed", now);
+    let (change, answer) = call(LINK, selection);
+    desk.take(change, &ctx(&world), now);
+    let child = world.objects.index_of_uuid(&ids[2]).expect("child");
+    world.objects.get_mut(child).expect("child").position.z += 0.1;
+    assert!(run(&mut desk, &world, now).is_none());
+    assert_eq!(code(answered(&answer)), ErrorCode::Stale);
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let selection = link_request(&mut desk, &world, &ids[..3], "group", now);
+    let (change, answer) = call(LINK, selection);
+    desk.take(change, &ctx(&world), now);
+    let cmd = sent(run(&mut desk, &world, now)).command;
+    let mut intermediate = link_request(&mut desk, &world, &ids[1..2], "no-racing-return", now);
+    intermediate["action"] = json!("return");
+    assert_eq!(
+        code(plan(
+            &mut desk,
+            &world,
+            folderstorm_mcp_bridge::protocol::building::EDIT,
+            intermediate,
+            now
+        )),
+        ErrorCode::Busy
+    );
+    for ev in sim.reply(&world, &cmd) {
+        if let NetEvent::ObjectUpdates { handle, mut objects } = ev {
+            let last = objects.pop().expect("last");
+            let _ = world.apply(NetEvent::ObjectUpdates { handle, objects });
+            desk.tick_reads(&world, now);
+            assert!(answer.try_recv().is_err(), "partial scene update acknowledged");
+            let _ = world.apply(NetEvent::ObjectUpdates {
+                handle,
+                objects: vec![last],
+            });
+        }
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("linked")["done"], true);
+    let outsider = link_request(&mut desk, &world, &[ids[0], ids[3]], "wrong-family", now);
+    assert!(plan(&mut desk, &world, UNLINK, outsider, now).is_err());
+    let mut all = link_request(&mut desk, &world, &ids[..1], "protected-member", now);
+    all["all"] = json!(true);
+    world.objects.get_mut(child).expect("child").update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
+    assert_eq!(code(plan(&mut desk, &world, UNLINK, all, now)), ErrorCode::Stale);
+    let mut fresh = link_request(&mut desk, &world, &ids[..1], "root-revoked", now);
+    fresh["all"] = json!(true);
+    let (change, answer) = call(UNLINK, fresh);
+    desk.take(change, &ctx(&world), now);
+    assert!(answer.try_recv().is_err(), "a child inherits the editable root's rights");
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
+    assert!(run(&mut desk, &world, now).is_none());
+    assert_eq!(code(answered(&answer)), ErrorCode::NotAllowed);
+}
+
+#[test]
+fn link_revision_window_preserves_large_selection_after_earlier_reads() {
+    use folderstorm_mcp_bridge::protocol::building::{LINK, LINK_MAX};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, LINK_MAX as u32 + 1);
+    let _ = link_read(&mut desk, &world, ids[LINK_MAX], now);
+    let batch = link_request(&mut desk, &world, &ids[..LINK_MAX], "whole-selection", now);
+    let (change, answer) = call(LINK, batch);
+    desk.take(change, &ctx(&world), now);
+    let Some(work) = run(&mut desk, &world, now) else {
+        panic!("batch failed: {:?}", answer.try_recv());
+    };
+    assert!(matches!(sent(Some(work)).command,BuildCmd::Link{local_ids,..} if local_ids.len()==LINK_MAX));
+}
+
 #[test]
 fn single_prim_edits_require_fresh_properties_and_valid_arguments() {
     use folderstorm_mcp_bridge::protocol::building::EDIT;

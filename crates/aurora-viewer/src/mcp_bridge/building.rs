@@ -25,6 +25,8 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod linksets;
+
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};
 use super::tools::{Ctx, Session, err, kind};
@@ -38,8 +40,8 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS, REZ_INVENTORY,
-    REZ_PRIMITIVE, SCALE_MAX, SHAPES, SURFACE, TRANSFORM,
+    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
+    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPES, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -56,7 +58,7 @@ use uuid::Uuid;
 pub use folderstorm_mcp_bridge::protocol::building::is_change;
 
 /// Object revisions kept per login at most (the oldest goes).
-pub const REVISIONS_MAX: usize = 16;
+pub const REVISIONS_MAX: usize = LINK_MAX;
 /// Reads waiting for an owner at most.
 pub const GETS_MAX: usize = 8;
 /// How long a rez waits for candidates before it answers.
@@ -264,8 +266,30 @@ fn fingerprint(world: &World, idx: usize) -> u64 {
         o.rotation.to_array().iter().for_each(|c| c.to_bits().hash(&mut h));
         o.update_flags.hash(&mut h);
         o.parent_id.hash(&mut h);
-        for member in crate::build::family(world, idx) {
-            world.objects.get(member).map(|p| p.full_id).hash(&mut h);
+        // A child read shows the whole family. Reparenting a sibling
+        // or recycling its local number must invalidate that revision too.
+        let root = crate::build::root_of(world, idx);
+        for member in crate::build::family(world, root) {
+            if let Some(p) = world.objects.get(member) {
+                (
+                    p.full_id,
+                    p.key.region,
+                    p.key.local_id,
+                    p.parent_id,
+                    p.update_flags,
+                    p.extra.extended_mesh_flags,
+                )
+                    .hash(&mut h);
+                for c in p
+                    .position
+                    .to_array()
+                    .into_iter()
+                    .chain(p.rotation.to_array())
+                    .chain(p.scale.to_array())
+                {
+                    c.to_bits().hash(&mut h);
+                }
+            }
         }
         if let Some(te) = &o.te {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
@@ -351,8 +375,7 @@ enum Expect {
         description: bool,
         value: String,
     },
-    Linked(Vec<Uuid>),
-    Detached,
+    Linkset(linksets::Topology),
     Removed(u64),
     NextOwner(u32),
     Transform {
@@ -763,6 +786,15 @@ impl Building {
     /// A revision a change names, checked: of this login, of this object,
     /// younger than 120 s (`fresh`), the object as the read showed it.
     fn check_revision(&self, id: &str, t: &Target, world: &World, now: Instant, fresh: bool) -> Result<(), ToolError> {
+        // A fresh read between a link send and its final scene update
+        // can still show a region-space root that is becoming a child.
+        // Do not send a transform, delete, return or any other edit then.
+        if self.sent.iter().any(|pending| {
+            matches!(&pending.expect,
+            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root))
+        }) {
+            return Err(err(ErrorCode::Busy, "the linkset is waiting for a simulator update"));
+        }
         let revision = self.revisions.iter().find(|r| r.id == id).ok_or_else(|| {
             err(
                 ErrorCode::NotFound,
@@ -819,7 +851,9 @@ impl Building {
     pub fn plan(&self, call: &Pending, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let args = &call.arguments;
         match call.tool.as_str() {
-            EDIT => self.plan_edit(args, objects, cx, now, at_send),
+            EDIT => self.plan_edit(EDIT, args, objects, cx, now, at_send),
+            LINK => self.plan_edit(LINK, args, objects, cx, now, at_send),
+            UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
@@ -831,16 +865,34 @@ impl Building {
         }
     }
 
-    /// Use the editor's native commands, scoped to explicitly named prims and
-    /// fresh properties. Link is deliberately limited to standalone static
-    /// prims, avoiding implicit relinks and unmeasured animated mesh budgets.
-    fn plan_edit(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
+    /// The named link tools and the older edit action share one planner.
+    /// Do not let a named tool request a different action through its input.
+    fn plan_edit(
+        &self,
+        tool: &'static str,
+        args: &Value,
+        objects: &Objects,
+        cx: &Ctx,
+        now: Instant,
+        at_send: bool,
+    ) -> Result<Planned, ToolError> {
         use aurora_net::build::derez;
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "action", "value", "children"])?;
-        let action = text(args, "action")?;
-        if args.contains_key("value") != matches!(action, "name" | "description") || args.contains_key("children") != (action == "link") {
-            return Err(invalid("provide value only for name or description, children only for link"));
+        let (args, action) = match tool {
+            LINK => (known(args, &["object_id", "revision", "children"])?, "link"),
+            UNLINK => (known(args, &["object_id", "revision", "children", "all"])?, "unlink"),
+            _ => {
+                let args = known(args, &["object_id", "revision", "action", "value", "children", "all"])?;
+                (args, text(args, "action")?)
+            }
+        };
+        if args.contains_key("value") != matches!(action, "name" | "description")
+            || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
+            || (args.contains_key("all") && (action != "unlink" || !boolean(args, "all")? || args.contains_key("children")))
+        {
+            return Err(invalid(
+                "use value for text edits, children for selected links, or all=true to unlink an entire linkset",
+            ));
         }
         let checked = |args: &Map<String, Value>| {
             let t = self.editable(objects, cx, world, args, now, at_send)?;
@@ -897,46 +949,33 @@ impl Building {
                     },
                 )
             }
-            "link" => {
-                let children = args["children"]
-                    .as_array()
-                    .filter(|v| (1..REVISIONS_MAX).contains(&v.len()) && v.len() < world.link_limit())
-                    .ok_or_else(|| invalid("give one to fifteen children within the region's link limit"))?;
-                let standalone = |t: &Target| {
-                    t.idx == t.root_idx
-                        && linked(world, t.idx) == 0
-                        && world.objects.get(t.idx).is_some_and(|o| {
-                            o.extra.extended_mesh_flags.unwrap_or(0) & aurora_prim::extra::EXTENDED_MESH_ANIMATED == 0
-                                && world.objects.children_of(&o.key).is_empty()
-                        })
-                };
-                if !standalone(&t) {
-                    return Err(not_allowed("link requires standalone, unoccupied, non-animated prims"));
+            "link" | "unlink" => {
+                let mut targets = Vec::new();
+                if let Some(values) = args.get("children") {
+                    let list = values
+                        .as_array()
+                        .filter(|items| (1..LINK_MAX).contains(&items.len()))
+                        .ok_or_else(|| invalid("provide one to 255 selected prims"))?;
+                    for item in list {
+                        targets.push(checked(known(item, &["object_id", "revision"])?)?.0);
+                    }
                 }
-                let mut roots = vec![t.idx];
-                let mut ids = local_ids;
-                let mut wanted = Vec::new();
-                for child in children {
-                    let (c, _) = checked(known(child, &["object_id", "revision"])?)?;
-                    if !standalone(&c) || roots.contains(&c.idx) || c.handle != handle {
-                        return Err(not_allowed(
-                            "link requires distinct standalone, unoccupied prims in the same region",
+                let (command, expect) = linksets::plan(world, &t, action == "link", args.contains_key("all"), &targets, &|id| {
+                    objects.prim(&cx.objects, world, id)
+                })?;
+                if let Expect::Linkset(change) = &expect {
+                    let affected: HashSet<_> = change.affected().collect();
+                    if self.sent.iter().any(|pending| {
+                        affected.contains(&pending.object)
+                            || matches!(&pending.expect,Expect::Linkset(other) if other.affected().any(|id|affected.contains(&id)))
+                    }) {
+                        return Err(err(
+                            ErrorCode::Busy,
+                            "another edit to this linkset is still awaiting a simulator update",
                         ));
                     }
-                    roots.push(c.idx);
-                    ids.push(c.local_id);
-                    wanted.push(c.object);
                 }
-                if !world.rlva_can_link(&roots) {
-                    return Err(not_allowed("an RLV restriction forbids linking"));
-                }
-                (BuildCmd::Link { handle, local_ids: ids }, Expect::Linked(wanted))
-            }
-            "unlink" => {
-                if t.idx == t.root_idx || !world.rlva_can_unlink(t.root_idx) {
-                    return Err(not_allowed("unlink requires a child prim and permission to unlink"));
-                }
-                (BuildCmd::Delink { handle, local_ids }, Expect::Detached)
+                (command, expect)
             }
             "delete" | "return" => {
                 if t.idx != t.root_idx
@@ -980,15 +1019,25 @@ impl Building {
             object = label(world, &props.name),
             action = action.to_owned()
         );
+        let mut reply = json!({"object_id":t.object,"action":action});
+        if let Expect::Linkset(change) = &expect {
+            reply["root_id"] = json!(change.root);
+            reply["prim_ids"] = json!(
+                std::iter::once(change.root)
+                    .chain(change.linked.iter().copied())
+                    .collect::<Vec<_>>()
+            );
+            reply["detached_ids"] = json!(change.detached);
+        }
         Ok(build_work(
             Send {
-                tool: EDIT,
+                tool,
                 object: t.object,
                 command,
                 expect,
             },
             summary.to_string(),
-            json!({"object_id":t.object,"action":action}),
+            reply,
         ))
     }
 
@@ -1494,7 +1543,13 @@ impl Building {
                 });
             }
             expect => {
-                *self.edits.entry(send.object).or_default() += 1;
+                if let Expect::Linkset(change) = expect {
+                    for id in change.affected() {
+                        *self.edits.entry(id).or_default() += 1;
+                    }
+                } else {
+                    *self.edits.entry(send.object).or_default() += 1;
+                }
                 self.sent.push(SentWait {
                     tracked: call.tracked().cloned(),
                     call: Some(call),
@@ -1525,17 +1580,7 @@ impl Building {
                     .is_some_and(|f| wanted.seen(f))
             }
             Expect::Material { face, asset } => pbr(world, idx, *face) == Some(*asset),
-            Expect::Detached => o.parent_id == 0,
-            Expect::Linked(children) => {
-                o.parent_id == 0
-                    && children.iter().all(|id| {
-                        world
-                            .objects
-                            .index_of_uuid(id)
-                            .and_then(|i| world.objects.get(i))
-                            .is_some_and(|child| world.objects.parent_of(child) == Some(idx))
-                    })
-            }
+            Expect::Linkset(change) => change.seen(world),
             Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) => false,
         }
     }
