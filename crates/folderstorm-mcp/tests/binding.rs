@@ -173,7 +173,9 @@ fn every_tool_is_listed_whatever_the_viewer() {
     .expect("json");
     assert_eq!(
         a["result"]["tools"].as_array().expect("tools").len(),
-        folderstorm_mcp_bridge::protocol::all().count()
+        folderstorm_mcp_bridge::protocol::all()
+            .filter(|t| t.name != folderstorm_mcp_bridge::protocol::preferences::ROUTES)
+            .count()
             + folderstorm_mcp::routing::LOCAL_TOOLS.len()
             + folderstorm_mcp_bridge::controller::HOST_TOOLS.len()
     );

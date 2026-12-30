@@ -106,6 +106,7 @@ impl Backend for Live {
             "viewer_select" => self.viewer.select(&arguments),
             "viewer_launch" => self.launcher.launch(&self.viewer, &self.scope, self.dir.as_deref(), &arguments),
             "lsl_compile" => folderstorm_mcp::tailslide::check(arguments),
+            "lua_compile" => folderstorm_mcp::tailslide::lua_check(arguments),
             _ if tool.starts_with("host_") => self.host.call(tool, arguments),
             _ => self.viewer.call(tool, arguments),
         }

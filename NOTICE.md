@@ -27,6 +27,12 @@ operation infrastructure and viewer adapters are derived from
 `dac447afaeed515126b79e883244e24a7940c84e`, copyright the Folderstorm2
 contributors, under GPL-3.0-or-later. Original source notices are retained.
 
+MCP packages include the standalone [Luau compiler 0.751](https://github.com/luau-lang/luau/releases/tag/0.751)
+under the MIT license. Copyright (c) 2019-2026 Roblox Corporation and
+Copyright (c) 1994–2019 Lua.org, PUC-Rio. Both original notices are included
+in `assets/luau/` (or `share/cypher-luau/` on the hosted service).
+Cypher invokes the compiler without executing its output.
+
 Cypher also bundles the separate [Tailslide LSL compiler](https://github.com/secondlife/tailslide),
 pinned to revision `f950e066863f215c2d22c66fc9498b12d4387b7f`. Tailslide is
 distributed under the MIT license, with the upstream and third-party notices

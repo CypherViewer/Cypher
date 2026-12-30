@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force -Path $macos, $resources | Out-Null
 & (Join-Path $PSScriptRoot 'package.ps1') -Exe $Exe -Out $resources -Source $Source -McpExe $McpExe
 Move-Item -LiteralPath (Join-Path $resources (Split-Path $Exe -Leaf)) -Destination (Join-Path $macos 'aurora-viewer')
 if ($McpExe) {
-    foreach ($name in @('cypher-mcp','tailslide')) {
+    foreach ($name in @('cypher-mcp','tailslide','luau-compile')) {
         Move-Item -LiteralPath (Join-Path $resources $name) -Destination $macos
     }
 }

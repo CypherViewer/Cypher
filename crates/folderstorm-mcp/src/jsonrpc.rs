@@ -160,7 +160,7 @@ fn available(name: &str, hosted: bool) -> bool {
     }
     // No routing to a different process, local launcher, or host controller.
     // Tailslide is a separate desktop installation, not a worker dependency.
-    (name == "viewer_list" || protocol::tool(name).is_some()) && name != "viewer_shutdown"
+    (matches!(name, "viewer_list" | "lua_compile") || protocol::tool(name).is_some()) && name != "viewer_shutdown"
 }
 
 fn initialize(params: &Value, hosted: bool) -> Value {
@@ -171,13 +171,13 @@ fn initialize(params: &Value, hosted: bool) -> Value {
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "cypher-mcp", "title": format!("{} local assistant", folderstorm_brand::PRODUCT), "version": env!("CARGO_PKG_VERSION")},
         "instructions": format!(
-            "Operates the {} viewer running on this computer, including inventory, avatars, camera, world building, scripts, uploads and testing. Use viewer_launch when the viewer is not running, then poll viewer_list and call viewer_status. Use lsl_compile to compile LSL locally without starting the viewer. Address items by their id: names are not unique. Operations run directly without an interactive MCP approval prompt; configured access and grid permissions can still deny them. inventory_trash moves inventory items to the Trash. After an outfit change, call wait_for_bake before a picture. Frame the avatar with camera_preset or camera_shot, then camera_snapshot returns the picture; inventory_snapshot_thumbnail sets it as an outfit's or folder's picture. Calls are bound to the login the viewer was on at the first call: after a logout, another login or a viewer restart a call answers session_changed and is not run; call viewer_status and look again before retrying. A tool that answers unsupported needs a newer viewer. Several characters may run, one viewer each: when a call answers target_required, call viewer_list and use viewer_select to select the character relevant to your task; calls then stay with that character and are never sent to another. The host_* tools ask the session host itself (list, bring forward, background mode, monitors, login window, restart, log out, stop managing): a separate permission the user turns on in the host's settings; they never log anyone in.",
+            "Operates the {} viewer running on this computer, including inventory, avatars, camera, world building, scripts, uploads and testing. Use viewer_launch when the viewer is not running, then poll viewer_list and call viewer_status. Use lua_compile for SLua or lsl_compile for LSL locally without starting the viewer. Address items by their id: names are not unique. Operations run directly without an interactive MCP approval prompt; configured access and grid permissions can still deny them. inventory_trash moves inventory items to the Trash. After an outfit change, call wait_for_bake before a picture. Frame the avatar with camera_preset or camera_shot, then camera_snapshot returns the picture; inventory_snapshot_thumbnail sets it as an outfit's or folder's picture. Calls are bound to the login the viewer was on at the first call: after a logout, another login or a viewer restart a call answers session_changed and is not run; call viewer_status and look again before retrying. A tool that answers unsupported needs a newer viewer. Several characters may run, one viewer each: when a call answers target_required, call viewer_list and use viewer_select to select the character relevant to your task; calls then stay with that character and are never sent to another. The host_* tools ask the session host itself (list, bring forward, background mode, monitors, login window, restart, log out, stop managing): a separate permission the user turns on in the host's settings; they never log anyone in.",
             folderstorm_brand::PRODUCT
         )
     });
     if hosted {
         answer["instructions"] = json!(
-            "Controls one persistent Cypher Host profile only. Start with viewer_status. Verify the current login before acting. On session_changed inspect the new state and never repeat uncertain writes blindly. File paths refer to the host. The supervisor owns login and shutdown."
+            "Controls one persistent Cypher Host profile only. Use lua_compile for offline SLua compilation. Start with viewer_status. Verify the current login before acting. On session_changed inspect the new state and never repeat uncertain writes blindly. File paths refer to the host. The supervisor owns login and shutdown."
         );
     }
     // Folderstorm: receipts, plans and operations (mcp-receipts.md)
@@ -306,6 +306,8 @@ mod tests {
         let tools = list["result"]["tools"].as_array().expect("catalogue");
         for tool in [
             "viewer_status",
+            "lua_compile",
+            "viewer_routes",
             "viewer_preferences_get",
             "viewer_preferences_set",
             "build_object_link",
@@ -388,9 +390,19 @@ mod tests {
             .collect();
         assert_eq!(
             names.len(),
-            protocol::all().count() + crate::routing::LOCAL_TOOLS.len() + folderstorm_mcp_bridge::controller::HOST_TOOLS.len()
+            protocol::all().filter(|t| t.name != protocol::preferences::ROUTES).count()
+                + crate::routing::LOCAL_TOOLS.len()
+                + folderstorm_mcp_bridge::controller::HOST_TOOLS.len()
         );
-        for name in ["viewer_list", "viewer_select", "host_characters", "host_logout"] {
+        assert!(!names.contains(&json!(protocol::preferences::ROUTES)));
+        for name in [
+            "viewer_list",
+            "viewer_select",
+            "host_characters",
+            "host_logout",
+            "lua_compile",
+            "lsl_compile",
+        ] {
             assert!(names.contains(&json!(name)), "{name}");
         }
         for name in [

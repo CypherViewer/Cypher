@@ -521,7 +521,8 @@ test profile. A profile name alone does not enable demo mode. Set
 
 ```sh
 cargo build --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
-python3 crates/cypher-headless/deploy/install_components.py --bin-dir target/debug --profile desktopdemo --desktop --assistant
+python3 scripts/prepare-luau.py
+python3 crates/cypher-headless/deploy/install_components.py --bin-dir target/debug --profile desktopdemo --desktop --assistant --luau-dir target/luau
 ```
 
 Repeat with `--apply` to install. Use `--update-shared` when replacing
@@ -549,6 +550,8 @@ a reconnect.
   For example, when movement reset is currently off, use
   `{"section":"camera","expected":{"reset_on_movement":false},"changes":{"reset_on_movement":true}}`
   with `viewer_preferences_set`. A mismatch requires a fresh read.
+- [`lua_compile`](../../docs/MCP.md#compile-lua-for-second-life) uses the standalone compiler installed with `--luau-dir`. Offline compilation works without executing the script. The viewer can also save existing SLua items in inventory and objects.
+- [`navigation_control`](../../docs/MCP.md#sit-on-a-specific-object-and-stand-up-safely) supports sitting on a specific object and standing only when its UUID matches the confirmed seat or its root.
 - `viewer_routes` lists the names and point counts of explicitly saved
   host copies. Pass `name` for one route. This never starts a walk.
   Host copies belong to the signed-in avatar and profile. Saving a copy

@@ -60,6 +60,11 @@ pub const LOCAL_TOOLS: &[LocalTool] = &[
         schema: launch_schema,
     },
     LocalTool {
+        name: "lua_compile",
+        description: "Compile Second Life Lua (SLua) source offline to Luau bytecode. Reports compiler diagnostics without executing or uploading scripts. Does not validate grid APIs or permissions. The simulator is authoritative for deployment.",
+        schema: crate::tailslide::lua_schema,
+    },
+    LocalTool {
         name: "lsl_compile",
         description: "Compile LSL offline with bundled Tailslide, independent of viewer or login. Returns compilation status and diagnostics; the grid compiler remains authoritative for deployment.",
         schema: crate::tailslide::schema,

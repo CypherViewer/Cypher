@@ -11,7 +11,7 @@ Run Cypher Viewer on your PC, open a persistent avatar hosted elsewhere, or do b
 | Choice | Behaviour |
 |---|---|
 | Cypher Viewer | Runs the desktop viewer locally. Without the AI tools, the shortcut respects the viewer's saved Local assistant setting. |
-| Include local AI tools | Adds the Cypher MCP server and Tailslide LSL compiler. The Viewer shortcut enables local MCP access for that session. |
+| Include local AI tools | Adds the Cypher MCP server and offline compilers for LSL and SLua. The Viewer shortcut enables local MCP access for that session. |
 | Register Cypher with Codex | Asks the Codex CLI to register the local server. Leave this clear for a different MCP client or a manually managed configuration. |
 | Cypher Connect | Saves an Internet shortcut to your existing Cypher Web dashboard. The default browser handles sign-in. This choice alone keeps an existing desktop installation unchanged. |
 
@@ -60,6 +60,8 @@ An example after login:
 This uses `viewer_status`, `inventory_search` with `{"query":"lamp","limit":20}`, `world_location` with `{}`, and `camera_snapshot` with `{"max_edge":1024}`.
 
 ## Work with scripts
+
+For Second Life Lua, use [`lua_compile`](MCP.md#compile-lua-for-second-life) to check SLua offline. Preview and save an existing SLua script with `language` set to `slua`.
 
 The installed Tailslide compiler is available to the MCP server even if the viewer is closed. Ask:
 

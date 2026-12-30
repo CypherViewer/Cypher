@@ -6,9 +6,11 @@ from subprocess import PIPE, Popen
 from threading import Timer
 
 from mcp_link_demo_smoke import Demo, exercise, require
+from seat_smoke import check_seat
+from slua_inventory_smoke import check_inventory
 
 
-def check(demo):
+def check(demo, slua):
     demo.verify()
     catalogue = demo.rpc("tools/list", {})["tools"]
     names = {t["name"] for t in catalogue}
@@ -45,6 +47,18 @@ def check(demo):
         ):
             require(apply(after, before)[key] == before[key], "Restore failed")
     exercise(demo)
+
+    def tool(name, /, *, deny=False, **args):
+        if not deny:
+            return demo.call(name, **args)
+        response = demo.rpc("tools/call", {"name": name, "arguments": args})
+        require(
+            response.get("isError") is True, "Unexpected acceptance of invalid request"
+        )
+
+    check_seat(tool)
+    if slua:
+        check_inventory(tool)
     demo.verify()
     require(
         demo.call("viewer_window_open", window="inventory")["state"] == "requested",
@@ -64,6 +78,7 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("--discovery", type=Path, required=True)
     parser.add_argument("--pid", type=int, required=True)
+    parser.add_argument("--slua", action="store_true")
     args = parser.parse_args()
     cmd = [
         str(args.executable.resolve(strict=True)),
@@ -76,7 +91,7 @@ if __name__ == "__main__":
         timeout = Timer(160, child.kill)
         timeout.start()
         try:
-            check(Demo(child, args.pid))
+            check(Demo(child, args.pid), args.slua)
         finally:
             child.stdin.close()
             timeout.cancel()

@@ -40,6 +40,18 @@ class ComponentTests(unittest.TestCase):
             installer.main([*self.flags, *flags])
         return output.getvalue()
 
+    def test_compiler_is_separately_selected_and_carries_licenses(self):
+        opts = ("--desktop", "--assistant", "--luau-dir", str(self.src), "--apply")
+        with self.assertRaises(ValueError):
+            self.invoke(*opts)
+        self.assertFalse(self.desktop.exists())
+        (self.src / "luau-compile").write_bytes(b"compiler")
+        self.invoke(*opts)
+        self.assertEqual((self.binary / "luau-compile").read_bytes(), b"compiler")
+        self.assertFalse((self.binary / "luau").exists())
+        for name in ("LICENSE.txt", "lua_LICENSE.txt"):
+            self.assertTrue((self.home / ".local/share/cypher-luau" / name).is_file())
+
     def test_preview_is_read_only_and_assistant_is_opt_in(self):
         preview = self.invoke("--desktop")
         self.assertIn("Preview only", preview)

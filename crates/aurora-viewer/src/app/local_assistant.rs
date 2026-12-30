@@ -396,7 +396,7 @@ impl App {
     }
 
     /// Folderstorm: a task script change, sent as the object's script
-    /// editor sends it (`SaveScript` to UpdateScriptTask, Mono, the running
+    /// editor sends it (`SaveScript` to UpdateScriptTask, the reviewed target, the running
     /// flag asked, the association read with the source; `SetScriptRunning`;
     /// `ScriptReset`), checked for RLVa just before, then the running state
     /// asked (mcp-task-scripts.md). Sent once: never again automatically.
@@ -414,12 +414,12 @@ impl App {
             )));
         }
         let check = match &send.action {
-            Action::Save { .. } => NetCommand::SaveScript {
+            Action::Save { compile, .. } => NetCommand::SaveScript {
                 request: Uuid::nil(),
                 target,
                 handle: send.handle,
                 options: aurora_net::scripts::ScriptOptions {
-                    compile: aurora_net::scripts::CompileTarget::Mono,
+                    compile: *compile,
                     running: false,
                     experience: Uuid::nil(),
                 },
@@ -446,6 +446,7 @@ impl App {
         match send.action {
             Action::Save {
                 source,
+                compile,
                 running,
                 experience,
                 ..
@@ -456,7 +457,7 @@ impl App {
                     target,
                     handle: send.handle,
                     options: aurora_net::scripts::ScriptOptions {
-                        compile: aurora_net::scripts::CompileTarget::Mono,
+                        compile,
                         running,
                         experience,
                     },
@@ -715,12 +716,7 @@ impl App {
         use navigation::Control;
         let denied = || ToolError::new(ErrorCode::NotAllowed, "control unavailable or restricted");
         let command = match action {
-            Control::Stand => NetCommand::OneShotControl(aurora_net::control::STAND_UP),
-            Control::Sit(handle, target) => NetCommand::RequestSit {
-                handle,
-                target,
-                offset: glam::Vec3::ZERO,
-            },
+            Control::Seat(seat) => seat.command(&self.world)?,
             Control::Face(yaw, pitch) => {
                 if self.autopilot.is_some() || self.world.agent.is_sitting() {
                     return Err(denied());
@@ -954,7 +950,7 @@ impl App {
                     },
                     handle: self.world.main_region.unwrap_or_default(),
                     options: aurora_net::scripts::ScriptOptions {
-                        compile: aurora_net::scripts::CompileTarget::Mono,
+                        compile: save.compile,
                         running: false,
                         experience: Uuid::nil(),
                     },

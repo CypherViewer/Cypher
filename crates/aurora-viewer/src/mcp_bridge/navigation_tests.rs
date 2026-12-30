@@ -980,6 +980,12 @@ fn navigation_controls_are_bounded_and_session_local() {
     assert!(plan(&world, CONTROL, json!({"action":"stand"})).is_ok());
     for bad in [
         json!({"action":"sit"}),
+        json!({"action":"unsit"}),
+        json!({"action":"unsit","object_id":"not a UUID"}),
+        json!({"action":"unsit","object_id":uuid::Uuid::nil()}),
+        json!({"action":"stand","object_id":null}),
+        json!({"action":"stand","object_id":""}),
+        json!({"action":"unsit","object_id":DEMO_AGENT,"enabled":true}),
         json!({"action":"face","yaw_degrees":361}),
         json!({"action":"stand","enabled":true}),
         json!({"action":"mouselook","enabled":"true"}),
@@ -1007,6 +1013,150 @@ fn navigation_controls_are_bounded_and_session_local() {
     assert_eq!(observed["health_changes"][1]["after"], 0.0);
     assert!(observed["health_changes"][1]["time_ms"].as_u64().is_some_and(|t| t > 0));
     assert!(navigation::events(&cx(&inv, &world), &json!({"source_id":"bogus"})).is_err());
+}
+
+/// A two-seat linkset, an independent prim, an attachment and an out-of-range prim.
+fn seats() -> (World, RegionHandle) {
+    let (mut world, handle) = plaza();
+    let mut avatar = crate::demo::action_avatar(false);
+    avatar.position = ME;
+    let prim = |local_id, parent_id, position| {
+        let mut obj = avatar.clone();
+        obj.local_id = local_id;
+        obj.parent_id = parent_id;
+        obj.full_id = crate::demo::action_id(local_id);
+        obj.pcode = aurora_prim::params::LL_PCODE_VOLUME;
+        obj.position = position;
+        obj
+    };
+    let objects = vec![
+        prim(101, 0, ME + Vec3::X),
+        prim(102, 101, Vec3::Y),
+        prim(103, 101, -Vec3::Y),
+        prim(104, 0, ME + Vec3::X * 3.0),
+        prim(105, avatar.local_id, Vec3::Z),
+        prim(106, 0, ME + Vec3::X * 70.0),
+        avatar,
+    ];
+    let _ = world.apply(NetEvent::ObjectUpdates { handle, objects });
+    (world, handle)
+}
+
+fn seat_request(action: &str, local_id: u32) -> Value {
+    json!({"action": action, "object_id": crate::demo::action_id(local_id)})
+}
+
+fn seat_control(world: &World, args: Value) -> navigation::SeatControl {
+    let work = plan(world, folderstorm_mcp_bridge::protocol::navigation::CONTROL, args)
+        .expect("allowed")
+        .work;
+    let Work::Navigate(navigation::Work::Control(navigation::Control::Seat(seat))) = work else {
+        panic!("expected a seat control");
+    };
+    seat
+}
+
+fn seat_status(world: &World) -> Value {
+    navigation::status(
+        &cx(&demo_inventory(), world),
+        &navigation::Navigator::default(),
+        false,
+        Instant::now(),
+    )
+    .expect("status")
+}
+
+#[test]
+fn targeted_unsit_follows_the_confirmed_prim_and_linkset_root() {
+    use crate::demo::{action_id, sit_on_prim, stand_from_prim};
+    use aurora_net::NetCommand;
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, region) = seats();
+    let sit = seat_control(&world, seat_request("sit", 102));
+    assert!(matches!(sit.command(&world), Ok(NetCommand::RequestSit { handle, target, offset })
+        if handle == region && target == action_id(102) && offset == Vec3::ZERO));
+
+    // A simulator can seat us on a different prim. Its response alone
+    // does not establish a seat until our avatar's parent has changed.
+    let mut events = sit_on_prim(103, action_id(103), Vec3::ONE).into_iter();
+    let _ = world.apply(events.next().expect("sit response"));
+    assert_eq!(seat_status(&world)["seat_object_id"], Value::Null);
+    assert_eq!(refused(&world, CONTROL, seat_request("unsit", 103)), ErrorCode::NotAllowed);
+    for event in events {
+        let _ = world.apply(event);
+    }
+    let status = seat_status(&world);
+    assert_eq!(status["sitting"], true);
+    assert_eq!(status["seat_object_id"], json!(action_id(103)));
+    assert_eq!(status["seat_root_id"], json!(action_id(101)));
+    for action in ["unsit", "stand"] {
+        for seat in [101, 103] {
+            let request = seat_control(&world, seat_request(action, seat));
+            assert!(matches!(
+                request.command(&world),
+                Ok(NetCommand::OneShotControl(aurora_net::control::STAND_UP))
+            ));
+        }
+        for other in [102, 104, 105, 999] {
+            assert_eq!(refused(&world, CONTROL, seat_request(action, other)), ErrorCode::NotAllowed);
+        }
+    }
+
+    // Another seat won the race while the request was waiting. Neither
+    // replanning nor dispatching an already planned control may release it.
+    let previous = seat_control(&world, seat_request("unsit", 101));
+    for event in sit_on_prim(104, action_id(104), Vec3::ONE) {
+        let _ = world.apply(event);
+    }
+    assert_eq!(refused(&world, CONTROL, seat_request("unsit", 101)), ErrorCode::NotAllowed);
+    assert!(previous.command(&world).is_err());
+    let active = seat_control(&world, seat_request("stand", 104));
+    for event in stand_from_prim(ME, Vec3::ONE) {
+        let _ = world.apply(event);
+    }
+    assert!(active.command(&world).is_err());
+    let status = seat_status(&world);
+    assert_eq!(status["sitting"], false);
+    assert_eq!(status["seat_object_id"], Value::Null);
+    assert_eq!(status["seat_root_id"], Value::Null);
+}
+
+#[test]
+fn targeted_seat_controls_require_known_objects_and_respect_restrictions() {
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, handle) = seats();
+    assert_eq!(refused(&world, CONTROL, seat_request("sit", 999)), ErrorCode::NotFound);
+    for invalid in [
+        seat_request("sit", 105),
+        seat_request("sit", 106),
+        json!({"action":"sit","object_id":DEMO_AGENT}),
+    ] {
+        assert_eq!(refused(&world, CONTROL, invalid), ErrorCode::NotAllowed);
+    }
+    let sit = seat_control(&world, seat_request("sit", 101));
+    world.frozen = true;
+    assert!(sit.command(&world).is_err());
+    world.frozen = false;
+    restrict(&mut world, "sit=n");
+    assert_eq!(refused(&world, CONTROL, seat_request("sit", 101)), ErrorCode::NotAllowed);
+    world.agent.ground_sit = true;
+    assert_eq!(refused(&world, CONTROL, seat_request("unsit", 101)), ErrorCode::NotAllowed);
+    assert!(plan(&world, CONTROL, json!({"action":"stand"})).is_ok());
+    world.agent.ground_sit = false;
+    for event in crate::demo::sit_on_prim(101, crate::demo::action_id(101), Vec3::ONE) {
+        let _ = world.apply(event);
+    }
+    let stand = seat_control(&world, seat_request("stand", 101));
+    world.teleporting = true;
+    assert!(stand.command(&world).is_err());
+    world.teleporting = false;
+    world.main_region = Some(handle + 1);
+    assert!(stand.command(&world).is_err());
+    world.main_region = Some(handle);
+    restrict(&mut world, "unsit=n");
+    for args in [seat_request("unsit", 101), seat_request("stand", 101), json!({"action":"stand"})] {
+        assert_eq!(refused(&world, CONTROL, args), ErrorCode::NotAllowed);
+    }
 }
 
 #[test]

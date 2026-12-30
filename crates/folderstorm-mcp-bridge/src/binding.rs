@@ -93,10 +93,10 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 2),     // Folderstorm: navigation (phase 3, part 4)
-    (CONTENT, 1),        // Folderstorm: content editing (mcp-content.md)
+    (NAVIGATION, 3),     // Folderstorm: navigation (phase 3, part 4)
+    (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 1),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
-    (TASK_SCRIPTS, 1),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
+    (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (BUILDING, 3),       // Dedicated link/unlink and grouped edits.
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
@@ -198,6 +198,23 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    // Never let an older viewer treat a targeted stand as unconditional,
+    // or a script language choice as the previous Mono default.
+    if spec.name == "navigation_control"
+        && (arguments["action"] == "unsit" || (arguments["action"] == "stand" && arguments.get("object_id").is_some()))
+        && viewer.get(NAVIGATION).is_none_or(|v| *v < 3)
+    {
+        return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for targeted unsit"));
+    }
+    if matches!(spec.group, CONTENT | TASK_SCRIPTS)
+        && (arguments.get("language").is_some() || arguments["compiler"] == "luau")
+        && viewer.get(spec.group).is_none_or(|v| *v < 2)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for explicit script languages",
+        ));
+    }
     // Version 2 understands single-child unlink and up to 15 standalone
     // roots per link request. Do not strip a scope selector for old viewers.
     if spec.name == building::EDIT && viewer.get(BUILDING).is_none_or(|version| *version < 3) {
@@ -337,6 +354,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn old_viewers_do_not_receive_targeted_unsit_or_lua() {
+        let mut old = capabilities();
+        old.insert(NAVIGATION.into(), 2);
+        old.insert(CONTENT.into(), 1);
+        old.insert(TASK_SCRIPTS.into(), 1);
+        for (tool, args) in [
+            ("navigation_control", serde_json::json!({"action":"stand","object_id":"seat"})),
+            ("navigation_control", serde_json::json!({"action":"unsit","object_id":"seat"})),
+            ("inventory_save_compile_script", serde_json::json!({"language":"slua"})),
+            ("object_script_save_compile", serde_json::json!({"compiler":"luau"})),
+        ] {
+            let spec = protocol::tool(tool).unwrap();
+            assert!(check_arguments(&old, spec, &args).is_err());
+            assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        }
+        assert!(
+            check_arguments(
+                &old,
+                protocol::tool("navigation_control").unwrap(),
+                &serde_json::json!({"action":"stand"})
+            )
+            .is_ok()
+        );
+    }
     #[test]
     fn this_build_supports_its_own_catalogue() {
         let mine = capabilities();

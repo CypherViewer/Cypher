@@ -242,10 +242,38 @@ fn the_permissions_matrix_follows_the_viewer_s_editors() {
     lib_script.everyone_mask = copy_only;
     rows.push((lib_note, true, false));
     rows.push((lib_script, true, false));
-    // an SLua script: readable, not saved as LSL
+    // The source language never changes the editor permission checks.
     let mut lua = item(9110, 10, full);
     lua.flags = 1;
-    rows.push((lua, true, false));
+    rows.push((lua, true, true));
+    for (id, mask, allowed) in [
+        (9111, full & !actions::COPY, false),
+        (9112, full & !actions::MODIFY, false),
+        (9113, full & !actions::TRANSFER, true),
+    ] {
+        let mut lua = item(id, 10, mask);
+        lua.flags = 1;
+        rows.push((lua, allowed, allowed));
+    }
+    let mut group_lua = item(9114, 10, full);
+    group_lua.flags = 1;
+    group_lua.group_owned = true;
+    group_lua.everyone_mask = actions::COPY | actions::MODIFY;
+    rows.push((group_lua, true, false));
+    let mut foreign_lua = item(9115, 10, full);
+    foreign_lua.flags = 1;
+    foreign_lua.owner = Uuid::from_u128(66);
+    foreign_lua.everyone_mask = actions::COPY | actions::MODIFY;
+    rows.push((foreign_lua, true, false));
+    let mut library_lua = item(9116, 10, copy_only);
+    library_lua.flags = 1;
+    library_lua.parent = inv.lib_root;
+    library_lua.owner = inv.lib_owner;
+    library_lua.everyone_mask = copy_only;
+    rows.push((library_lua, true, false));
+    let mut unknown = item(9117, 10, full);
+    unknown.flags = 2;
+    rows.push((unknown, true, false));
     inv.add_items(rows.iter().map(|(it, _, _)| it.clone()).collect());
     for (it, read, save) in &rows {
         let it = &inv.items[&it.id];
@@ -697,7 +725,7 @@ fn the_text_limits() {
     )
     .expect("saved");
     assert_eq!(r["source_saved"], true);
-    // a compiler other than mono, a compiler for a notecard
+    // unsupported compiler, or a compiler for a notecard
     let (hash, text) = snapshot(&mut desk, &f, demo::SCRIPT);
     let mut args = edit(demo::SCRIPT, &hash, &text, "l4");
     args["compiler"] = json!("lsl2");
@@ -708,6 +736,120 @@ fn the_text_limits() {
     args["compiler"] = json!("mono");
     let e = save(&mut desk, &mut f, UPDATE_NOTECARD, args, saved_ok).expect_err("compiler");
     assert_eq!(e.code, ErrorCode::InvalidArguments);
+}
+
+#[test]
+fn slua_inventory_requires_opt_in_and_tracks_the_actual_compile_target() {
+    use aurora_net::scripts::CompileTarget;
+    let mut f = fixture();
+    let mut desk = desk_with(allow_all());
+    let id = demo::SCRIPT;
+    let text = "local n = 8\nreturn n + 1\n";
+    f.world.inventory.items.get_mut(&id).expect("fixture script").flags = 0x10001;
+    f.sources.insert(id, text.to_owned());
+    let r = read(&mut desk, &f, id).expect("read SLua");
+    assert_eq!(r["language"], "slua");
+    assert_eq!(r["compiler"], "luau");
+    assert_eq!(r["text"], text);
+    assert_eq!(r["editable"], true);
+    let hash = r["snapshot_hash"].as_str().expect("snapshot");
+    for (i, invalid) in [
+        json!({}),
+        json!({"compiler":"luau"}),
+        json!({"language":"lsl"}),
+        json!({"language":"lua"}),
+        json!({"language":"slua","compiler":"mono"}),
+        json!({"language":null}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = edit(id, hash, text, &format!("reject-slua-{i}"));
+        args.as_object_mut().unwrap().extend(invalid.as_object().unwrap().clone());
+        let e = save(&mut desk, &mut f, SAVE_SCRIPT, args, |_| panic!("wrong language reached uploader")).expect_err("refused");
+        assert_eq!(e.code, ErrorCode::InvalidArguments);
+    }
+    let preview = json!({"item_id":id,"snapshot_hash":hash,"text":text,"language":"slua"});
+    let (c, answer) = call(PREVIEW, preview, false);
+    desk.take(c, &ctx(&f.world.inventory), Instant::now());
+    let p = answered(&answer).expect("preview SLua");
+    assert_eq!(p["compiler"], "luau");
+    assert_eq!(p["language"], "slua");
+    assert_eq!(p["unchanged"], true);
+    let mut args = edit(id, hash, text, "slua-recompile");
+    args["language"] = json!("slua");
+    let saved = save(&mut desk, &mut f, SAVE_SCRIPT, args, |work| {
+        assert_eq!(work.compile, CompileTarget::Luau);
+        assert_eq!(work.data, text.as_bytes());
+        saved_ok(work)
+    })
+    .expect("compile unchanged SLua");
+    assert_eq!(saved["source_saved"], true);
+    assert_eq!(saved["compile_checked"], true);
+    assert_eq!(saved["compiled"], true);
+    let (c, answer) = call(STATUS, json!({"client_request_id":"slua-recompile"}), false);
+    desk.take(c, &ctx(&f.world.inventory), Instant::now());
+    let status = answered(&answer).expect("status");
+    for output in [&saved, &status] {
+        assert_eq!(output["language"], "slua");
+        assert_eq!(output["compiler"], "luau");
+    }
+    let mut args = edit(
+        id,
+        saved["snapshot_hash"].as_str().expect("saved snapshot"),
+        "local value = 2",
+        "slua-next",
+    );
+    args["language"] = json!("slua");
+    args["compiler"] = json!("luau");
+    let next = save(&mut desk, &mut f, SAVE_SCRIPT, args, |work| {
+        assert_eq!(work.compile, CompileTarget::Luau);
+        Ok(Saved {
+            compiled: Some(false),
+            errors: vec!["syntax error".into()],
+            asset: Uuid::new_v4(),
+            ..saved_ok(work)?
+        })
+    })
+    .expect("saved, with grid compile error");
+    assert_eq!(next["source_saved"], true);
+    assert_eq!(next["compiled"], false);
+    assert_eq!(next["compiler"], "luau");
+}
+
+#[test]
+fn slua_inventory_refuses_conversion_and_stale_subtypes() {
+    let mut f = fixture();
+    let mut desk = desk_with(allow_all());
+    let id = demo::SCRIPT;
+    let (hash, text) = snapshot(&mut desk, &f, id);
+    let mut args = edit(id, &hash, &text, "reject-convert");
+    args["language"] = json!("slua");
+    assert_eq!(
+        save(&mut desk, &mut f, SAVE_SCRIPT, args, saved_ok).unwrap_err().code,
+        ErrorCode::InvalidArguments
+    );
+    let now = Instant::now();
+    let (call, answer) = call(SAVE_SCRIPT, edit(id, &hash, &text, "reject-late"), false);
+    desk.take(call, &ctx(&f.world.inventory), now);
+    let runs = desk.tick(&IDLE, now);
+    assert_eq!(runs.len(), 1);
+    // The same item UUID, asset UUID and source bytes are insufficient if
+    // the simulator corrected the subtype while approval was pending.
+    f.world.inventory.items.get_mut(&id).unwrap().flags = 1;
+    for run in runs {
+        let e = changes::plan(&run.tool, &run.arguments, &ctx(&f.world.inventory)).expect_err("subtype changed");
+        run.answer(Err(e));
+    }
+    assert_eq!(answered(&answer).unwrap_err().code, ErrorCode::Stale);
+    let (new_hash, _) = snapshot(&mut desk, &f, id);
+    assert_ne!(new_hash, hash);
+    let mut args = edit(id, &hash, &text, "reject-old-snapshot");
+    args["language"] = json!("slua");
+    assert_eq!(
+        save(&mut desk, &mut f, SAVE_SCRIPT, args, saved_ok).unwrap_err().code,
+        ErrorCode::Stale
+    );
 }
 
 #[test]
@@ -737,6 +879,7 @@ fn a_script_s_compile_result_is_reported_apart_from_its_source_save() {
     assert_eq!(r["compiled"], false);
     assert_eq!(r["compile_checked"], true);
     assert_eq!(r["compiler"], "mono");
+    assert_eq!(r["language"], "lsl");
     assert_eq!(r["state"], "done", "the source save is done");
     assert_eq!(r["errors"][0]["line"], 5, "from 1");
     assert_eq!(r["errors"][0]["column"], 14);

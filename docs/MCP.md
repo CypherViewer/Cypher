@@ -26,14 +26,15 @@ On Debian, use the service account and the source tree matching the installed wo
 
 ```sh
 cargo build --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+python3 scripts/prepare-luau.py
 installer=crates/cypher-headless/deploy/install_components.py
-python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant
+python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant --luau-dir target/luau
 ```
 
 Review the preview. If it calls for `--update-shared`, review the other profiles first and add that flag to the install command. The restart logs out the avatar. Check Cypher Web afterwards and sign back in if automatic login is off.
 
 ```sh
-python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant --apply &&
+python3 "$installer" --bin-dir target/debug --profile main --desktop --assistant --luau-dir target/luau --apply &&
 systemctl --user daemon-reload &&
 ~/.local/bin/cypher-restart-viewer main
 ```
@@ -74,7 +75,7 @@ Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {
 | Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_edit`, `build_object_link`, `build_object_unlink`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
 | Contents and next-owner permissions | `object_contents_list`, `object_contents_put`, `object_contents_rename`, `object_contents_remove`, `inventory_permissions_get`, `inventory_next_owner_set`, `build_object_next_owner_set` |
 | Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
-| Offline script compiler | `lsl_compile` |
+| Offline script compilers | `lua_compile`, `lsl_compile` |
 | In-world script testing | `script_debug_poll`, `object_touch`, `object_dialog_list`, `object_dialog_reply`, `object_channel_send`, `script_test_begin`, `script_test_status`, `script_test_stop` |
 | Uploads | `inventory_upload_preview`, `inventory_upload_execute`, `inventory_upload_status`, `inventory_upload_cancel`, `inventory_upload_mesh_preview`, `inventory_upload_mesh_review`, `inventory_snapshot_upload` |
 | Session host | `host_characters`, `host_activate`, `host_background_mode`, `host_open_login`, `host_monitor`, `host_restart`, `host_logout`, `host_stop_managing` |
@@ -97,6 +98,32 @@ These examples use the MCP tool name followed by its JSON arguments. In a client
 | `camera_snapshot` | `{"max_edge":1024,"format":"png"}` |
 | `camera_reset` | `{}` |
 | `viewer_shutdown` | `{}` |
+
+### Sit on a specific object and stand up safely
+
+Use `viewer_status` to verify the login and navigation capability v3. Select a loaded seat by UUID, in the current region and within 64 m. Use a fresh `client_request_id` for each action. Substitute actual IDs for the placeholders below.
+
+1. Call `navigation_control` with `{"action":"sit","object_id":"<seat UUID>","client_request_id":"sit-01"}`.
+2. Poll `navigation_status` until `sitting` is true and the target matches `seat_object_id` or `seat_root_id`. The simulator chooses the seat. A submitted request alone does not confirm the avatar sat down.
+3. Call `navigation_control` with `{"action":"unsit","object_id":"<confirmed seat UUID>","client_request_id":"stand-01"}`. Poll until `sitting` is false.
+
+A targeted `stand` accepts the same guard. A plain `stand` keeps its original untargeted behavior. The viewer checks the confirmed seat or its linkset root immediately before sending the simulator's untargeted stand command. A sibling prim, pending sit, unresolved seat or ground sit cannot satisfy this guard. A simulator-side change after dispatch can still race with the command.
+
+### Compile Lua for Second Life
+
+Use `lua_compile` on the desktop or hosted MCP connection. It compiles SLua source with the standalone Luau compiler. For example, pass `{"source":"local n: number = 42\nreturn n"}` with a JSON newline escape. A successful result includes `compiled` and `artifact_bytes`. Diagnostics use one-based line and column numbers. No code runs, uploads or persists. Grid APIs and simulator acceptance still require a grid compile. The offline source limit is 256 KiB.
+
+For an existing SLua item, use a full, current read and close its editor before saving. Copy and Modify permissions and the viewer's usual restrictions apply.
+
+| Operation | Inventory | Inside a prim |
+|---|---|---|
+| Read | `inventory_content_get` | `object_contents_list`, then `object_script_get` |
+| Review | `inventory_content_preview` | `object_script_preview` |
+| Save and compile | `inventory_save_compile_script` | `object_script_save_compile` |
+
+Check for `language: "slua"` and `editable: true` on the read. For both preview and save, pass `item_id`, the latest `snapshot_hash`, the complete `text` (up to 65,536 UTF-8 bytes) and `"language":"slua"`. The optional `compiler` must be `"luau"`. Also pass `object_id` for a prim. Supply a fresh `client_request_id` for each save. For an object script, choose `running` deliberately. The default is stopped and recompiling resets script state. The Experience association is preserved.
+
+Check `source_saved`, `compile_checked`, `compiled` and `errors` separately. A failed compile can still have replaced the source. Read again after an uncertain outcome. LSL defaults to Mono and uses `lsl_compile` for offline checks. These tools preserve the existing source language.
 
 ### Build, deploy and test an object
 

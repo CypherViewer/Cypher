@@ -1,6 +1,5 @@
-//! A real offline LSL compiler shared by the sidecar and demo viewer.
-//! The compiler is the separately built, pinned Second Life Tailslide CLI.
-//! It only receives local source bytes and cannot run a compiled script.
+//! Pinned Tailslide and Luau compilers shared by the sidecar and demo viewer.
+//! Only the compiler receives source. The bytecode is checked, never executed.
 
 use crate::{ErrorCode, ToolError};
 use serde_json::{Value, json};
@@ -19,6 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Target {
     Mono,
     Lso,
+    Luau,
 }
 
 impl Target {
@@ -26,6 +26,7 @@ impl Target {
         match self {
             Self::Mono => "mono",
             Self::Lso => "lso",
+            Self::Luau => "luau",
         }
     }
 
@@ -33,6 +34,7 @@ impl Target {
         match self {
             Self::Mono => "--mono-compile",
             Self::Lso => "--lso-compile",
+            Self::Luau => "--binary",
         }
     }
 }
@@ -52,10 +54,16 @@ fn failure(message: impl Into<String>) -> ToolError {
 
 /// Installed releases carry the compiler beside the viewer and the sidecar.
 /// Cargo's target/debug and target/release can also use target/tailslide.
-fn compiler_path() -> Result<PathBuf, ToolError> {
+fn compiler_path(target: Target) -> Result<PathBuf, ToolError> {
     let exe = std::env::current_exe().map_err(|_| failure("cannot locate Cypher's executable"))?;
     let parent = exe.parent().ok_or_else(|| failure("cannot locate Cypher's installation"))?;
-    let name = if cfg!(windows) { "tailslide.exe" } else { "tailslide" };
+    let lua = target == Target::Luau;
+    let name = match (lua, cfg!(windows)) {
+        (true, true) => "luau-compile.exe",
+        (true, false) => "luau-compile",
+        (false, true) => "tailslide.exe",
+        (false, false) => "tailslide",
+    };
     let installed = parent.join(name);
     if installed.is_file() {
         return Ok(installed);
@@ -63,10 +71,16 @@ fn compiler_path() -> Result<PathBuf, ToolError> {
     if matches!(parent.file_name().and_then(|name| name.to_str()), Some("debug" | "release"))
         && let Some(root) = parent.parent()
     {
-        let built = root.join("tailslide").join(name);
+        let built = root.join(if lua { "luau" } else { "tailslide" }).join(name);
         if built.is_file() {
             return Ok(built);
         }
+    }
+    if lua {
+        return Err(ToolError::new(
+            ErrorCode::Unavailable,
+            "The Luau compiler is missing. Reinstall Cypher with MCP or run scripts/prepare-luau.py.",
+        ));
     }
     Err(ToolError::new(
         ErrorCode::Unavailable,
@@ -77,27 +91,28 @@ fn compiler_path() -> Result<PathBuf, ToolError> {
 /// A build without the external compiler is possible for developers, but is
 /// never reported as a successful local compile.
 pub fn available() -> bool {
-    compiler_path().is_ok()
+    compiler_path(Target::Mono).is_ok()
 }
 
 pub fn compile(source: &str, target: Target) -> Result<CompileResult, ToolError> {
     validate_source(source)?;
-    compile_with(&compiler_path()?, source, target)
+    compile_with(&compiler_path(target)?, source, target)
 }
 
 fn validate_source(source: &str) -> Result<(), ToolError> {
     if source.len() > MAX_SOURCE_BYTES {
-        return Err(ToolError::new(ErrorCode::TooLarge, "LSL source exceeds 256 KiB"));
+        return Err(ToolError::new(ErrorCode::TooLarge, "Script source exceeds 256 KiB"));
     }
     if source.contains('\0') {
-        return Err(ToolError::new(ErrorCode::InvalidArguments, "LSL source contains a NUL byte"));
+        return Err(ToolError::new(ErrorCode::InvalidArguments, "Script source contains a NUL byte"));
     }
     Ok(())
 }
 
 fn compile_with(compiler: &Path, source: &str, target: Target) -> Result<CompileResult, ToolError> {
     let scratch = tempfile::tempdir().map_err(|e| failure(format!("cannot create compiler workspace: {e}")))?;
-    let src = scratch.path().join("source.lsl");
+    let lua = target == Target::Luau;
+    let src = scratch.path().join(if lua { "source.luau" } else { "source.lsl" });
     let artifact = scratch.path().join("compiled.bin");
     let diagnostics = scratch.path().join("diagnostics.txt");
     fs::write(&src, source.as_bytes()).map_err(|e| failure(format!("cannot write compiler source: {e}")))?;
@@ -105,18 +120,21 @@ fn compile_with(compiler: &Path, source: &str, target: Target) -> Result<Compile
     let mut command = Command::new(compiler);
     // Relative ASCII paths work even on Windows installations whose temporary
     // directory contains Unicode. No argument is interpreted by a shell.
-    command
-        .current_dir(scratch.path())
-        .args(["--lint", target.flag(), "compiled.bin", "source.lsl"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(stderr));
+    command.current_dir(scratch.path()).stdin(Stdio::null()).stderr(Stdio::from(stderr));
+    if lua {
+        let output = File::create(&artifact).map_err(|_| failure("cannot prepare Luau bytecode"))?;
+        command.args([target.flag(), "source.luau"]).stdout(Stdio::from(output));
+    } else {
+        command
+            .args(["--lint", target.flag(), "compiled.bin", "source.lsl"])
+            .stdout(Stdio::null());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = command.spawn().map_err(|e| failure(format!("cannot launch Tailslide: {e}")))?;
+    let mut child = command.spawn().map_err(|e| failure(format!("cannot launch compiler: {e}")))?;
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -125,34 +143,42 @@ fn compile_with(compiler: &Path, source: &str, target: Target) -> Result<Compile
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(ToolError::new(ErrorCode::Timeout, "Tailslide compilation exceeded 10 seconds"));
+                return Err(ToolError::new(ErrorCode::Timeout, "Script compilation exceeded 10 seconds"));
             }
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(failure(format!("cannot wait for Tailslide: {e}")));
+                return Err(failure(format!("cannot wait for compiler: {e}")));
             }
         }
     };
     let mut report = Vec::new();
     File::open(&diagnostics)
         .and_then(|file| file.take(MAX_DIAGNOSTICS as u64 + 1).read_to_end(&mut report))
-        .map_err(|e| failure(format!("cannot read Tailslide diagnostics: {e}")))?;
+        .map_err(|e| failure(format!("cannot read compiler diagnostics: {e}")))?;
     if report.len() > MAX_DIAGNOSTICS {
-        return Err(ToolError::new(ErrorCode::TooLarge, "Tailslide diagnostics exceeded 128 KiB"));
+        return Err(ToolError::new(ErrorCode::TooLarge, "Compiler diagnostics exceeded 128 KiB"));
     }
     let report = String::from_utf8_lossy(&report);
-    let (errors, warnings, diagnostics) = parse_report(&report)?;
+    let (errors, warnings, diagnostics) = if lua {
+        let lines = luau_diagnostics(&report)?;
+        if !(status.success() && lines.is_empty() || status.code() == Some(1) && !lines.is_empty()) {
+            return Err(failure("Unexpected Luau compiler result"));
+        }
+        (lines.len(), 0, lines)
+    } else {
+        parse_report(&report)?
+    };
     let artifact_bytes = if errors == 0 && status.success() {
-        let metadata = fs::metadata(&artifact).map_err(|e| failure(format!("Tailslide emitted no artifact: {e}")))?;
+        let metadata = fs::metadata(&artifact).map_err(|e| failure(format!("Compiler emitted no artifact: {e}")))?;
         if metadata.len() == 0 {
-            return Err(failure("Tailslide emitted an empty artifact"));
+            return Err(failure("Compiler emitted an empty artifact"));
         }
         Some(metadata.len())
     } else if errors > 0 && status.code().is_some() {
         None
     } else {
-        return Err(failure(format!("Tailslide failed unexpectedly: {status}")));
+        return Err(failure(format!("Compiler failed unexpectedly: {status}")));
     };
     Ok(CompileResult {
         compiled: artifact_bytes.is_some(),
@@ -161,6 +187,42 @@ fn compile_with(compiler: &Path, source: &str, target: Target) -> Result<Compile
         diagnostics,
         artifact_bytes,
     })
+}
+
+// Preserve the compiler’s one-based locations in the same form that the
+// demo editor and its script-save receipts already translate to grid errors.
+fn luau_diagnostics(report: &str) -> Result<Vec<String>, ToolError> {
+    report
+        .lines()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            let line = s.strip_prefix("./").unwrap_or(s);
+            let detail = line
+                .strip_prefix("source.luau(")
+                .filter(|s| s.contains("): "))
+                .ok_or_else(|| failure("Unexpected Luau diagnostics"))?;
+            Ok(format!("ERROR:: ({detail}"))
+        })
+        .collect()
+}
+
+pub fn lua_schema() -> Value {
+    json!({"type":"object","properties":{"source":{"type":"string","maxLength":MAX_SOURCE_BYTES,"description":"Complete SLua/Luau source, at most 256 KiB of UTF-8."}},"required":["source"],"additionalProperties":false})
+}
+
+pub fn lua_check(arguments: Value) -> Result<Value, ToolError> {
+    let source = arguments
+        .as_object()
+        .filter(|v| v.len() == 1)
+        .and_then(|v| v.get("source"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| ToolError::new(ErrorCode::InvalidArguments, "lua_compile requires only a source string"))?;
+    let result = compile(source, Target::Luau)?;
+    Ok(
+        json!({"compiler":"luau-compile","target":"luau","compiled":result.compiled,"errors":result.errors,
+        "warnings":result.warnings,"diagnostics":result.diagnostics,"artifact_bytes":result.artifact_bytes,
+        "grid_verified":false,"runtime_tested":false}),
+    )
 }
 
 fn parse_report(report: &str) -> Result<(usize, usize, Vec<String>), ToolError> {
@@ -226,6 +288,17 @@ pub fn check(arguments: Value) -> Result<Value, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lua_compiler_rejects_options_and_keeps_positions() {
+        assert!(lua_check(json!({"source":"return 1","path":"a"})).is_err());
+        assert!(lua_check(json!({"source":"a\0b"})).is_err());
+        assert!(luau_diagnostics("compiler crashed").is_err());
+        assert_eq!(
+            luau_diagnostics("./source.luau(2,9): SyntaxError: missing end\r\n").unwrap(),
+            ["ERROR:: (2,9): SyntaxError: missing end"]
+        );
+    }
 
     #[test]
     fn parse_upstream_report() {

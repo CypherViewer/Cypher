@@ -32,6 +32,11 @@ def options(argv):
     parser.add_argument(
         "--bin-dir", type=Path, default=DEPLOY, help="trusted prebuilt Linux binaries"
     )
+    parser.add_argument(
+        "--luau-dir",
+        type=Path,
+        help="include the offline compiler prepared by scripts/prepare-luau.py",
+    )
     viewer = parser.add_mutually_exclusive_group()
     viewer.add_argument("--desktop", action="store_true", help="host the full viewer")
     viewer.add_argument(
@@ -57,6 +62,8 @@ def options(argv):
         parser.error("choose a component to change")
     if args.worker and args.assistant:
         parser.error("hosted MCP requires a desktop profile")
+    if args.luau_dir and not args.assistant:
+        parser.error("--luau-dir requires --assistant")
     return args
 
 
@@ -75,8 +82,10 @@ def plan(home, args):
     assistant = drop / "assistant.conf"
     changes = []
 
+    notices = home / ".local/share/cypher-luau"
+
     def add(dest, source):
-        shared = dest.parent == binary
+        shared = dest.parent in (binary, notices)
         if dest.is_symlink() or (dest.exists() and not dest.is_file()):
             raise ValueError(f"refusing non-regular destination {dest}")
         if source is not None and (not source.is_file() or not source.stat().st_size):
@@ -85,7 +94,11 @@ def plan(home, args):
             if (
                 source
                 and filecmp.cmp(source, dest, shallow=False)
-                and (not shared or os.name != "posix" or os.access(dest, os.X_OK))
+                and (
+                    dest.parent != binary
+                    or os.name != "posix"
+                    or os.access(dest, os.X_OK)
+                )
             ):
                 return
             if not shared and not filecmp.cmp(DEPLOY / dest.name, dest, shallow=False):
@@ -132,6 +145,14 @@ def plan(home, args):
     if args.assistant:
         add(binary / "cypher-mcp", args.bin_dir / "cypher-mcp")
         add(binary / "cypher-host-mcp", DEPLOY / "cypher-host-mcp")
+        if args.luau_dir:
+            if notices.is_symlink():
+                raise ValueError("expected a dedicated Luau notices directory")
+            for name in ("LICENSE.txt", "lua_LICENSE.txt"):
+                add(
+                    notices / name, DEPLOY.parents[2] / "packaging/licenses/luau" / name
+                )
+            add(binary / "luau-compile", args.luau_dir / "luau-compile")
     if args.disable_assistant:
         add(assistant, None)
     if args.desktop or args.worker:
@@ -158,7 +179,9 @@ def apply(changes):
                 os.link(dest, old)
             if change.source:
                 shutil.copyfile(change.source, new)
-                new.chmod(0o700 if change.shared else 0o600)
+                new.chmod(
+                    0o700 if change.shared and dest.parent.name == "bin" else 0o600
+                )
             staged.append((dest, old, new))
         done = []
         try:

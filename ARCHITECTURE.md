@@ -4301,6 +4301,13 @@ constructor and adds presentation data for Inventory and fresh execution checks.
 
 ### Multi-viewer MCP routing
 
+The offline MCP compilers and demo script editor share
+`folderstorm-mcp-bridge/src/tailslide.rs`. The sidecar sends source to
+Tailslide for LSL and the pinned Luau compiler for SLua. The separate
+compiler process runs in a temporary folder and discards the generated
+bytecode. For existing grid scripts the viewer checks the source language
+at read and save, then sends the matching target to the simulator.
+
 `folderstorm-mcp/src/connect.rs` routes viewer calls. A concurrent dispatch
 prepares a separate login-bound connection for each target, leaving the
 interactive selection unchanged. `folderstorm-mcp-bridge/src/protocol/distribution.rs`

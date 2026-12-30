@@ -1049,15 +1049,95 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
     out["pitch_degrees"] = json!(world.agent.pitch.to_degrees());
     out["flying"] = json!(world.agent.flying);
     out["sitting"] = json!(world.agent.is_sitting());
+    let seat = current_seat(world);
+    out["seat_object_id"] = json!(seat.map(|(prim, _)| prim));
+    out["seat_root_id"] = json!(seat.map(|(_, root)| root));
     out["can_take_off"] = json!(world.agent.flying || crate::autopilot::can_takeoff(world));
     out["native_movement"] = json!(cx.nav.native.pilot && !ours);
     Ok(out)
 }
+/// Match the avatar's confirmed parent, never a pending SitResponse or a
+/// nearby selection. As in the context menu, the root represents its
+/// linkset. A different child is not the seat. Reject incomplete links,
+/// attachments and samples held by photo mode.
+fn current_seat(world: &World) -> Option<(Uuid, Uuid)> {
+    if !world.agent.seated || world.agent.ground_sit || world.teleporting || world.objects.holds_poses() {
+        return None;
+    }
+    let objects = &world.objects;
+    let avatar = objects.get(objects.index_of_uuid(&world.agent_id)?)?;
+    if !avatar.is_avatar() || Some(avatar.key.region) != world.main_region {
+        return None;
+    }
+    let parent = objects.parent_of(avatar)?;
+    let (root, false) = crate::build::contents_drop::linkset(world, parent)? else {
+        return None;
+    };
+    let prim = objects.get(parent)?;
+    let root = objects.get(root)?;
+    if [prim, root]
+        .iter()
+        .any(|o| o.full_id.is_nil() || o.pcode != aurora_prim::params::LL_PCODE_VOLUME || o.key.region != avatar.key.region)
+    {
+        return None;
+    }
+    Some((prim.full_id, root.full_id))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SeatControl {
+    Sit(Uuid),
+    Stand(Option<Uuid>),
+}
+
+impl SeatControl {
+    /// Re-evaluate the guard when dispatching. STAND_UP has no target on
+    /// the wire, so the last viewer-side observation must still match.
+    pub fn command(self, world: &World) -> Result<aurora_net::NetCommand, ToolError> {
+        use aurora_net::NetCommand;
+        if world.teleporting || world.main_region.is_none() {
+            return Err(err(ErrorCode::NotReady, "wait for the region to load"));
+        }
+        if self != Self::Stand(None) && (world.frozen || world.objects.holds_poses()) {
+            return Err(not_allowed("cannot target a seat while frozen"));
+        }
+        match self {
+            Self::Sit(target) => {
+                let idx = world
+                    .objects
+                    .index_of_uuid(&target)
+                    .ok_or_else(|| err(ErrorCode::NotFound, "seat not in view"))?;
+                let seat = world.objects.get(idx).ok_or_else(|| err(ErrorCode::NotFound, "seat unavailable"))?;
+                if Some(seat.key.region) != world.main_region
+                    || seat.pcode != aurora_prim::params::LL_PCODE_VOLUME
+                    || !matches!(crate::build::contents_drop::linkset(world, idx), Some((_, false)))
+                    || !crate::scene::Scene::object_transform_unshifted(world, idx, Instant::now())
+                        .is_some_and(|(p, _, _)| p.distance(world.agent.position) <= MOVE_DISTANCE_MAX as f32)
+                {
+                    return Err(not_allowed("expected an in-region seat within 64 metres"));
+                }
+                Ok(NetCommand::RequestSit {
+                    handle: seat.key.region,
+                    target,
+                    offset: Vec3::ZERO,
+                })
+            }
+            Self::Stand(target) => {
+                if let Some(id) = target
+                    && !current_seat(world).is_some_and(|(prim, root)| id == prim || id == root)
+                {
+                    return Err(not_allowed("object_id does not match the confirmed seat or its linkset root"));
+                }
+                Ok(NetCommand::OneShotControl(aurora_net::control::STAND_UP))
+            }
+        }
+    }
+}
+
 /// Commands submitted through the viewer's ordinary input and network paths.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Control {
-    Sit(u64, Uuid),
-    Stand,
+    Seat(SeatControl),
     Face(f32, Option<f32>),
     Mouselook(bool),
     Fire,
@@ -1155,27 +1235,17 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             }
         }
         _ => match args["action"].as_str() {
-            Some("sit") => {
+            Some(action @ ("sit" | "stand" | "unsit")) => {
                 known(args, &["action", "object_id"])?;
-                let object = id(args, "object_id")?;
-                let idx = world
-                    .objects
-                    .index_of_uuid(&object)
-                    .ok_or_else(|| err(ErrorCode::NotFound, "seat not in view"))?;
-                let seat = world.objects.get(idx).ok_or_else(|| err(ErrorCode::NotFound, "seat unavailable"))?;
-                if Some(seat.key.region) != world.main_region
-                    || seat.pcode != aurora_prim::params::LL_PCODE_VOLUME
-                    || !matches!(crate::build::contents_drop::linkset(world, idx), Some((_, false)))
-                    || !crate::scene::Scene::object_transform_unshifted(world, idx, Instant::now())
-                        .is_some_and(|(p, _, _)| p.distance(world.agent.position) <= MOVE_DISTANCE_MAX as f32)
-                {
-                    return Err(not_allowed("expected an in-region seat within 64 metres"));
+                let seat = match action {
+                    "sit" => SeatControl::Sit(id(args, "object_id")?),
+                    "stand" if args.get("object_id").is_none() => SeatControl::Stand(None),
+                    _ => SeatControl::Stand(Some(id(args, "object_id")?)),
+                };
+                if !world.rlva_allows_command(&seat.command(world)?, Uuid::nil()) {
+                    return Err(not_allowed("seat control restricted"));
                 }
-                Control::Sit(seat.key.region, object)
-            }
-            Some("stand") => {
-                known(args, &["action"])?;
-                Control::Stand
+                Control::Seat(seat)
             }
             Some("face") => {
                 known(args, &["action", "yaw_degrees", "pitch_degrees"])?;
@@ -1208,7 +1278,13 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
     if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire) && super::camera::rlva_locked(&world.rlva) {
         return Err(not_allowed("camera restricted"));
     }
-    Ok(planned(Work::Control(action), tool.to_owned(), json!({"submitted":true})))
+    let summary = match &action {
+        Control::Seat(SeatControl::Sit(id)) => format!("Sit on object {id}"),
+        Control::Seat(SeatControl::Stand(Some(id))) => format!("Stand up from object {id}"),
+        Control::Seat(SeatControl::Stand(None)) => "Stand up".to_owned(),
+        _ => tool.to_owned(),
+    };
+    Ok(planned(Work::Control(action), summary, json!({"submitted":true})))
 }
 
 fn millis(time: std::time::SystemTime) -> u64 {

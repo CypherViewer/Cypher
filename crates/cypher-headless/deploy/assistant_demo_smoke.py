@@ -9,6 +9,8 @@ from threading import Timer
 
 from assistant_face_smoke import check_face
 from desktop_smoke import request, status
+from seat_smoke import check_seat
+from slua_inventory_smoke import check_inventory
 
 # Keep this explicit so a new advertised window needs a matching browser
 # destination and a regression check before it can pass this exercise.
@@ -195,7 +197,12 @@ def smoke(process):
             apply(after, before)
     assert viewer("graphics")["result"]["values"][key] == before[key]
     assert tool("viewer_status")["viewer_session"] == session["viewer_session"]
+    assert tool("lua_compile", source="local a: number = 1")["compiled"]
+    assert not tool("lua_compile", source="local a = )")["compiled"]
     check_face(tool, status, instance, session["viewer_session"])
+    check_seat(tool)
+    if os.environ.get("AURORA_DEMO_SCRIPTS") == "mcp-lua":
+        check_inventory(tool)
     print(
         f"PASS {len(names)} hosted tools, {len(WINDOWS)} mapped and claimed windows, {sum(len(s['values']) for s in initial.values())} settings, demo edit and restore"
     )
@@ -211,7 +218,7 @@ if __name__ == "__main__":
         stdout=subprocess.PIPE,
         text=True,
     ) as proc:
-        timer = Timer(100, proc.kill)
+        timer = Timer(160, proc.kill)
         timer.start()
         try:
             smoke(proc)

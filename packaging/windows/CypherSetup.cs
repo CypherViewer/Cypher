@@ -98,7 +98,7 @@ internal static class CypherSetup
                 Font = new Font(dialog.Font.FontFamily, 15, FontStyle.Bold), Margin = new Padding(3, 0, 3, 14) };
             var desktop = new CheckBox { Text = existing ? "Update Cypher Viewer on this PC" : "Install Cypher Viewer on this PC",
                 Checked = existing || previous == null, AutoSize = true };
-            var mcp = new CheckBox { Text = "Include local AI tools (MCP) and the LSL compiler",
+            var mcp = new CheckBox { Text = "Include local AI tools (MCP) and LSL and Lua compilers",
                 Checked = !existing || hasMcp, AutoSize = true, Margin = new Padding(24, 6, 3, 3) };
             var register = new CheckBox { Text = "Register Cypher with Codex", AutoSize = true,
                 Checked = !existing, Margin = new Padding(45, 6, 3, 3) };
