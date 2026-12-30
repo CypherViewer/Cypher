@@ -676,6 +676,36 @@ with sync_playwright() as pw:
     page.click("#window-camera [data-float=close]")
     canvas.focus()
     old = len(actions)
+    # Hold the ordered Stop longer than the viewer's double-tap window.
+    stops = []
+
+    def slow_stop(route):
+        if route.request.post_data_json["op"] == "stop" and not stops:
+            stops.append(route)
+        else:
+            route.fallback()
+
+    page.route("**/api/action", slow_stop)
+    # Dispatch in one task to keep both edges ahead of the first response.
+    canvas.evaluate("""el => {
+      for (const type of ["keydown", "keyup", "keydown"])
+        el.dispatchEvent(new KeyboardEvent(type, {code:"ArrowUp", key:"ArrowUp"}));
+    }""")
+    page.wait_for_timeout(350)
+    assert len(stops) == 1
+    assert not any(v["op"] == "motion" for v in actions[old:])
+    stops[0].fulfill(json={})
+    page.unroute("**/api/action", slow_stop)
+    page.wait_for_timeout(550)
+    page.keyboard.up("ArrowUp")
+    page.wait_for_timeout(200)
+    pulses = [v for v in actions[old:] if v["op"] == "motion"]
+    assert len(pulses) >= 2, pulses
+    assert pulses[0]["tap"][0] == "forward" and 0 <= pulses[0]["tap"][1] < 250, pulses
+    assert all("tap" not in pulse for pulse in pulses[1:]), pulses
+    assert [v["op"] for v in actions[old:] if v["op"] in ("motion", "stop")][-1] == "stop"
+    print("PASS: queued double tap survives a skipped first pulse and is not renewed")
+    old = len(actions)
     for code in ["ArrowUp", "a", "PageUp"]:
         page.keyboard.down(code)
         page.wait_for_timeout(90)

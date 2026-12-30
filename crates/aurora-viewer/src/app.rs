@@ -930,6 +930,8 @@ pub struct App {
     /// Last walk-key press (for double-tap running) and the active temporary run.
     last_tap: Option<(u8, Instant)>,
     temp_run: Option<u8>,
+    // Separate lease so local key releases cannot cancel a web double tap.
+    host_running: bool,
     /// @temprun as of the last RLVa update, to catch its changes.
     rlva_temprun: bool,
     /// @edit as of the last RLVa update, to close the build tools as it comes.
@@ -2769,6 +2771,7 @@ impl App {
             cursor_pos: (0.0, 0.0),
             last_tap: None,
             temp_run: None,
+            host_running: false,
             rlva_temprun: false,
             rlva_edit: false,
             always_run: false,
@@ -6725,7 +6728,7 @@ impl App {
         let still_held = self.down.iter().any(|k| self.run_group(k) == Some(group)) || (group == 0 && self.mouse_walks());
         if !still_held {
             self.temp_run = None;
-            if !self.always_run && !self.joystick.running {
+            if !self.walk_run() {
                 self.send(NetCommand::SetAlwaysRun(false));
             }
         }
@@ -11303,7 +11306,28 @@ impl App {
     }
 
     fn update_move_input(&mut self, typing: bool, dt: f32) {
-        if (self.avatar_studio.active && !self.viewfinder_on()) || self.studio_transition.busy() {
+        let blocked = (self.avatar_studio.active && !self.viewfinder_on()) || self.studio_transition.busy();
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let web_axes = {
+            let allowed = !blocked && self.in_world() && !self.world.rlva.has("temprun");
+            let (axes, running) = self.hosted.as_mut().map_or(([0; 4], false), |host| {
+                host.movement_input(
+                    self.settings.arrows_strafe,
+                    self.mouse_mode == MouseMode::Steer,
+                    allowed,
+                    Duration::from_secs_f32(NUDGE_TIME),
+                )
+            });
+            if self.host_running != running {
+                let previous = self.walk_run();
+                self.host_running = running;
+                if previous != self.walk_run() {
+                    self.send(NetCommand::SetAlwaysRun(self.walk_run()));
+                }
+            }
+            axes
+        };
+        if blocked {
             self.input = MoveInput::default();
             return;
         }
@@ -11366,19 +11390,21 @@ impl App {
         // Web key levels join the same camera reset, walking, steering,
         // sitting and crouch path as the desktop keys (including expiry).
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
-        if let Some([forward, side, up, turn]) = self.hosted.as_ref().and_then(cypher_headless::Hosted::motion) {
+        {
+            let [forward, side, up, turn] = web_axes;
             i.forward |= forward > 0;
             i.back |= forward < 0;
-            i.strafe_left |= side > 0 || (turn > 0 && self.settings.arrows_strafe);
-            i.strafe_right |= side < 0 || (turn < 0 && self.settings.arrows_strafe);
-            i.turn_left |= turn > 0 && !self.settings.arrows_strafe;
-            i.turn_right |= turn < 0 && !self.settings.arrows_strafe;
+            i.strafe_left |= side > 0;
+            i.strafe_right |= side < 0;
+            i.turn_left |= turn > 0;
+            i.turn_right |= turn < 0;
             i.up |= up > 0;
             i.down |= up < 0;
         }
         // Route only the keyboard. Controls, the joystick and mouse steering
         // still send their own movement, even when they share a held direction.
-        let temp_run = (self.temp_run.is_some() || self.joystick.running || self.game_control.running) && !self.world.rlva.has("temprun");
+        let temp_run = (self.temp_run.is_some() || self.host_running || self.joystick.running || self.game_control.running)
+            && !self.world.rlva.has("temprun");
         let seated_camera = SeatedView {
             sitting: self.world.agent.is_sitting(),
             in_world: self.in_world(),

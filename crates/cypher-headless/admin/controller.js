@@ -263,6 +263,7 @@ function createController(command, notice) {
       if (changed || !previous.has(name)) attach(name, true);
     if (scope && state) {
       flight.textContent = state.flying ? "Land" : "Fly";
+      flight.classList.toggle("takeoff", !state.flying);
       flight.disabled = !state.flying && state.can_fly === false;
       flight.title = flight.disabled ? "Flight unavailable here" : "";
       travelStatus.textContent = state.travel || "";

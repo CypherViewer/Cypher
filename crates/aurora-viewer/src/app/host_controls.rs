@@ -284,6 +284,7 @@ impl App {
             json!({"pose":pose,"roll":self.camera.roll,"distance":direction.length(),"preset":self.settings.camera.preset,
             "pointers":pointers,"plateExtent":self.demo.then(||self.hosted_plate_extent()).flatten(),"plate":self.demo.then(||self.hosted_plate(true)).flatten(),
             "otherPlate":self.demo.then(||self.hosted_plate(false)).flatten(),
+            "movement":self.demo.then(||json!({"always":self.always_run,"temporary":self.host_running,"running":self.running()})),
             "hoveredPlate":self.demo.then(|| self.plate_hover == Some(self.world.agent_id)),
             "cursorAt":self.host_hover,"worldCursor":self.hosted_cursor(),"holding":self.hosted_holding().is_some(),
             "focused":!self.camera.focus_on_avatar(),"mouselook":self.camera.mouselook()}),

@@ -6408,7 +6408,8 @@ building rules and wait for topology or surface confirmation.
 `app/host_panels/inventory.rs` displays a personal inventory picker
 with an expiring handoff to inventory actions.
 `app/host_panels.rs` isolates native floating windows in separate egui
-contexts. `admin/panels.js` paints their clipped meshes and managed atlas
+contexts. The Move tray embeds the mode row from `ui/controls.rs` and routes
+it through the desktop control actions. `admin/panels.js` paints the clipped meshes and managed atlas
 updates, dispatching only scoped widget input. `host_viewer.rs` backs
 `admin/viewer-actions.js`, including per-session rendering visibility.
 The application modules `host_avatar`, `host_build`, `host_director`,
@@ -6428,6 +6429,10 @@ The on-demand `admin/render.py` service encodes frames for authenticated
 requests from `admin/stream.js`. Stopping it leaves the avatar online.
 The browser holds no grid login or asset access. `admin/viewport.js` handles
 picking, camera and expiring movement plus the optional local WebGL preview.
+For double taps the browser measures the interval between presses before
+queueing requests. `hosted.rs` binds a temporary run to one direction on
+the current movement lease. The viewer supplies its native timing threshold,
+steering mode and restrictions. Always Run stays with the viewer session.
 `admin/graphics.js` selects local device quality and runs the WebGPU preview.
 `deploy/browser_smoke.py` and `deploy/controller_smoke.py` use simulated data.
 `crates/cypher-headless/portable/` contains the optional

@@ -1090,8 +1090,8 @@ const specs = {
   ],
   move: [
     "Movement",
-    ["drive", "movement"],
-    [376, 274, 300, 155, "center", undefined, true, "walk"],
+    ["panel-move", "drive", "movement"],
+    [376, 310, 300, 191, "center", undefined, true, "walk"],
   ],
   camera: [
     "Camera",
@@ -1486,6 +1486,7 @@ function render(state) {
     attached ? selected + "/" + s.instance : "",
     attached ? current : null,
   );
+  $("panel-move").hidden = !(attached && s.desktop);
   nativePanels.update(
     activeTools,
     attached && s.desktop ? selected + "/" + s.instance : "",

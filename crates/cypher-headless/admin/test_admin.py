@@ -173,6 +173,14 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(self.calls, ["camera", "camera", "status"])
 
+    async def test_motion_preserves_browser_press_interval(self):
+        self.worker.update(phase="in_world", camera_input=True, desktop=True)
+        self.fleet.status["main"] = self.worker
+        press = dict(instance="initial", input=[0, 1, 0, 0], shifted=True, tap=["left", 121.5])
+        with patch.object(server, "command", return_value={}) as command:
+            await self.fleet.action("main", "motion", press)
+            command.assert_awaited_once_with("main", "motion", press)
+
     async def test_input_does_not_wait_for_inventory(self):
         self.worker.update(phase="in_world", camera_input=True, desktop=True)
         self.fleet.status["main"] = self.worker

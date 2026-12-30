@@ -855,16 +855,44 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
       180;
     return [Math.round(Math.cos(angle)), Math.round(Math.sin(angle)), 0, 0];
   }
+  // Measure press edges before the ordered request queue. The first tap
+  // may already be up when a slow request completes. Renewals are levels.
+  let lastTap = null;
+  function pressMotion(code, value) {
+    const { action, chord } = value;
+    const lateral = action === "left" || action === "right";
+    const eligible =
+      !lateral ||
+      gesture?.walk ||
+      Boolean(chord.shiftKey) !== hostSetting("arrows_strafe");
+    let tap;
+    if (
+      nativeInput() &&
+      eligible &&
+      !motion.has(code) &&
+      ["forward", "back", "left", "right"].includes(action)
+    ) {
+      const now = performance.now();
+      if (lastTap?.action === action)
+        tap = [action, now - lastTap.at];
+      lastTap = { action, at: now };
+    }
+    motion.set(code, value);
+    keyboardMotion(tap);
+  }
   function mouseChord(active) {
     if (active === motion.has(chordKey)) return;
     if (active && gesture && current?.status?.camera_surface)
       queue({ action: "pointer_chord", token: gesture.token, active: true });
-    if (active) motion.set(chordKey, { action: "forward", chord: {} });
-    else motion.delete(chordKey);
+    if (active) return pressMotion(chordKey, { action: "forward", chord: {} });
+    motion.delete(chordKey);
     keyboardMotion();
   }
   function release(force = false, keepKeys = false) {
-    if (!keepKeys) motion.clear();
+    if (!keepKeys) {
+      motion.clear();
+      lastTap = null;
+    }
     const scope = key;
     if (!scope || (!held && !force)) return;
     clearTimeout(renewal);
@@ -880,7 +908,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
         if (key === scope) picked.textContent = e.message;
       });
   }
-  function drive(action, source, direction) {
+  function drive(action, source, direction, tap) {
     if (!key) return;
     if (action === "stop") {
       release(true);
@@ -896,7 +924,13 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
     } else release(false, source === motion);
     const scope = key,
       id = generation,
-      press = { source, action, input };
+      press = {
+        source,
+        action,
+        input,
+        shifted: source === motion && Boolean(input?.[1]),
+        tap: tap ?? (held?.source === source ? held.tap : undefined),
+      };
     held = press;
     document
       .querySelector('[data-drive="' + action + '"]')
@@ -906,7 +940,13 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
         .then(async () => {
           if (id !== generation || held !== press || document.hidden) return;
           if (press.input) {
-            await send("motion", { input: press.input }, scope);
+            const args = {
+              input: press.input,
+              shifted: press.shifted,
+              tap: press.tap,
+            };
+            press.tap = undefined;
+            await send("motion", args, scope);
             if (held === press) renewal = setTimeout(pulse, 220);
             return;
           }
@@ -958,7 +998,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
   }
   // Combine the current movement directions. Releasing one side of a
   // diagonal resumes the other, without waiting for keyboard auto-repeat.
-  function keyboardMotion() {
+  function keyboardMotion(tap) {
     const active = new Set(Array.from(motion.values(), (v) => v.action));
     const vertical = [...active]
       .reverse()
@@ -968,7 +1008,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
       if (!input.some(Boolean)) {
         if (held?.source === motion) release(false, true);
       } else {
-        drive(vertical || [...active][0], motion);
+        drive(vertical || [...active][0], motion, undefined, tap);
         for (const b of document.querySelectorAll("[data-drive]"))
           b.classList.toggle("active", active.has(b.dataset.drive));
       }
@@ -1283,8 +1323,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
         endCameraKeys();
         release(true);
       } else if (snapshot) {
-        motion.set(e.code, binding(e, action));
-        keyboardMotion();
+        pressMotion(e.code, binding(e, action));
       }
     }
   };
@@ -1322,6 +1361,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
       keyboardMotion();
   };
   canvas.onblur = () => {
+    lastTap = null;
     endCameraKeys();
     leaveMouselook();
     if (motion.size || held?.source === motion) release();
@@ -2604,6 +2644,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
   // only keys that originated in that field, never a later canvas press.
   attach.chatArrow = (e) => {
     if (!e) {
+      lastTap = null;
       let changed = false;
       for (const code of motion.keys())
         if (code.startsWith("chat:")) changed = motion.delete(code) || changed;
@@ -2641,8 +2682,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
     const action = window.cypherMovementKey?.(e.code, e);
     if (!action || action === "stop") return false;
     if (!e.repeat && !motion.has(code)) {
-      motion.set(code, binding(e, action));
-      keyboardMotion();
+      pressMotion(code, binding(e, action));
     }
     return true;
   };

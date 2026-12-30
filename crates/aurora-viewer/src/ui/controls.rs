@@ -1430,7 +1430,7 @@ fn pad_opposes(a: Action, b: Action) -> bool {
 }
 
 /// Walk, run, fly (floater_moveview.xml's mode buttons).
-fn modes(ui: &mut egui::Ui, p: &Palette, view: &View, out: &mut Output) {
+pub(crate) fn modes(ui: &mut egui::Ui, p: &Palette, view: &View, out: &mut Output) {
     let mut mode = if view.flying {
         2
     } else if view.always_run {

@@ -44,7 +44,7 @@ def capture(instance, size, yaw, display_height=None, fps=0):
     )
 
 
-def check(*, follow=False):
+def check(*, follow=False, running=False):
     state = status()
     instance = state["instance"]
     assert not capture("00000000-0000-0000-0000-000000000000", [960, 540], 0)
@@ -60,6 +60,8 @@ def check(*, follow=False):
     def camera(*steps):
         return operation("camera", input=list(steps))["result"]
 
+    if running:
+        return verify_running(operation, camera)
     if follow:
         return verify_follow(operation, camera, instance)
 
@@ -189,6 +191,62 @@ def check(*, follow=False):
     print(
         "PASS stale session rejection, size bounds, camera, resize and session continuity"
     )
+
+
+def verify_running(operation, camera):
+    import uuid
+
+    def expect(always=False, temporary=False):
+        until = time.monotonic() + 4
+        while time.monotonic() < until:
+            state = camera({"action": "state"})["movement"]
+            if state == dict(always=always, temporary=temporary, running=always or temporary):
+                return
+            time.sleep(0.04)
+        raise AssertionError(state)
+
+    def select(x):
+        panel = dict(id=str(uuid.uuid4()), generation=0, width=360, height=32)
+        for events in [
+            [],
+            [{"t": "move", "x": x, "y": 16}],
+            [dict(t="button", x=x, y=16, button=0, down=True)],
+            [dict(t="button", x=x, y=16, button=0, down=False)],
+        ]:
+            reply = operation("panel", target="move", input=dict(panel, events=events))["result"]
+            if panel["generation"] == 0:
+                assert reply["packet"]
+            panel["generation"] = reply["generation"]
+
+    forward = [1, 0, 0, 0]
+    try:
+        select(60)
+        expect()
+        operation("motion", input=forward)
+        time.sleep(0.12)
+        expect()
+        operation("stop")
+        # Simulate a delayed stop acknowledgement. Browser edges were 120 ms apart.
+        time.sleep(0.35)
+        operation("motion", input=forward, tap=["forward", 120])
+        expect(temporary=True)
+        operation("motion", input=forward)
+        time.sleep(0.12)
+        expect(temporary=True)
+        operation("stop")
+        expect()
+        select(180)
+        expect(always=True)
+        operation("motion", input=forward, tap=["forward", 110])
+        expect(always=True, temporary=True)
+        time.sleep(0.8)
+        expect(always=True)
+        select(60)
+        expect()
+        print("PASS native Walk/Run, delayed double tap, renewal, release and expiry")
+    finally:
+        operation("stop")
+        select(60)
 
 
 def verify_gestures(operation, camera, initial):
@@ -609,4 +667,6 @@ if __name__ == "__main__":
         action="store_true",
         help="Test an offline resident with AURORA_DEMO_CROWD=1,moving and AURORA_DEMO_POS=132,129",
     )
-    check(follow=parser.parse_args().follow)
+    parser.add_argument("--running", action="store_true")
+    args = parser.parse_args()
+    check(follow=args.follow, running=args.running)

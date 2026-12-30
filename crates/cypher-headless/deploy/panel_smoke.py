@@ -268,10 +268,21 @@ def check(page, proc, names):
         page.wait_for_timeout(500)
         assert any(k == key and ev for k, ev, _ in calls), key
         assert any(k == key and size > 1500 for k, _, size in calls), key
+        if key == "move":
+            assert not page.locator("#travelControls .takeoff").is_visible()
+            canvas.click(position={"x": canvas.bounding_box()["width"] / 2, "y": 16})
+            page.wait_for_timeout(700)
+            page.evaluate("desktop.close('move')")
+            page.evaluate("openTool('move')")
+            page.wait_for_selector("#panel-move canvas[data-keyboard]")
+            page.wait_for_timeout(500)
         if "--screens" in sys.argv:
             pane.screenshot(
                 path=str(ROOT.parents[1] / ".scratch" / ("native-" + key + ".png"))
             )
+        if key == "move":
+            canvas.click(position={"x": 52, "y": 16})
+            page.wait_for_timeout(700)
         page.evaluate("key=>desktop.close(key)", key)
         print(
             "PASS",
@@ -302,6 +313,7 @@ def main():
         else None
     )
     names = [
+        "move",
         "nativeInventory",
         "nativePreferences",
         "beacons",

@@ -146,7 +146,10 @@ C or Page Down crouches, Space brakes and Escape stops and resets the
 camera. Activate Mouselook to aim from first person. Preferences > Shortcuts
 supports two bindings per action including
 camera movement, chat and viewer windows. The optional Move
-tray provides buttons for touch screens. Walking and crouching renew while
+tray provides buttons for touch screens. On the hosted desktop, use the native
+Walk/Run/Fly selector in Move to change mode. Tap forward, back or a strafe
+direction twice less than 250 ms apart and hold the second press to run.
+Releasing it leaves the selected mode unchanged. Walking and crouching renew while
 held. Each request expires within 700 ms. Drag to orbit or use the camera
 window. Saving the current view as a card preview keeps a still for this page.
 
