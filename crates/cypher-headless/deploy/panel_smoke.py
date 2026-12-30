@@ -86,7 +86,7 @@ def check(page, proc, names):
             if (
                 not proc
                 and body["op"] == "panel"
-                and body["target"] in {"nativePreferences", "nativeInventory"}
+                and body["target"] in {"nativePreferences", "nativeInventory", "cameraControls", "cameraPosition"}
             ):
                 data = body["input"]
                 events = data["events"]
@@ -99,6 +99,12 @@ def check(page, proc, names):
                         "generation": data["generation"] + 1,
                         "open": True,
                         "packet": sample() if not data["generation"] else None,
+                        "launch": "cameraPosition"
+                        if body["target"] == "cameraControls" and any(
+                            event.get("t") == "button" and not event["down"] and event["x"] >= 0
+                            for event in events
+                        )
+                        else None,
                         "adjusted": released and body["target"] == "nativePreferences",
                         "reveal": "synthetic-handoff"
                         if released and body["target"] == "nativeInventory"
@@ -185,6 +191,23 @@ def check(page, proc, names):
             "PASS Viewer Preferences registration, pointer, keyboard and settings refresh",
             flush=True,
         )
+        page.evaluate("openTool('cameraControls')")
+        camera = page.locator("#panel-cameraControls canvas[data-keyboard]")
+        camera.focus()
+        camera.hover(position={"x": 45, "y": 35})
+        page.mouse.down()
+        page.wait_for_timeout(150)
+        camera.evaluate("el => el.blur()")
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        assert any(
+            event["t"] == "button" and not event["down"] and event["x"] == -1
+            for target, events, _ in calls if target == "cameraControls" for event in events
+        )
+        camera.click(position={"x": 45, "y": 35})
+        page.locator("#panel-cameraPosition canvas[data-keyboard]").wait_for()
+        page.evaluate("desktop.close('cameraPosition');desktop.close('cameraControls')")
+        print("PASS Camera Controls opens Camera Position", flush=True)
         assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 1
         page.evaluate("openTool('nativeInventory')")
         canvas = page.locator("#panel-nativeInventory canvas[data-keyboard]")
@@ -323,6 +346,7 @@ def main():
         "avatarRender",
         "soundExplorer",
         "assetBlacklist",
+        "cameraControls",
         "cameraPosition",
         "ownedLand",
         "groupTitles",

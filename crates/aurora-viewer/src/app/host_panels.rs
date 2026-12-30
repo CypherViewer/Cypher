@@ -4,7 +4,9 @@
 mod inventory;
 mod preferences;
 use super::App;
+use crate::keybinds::Action;
 use crate::ui;
+use crate::ui::controls::ControlAction;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use egui::{Event, Modifiers, PointerButton, RawInput, TextureId};
 use serde_json::{Value, json};
@@ -50,6 +52,8 @@ struct Window {
     sound: ui::sound_explorer::SoundExplorer,
     blacklist: ui::blacklist::BlacklistUi,
     tracker: ui::region_tracker::RegionTrackerUi,
+    controls: ui::controls::ControlsUi,
+    pad: Option<(bool, ui::controls::Output)>,
     position: ui::camera_position::CameraPositionUi,
     bumps: ui::bumps::BumpsUi,
     stream: ui::stream_title::StreamTitleUi,
@@ -66,6 +70,7 @@ fn identity(tool: &str) -> Result<&'static str> {
         "move" => Ok("move"),
         "nativeInventory" => Ok("nativeInventory"),
         "nativePreferences" => Ok(ui::options::WINDOW),
+        "cameraControls" => Ok(ui::controls::WINDOW),
         "cameraPosition" => Ok(ui::camera_position::WINDOW),
         "ownedLand" => Ok(ui::owned_land::WINDOW),
         "groupTitles" => Ok(ui::group_titles::WINDOW),
@@ -251,6 +256,29 @@ fn packed(ctx: &egui::Context, output: egui::FullOutput, previous: &mut Option<u
 }
 
 impl App {
+    // Sample through the desktop rate ramp. A disconnected panel cannot
+    // keep a joystick down or turn free-camera rise into avatar movement.
+    pub(super) fn read_hosted_camera_pad(&mut self) {
+        self.controls_held.clear();
+        self.controls_free = Default::default();
+        let Some(owner) = self.hosted_scope() else { return };
+        if self.settings.rlva_enabled || !self.in_world() || self.world.teleporting {
+            return;
+        }
+        let latest = self
+            .host_panels
+            .0
+            .iter()
+            .rev()
+            .find(|w| w.owner == owner && w.tool == ui::controls::WINDOW && w.seen.elapsed() < Duration::from_millis(250));
+        if let Some((free, pad)) = latest.and_then(|w| w.pad.as_ref())
+            && *free == self.camera.free().is_some()
+        {
+            self.controls_held.clone_from(&pad.held);
+            self.controls_free = (pad.free_move, pad.free_look);
+        }
+    }
+
     pub(super) fn hosted_panel(&mut self, args: &Value) -> Result<Value> {
         let owner = self.hosted_scope().ok_or("not connected")?;
         let name = args["target"].as_str().ok_or(INVALID)?;
@@ -318,6 +346,8 @@ impl App {
                 sound: Default::default(),
                 blacklist: Default::default(),
                 tracker: Default::default(),
+                controls: Default::default(),
+                pad: None,
                 position: Default::default(),
                 bumps: Default::default(),
                 stream: Default::default(),
@@ -340,12 +370,50 @@ impl App {
         let mut destination = None;
         let mut adjusted = false;
         let mut reveal = None;
+        let mut camera_output = ui::controls::Output::default();
+        let mut lens = None;
         let mut preferences_changed = false;
         if name == "ownedLand" && (self.world.rlva.has("showloc") || self.world.rlva.has("shownames")) {
             return Err("Land information unavailable.");
         }
         let output = ui::icons::tool_icons(&ctx, || {
             ctx.run_pass(raw, |ctx| match name {
+                "cameraControls" => {
+                    let mut view = self.controls_view(&self.settings);
+                    view.object_view = request["objectView"] == true;
+                    ctx.root_ui(|root| {
+                        egui::CentralPanel::default().show(root, |ui| {
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                // The classic small body fills all available space.
+                                // Bound it to the viewport inside the scroll area.
+                                ui.set_max_height(ui.clip_rect().height());
+                                win.controls.hosted_camera_body(
+                                    ui,
+                                    &p,
+                                    &view,
+                                    self.settings.classic_controls,
+                                    self.settings.compact_controls,
+                                    &mut camera_output,
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    for (action, label) in [
+                                        (Action::LensZoomIn, aurora_i18n::tr!("keybinds-lens-zoom-in")),
+                                        (Action::LensZoomOut, aurora_i18n::tr!("keybinds-lens-zoom-out")),
+                                        (Action::LensZoomDefault, aurora_i18n::tr!("keybinds-lens-zoom-default")),
+                                        (Action::ResetCameraAngles, aurora_i18n::tr!("keybinds-reset-camera-angles")),
+                                    ] {
+                                        if ui
+                                            .add_enabled(!self.rlva_refuses_shortcut(action), egui::Button::new(label))
+                                            .clicked()
+                                        {
+                                            lens = Some(action);
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                    });
+                }
                 "move" => {
                     let view = self.controls_view(&self.settings);
                     let mut out = ui::controls::Output::default();
@@ -573,6 +641,34 @@ impl App {
         let cursor = format!("{:?}", output.platform_output.cursor_icon);
         let keyboard = ctx.egui_wants_keyboard_input();
         let packet = packed(&ctx, output, &mut win.digest)?;
+        if name == "cameraControls" {
+            win.pad = None;
+        }
+        if name == "cameraControls" && self.in_world() && !self.world.teleporting {
+            let free = self.camera.free().is_some();
+            for action in camera_output.actions.drain(..) {
+                match action {
+                    ControlAction::Position => launch = Some("cameraPosition"),
+                    // Browser owns pointer capture and the lifetime of Object view.
+                    ControlAction::ObjectView => launch = Some("objectView"),
+                    ControlAction::Mouselook => launch = Some("mouselook"),
+                    _ => {
+                        self.control_action(action);
+                        adjusted = true;
+                    }
+                }
+            }
+            if let Some(action) = lens {
+                self.end_hosted_gesture();
+                if action == Action::ResetCameraAngles {
+                    self.reset_camera_angles();
+                } else {
+                    self.zoom_camera_lens(action);
+                }
+                adjusted = true;
+            }
+            win.pad = (request["held"] == true).then_some((free, camera_output));
+        }
         if preferences_changed && let Some(state) = win.preferences.as_ref() {
             adjusted = state.apply(self)?;
         }
@@ -593,6 +689,8 @@ mod tests {
         let strip = json!({"width":300,"height":32,"events":[]});
         assert!(input(&strip, identity("move").unwrap()).is_ok());
         assert!(input(&strip, "beacons").is_err());
+        assert_eq!(identity("cameraControls"), Ok(ui::controls::WINDOW));
+        assert_ne!(identity("cameraControls"), identity("cameraPosition"));
         assert!(identity("login").is_err());
         assert!(identity("beacons").is_ok());
         assert_eq!(identity("nativePreferences"), Ok(ui::options::WINDOW));

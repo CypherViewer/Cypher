@@ -6409,7 +6409,12 @@ building rules and wait for topology or surface confirmation.
 with an expiring handoff to inventory actions.
 `app/host_panels.rs` isolates native floating windows in separate egui
 contexts. The Move tray embeds the mode row from `ui/controls.rs` and routes
-it through the desktop control actions. `admin/panels.js` paints the clipped meshes and managed atlas
+it through the desktop control actions. Camera Controls uses the same native
+camera bodies and settings as Camera Position. A panel renews held input
+for 250 ms at a time. The viewer samples it in `update_move_input` so the
+desktop camera ramp and free-camera collision handling apply. Object view
+and mouselook return to the browser for viewport focus and pointer capture.
+`admin/panels.js` paints the clipped meshes and managed atlas
 updates, dispatching only scoped widget input. `host_viewer.rs` backs
 `admin/viewer-actions.js`, including per-session rendering visibility.
 The application modules `host_avatar`, `host_build`, `host_director`,

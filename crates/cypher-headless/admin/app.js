@@ -592,7 +592,8 @@ addViewerCommand(
   true,
 );
 addViewerCommand("lighting", "weather", "Cypher Weather", "cloud-filled", true);
-addViewerCommand("weather", "camera", "Camera Controls", "video-filled", true);
+addViewerCommand("weather", "camera", "Camera Tools", "video-filled", true);
+addViewerCommand("camera", "cameraControls", "Camera Controls", "video-filled", true);
 addViewerCommand("camera", "move", "Movement Controls", "walk", true);
 addViewerCommand("folders", "ao", "Animation Override", "walk", true);
 addViewerCommand(
@@ -864,6 +865,11 @@ const specs = {
     ["panel-ownedLand"],
     [665, 448, 460, 240, "center", 90, false, "map"],
   ],
+  cameraControls: [
+    "Camera Controls",
+    ["panel-cameraControls"],
+    [400, 510, 320, 250, "right", 80, false, "video-filled"],
+  ],
   cameraPosition: [
     "Camera Position",
     ["panel-cameraPosition"],
@@ -1116,6 +1122,7 @@ for (const [name, [title, source, settings]] of Object.entries(specs))
 for (const [web, native] of [
   ["prefs", "nativePreferences"],
   ["folders", "nativeInventory"],
+  ["camera", "cameraControls"],
 ]) {
   for (const [from, to] of [
     [web, native],
@@ -1231,6 +1238,7 @@ $("disableViewport").onclick = () => {
   viewportEnabled = false;
   desktop.close("move", false);
   desktop.close("camera", false);
+  desktop.close("cameraControls", false);
   render(latest);
   $("enableViewport").focus({ preventScroll: true });
 };

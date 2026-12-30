@@ -1060,7 +1060,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
     if (controls().every((frame) => frame.hidden)) setObjectView(false);
   });
   function controls() {
-    return ["window-camera", "window-move"].map((id) =>
+    return ["window-camera", "window-cameraControls", "window-move"].map((id) =>
       document.getElementById(id),
     );
   }
@@ -1082,6 +1082,11 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
     setObjectView(!objectView);
     canvas.focus({ preventScroll: true });
   };
+  document.addEventListener("cypher-camera-mode", ({ detail }) => {
+    if (!nativeInput()) return;
+    if (detail === "objectView") objectButton.click();
+    if (detail === "mouselook") toggleMouselook(false);
+  });
   function updateMouselook(active) {
     mouselook = active;
     if (!active) {
@@ -1361,6 +1366,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
       keyboardMotion();
   };
   canvas.onblur = () => {
+    leaveHover();
     lastTap = null;
     endCameraKeys();
     leaveMouselook();
@@ -1730,6 +1736,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
           input: cameraQueue.splice(0, 32),
         };
         try {
+          const hoverAtSend = hoverPoint;
           const result = await send("camera", { input }, scope);
           if (scope !== key || id !== generation) continue;
           if (Number.isFinite(result?.roll)) roll = result.roll;
@@ -1738,6 +1745,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
           // Only use a later state reply at this exact display position.
           if (
             hoverPoint &&
+            hoverAtSend === hoverPoint &&
             hovering &&
             !gesture &&
             !drag &&
@@ -2227,6 +2235,9 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
     hovering = false;
   }
   canvas.onpointerleave = leaveHover;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) leaveHover();
+  });
   window.addEventListener("blur", leaveHover);
   // Keep the final position too. A fast move followed by a stationary
   // pointer over a nameplate must still trigger its native hover state.
@@ -2300,7 +2311,7 @@ function createMonitor(container, read, send, usePreview, addWaypoint) {
       e.pointerType === "mouse" &&
       !document.hidden
     )
-      hoverAt(framePoint(e));
+      hoverAt(e.altKey || e.ctrlKey || e.shiftKey || objectView || altTool ? null : framePoint(e));
     if (
       mouselook &&
       hasKeys() &&
