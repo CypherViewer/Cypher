@@ -191,6 +191,12 @@ preview, physics toggle or stand command. Resize and child edits of physical
 linksets remain excluded. The result reports `physical_motion.momentum` as
 `unknown` because actual simulator momentum is not guaranteed by the command.
 Confirm the observed pose and seat separately before starting a trial.
+`navigation_control` sit, stand and unsit now wait up to ten seconds for the
+actual simulator parent transition. A successful response contains the observed
+seat prim and linkset root, when seated. `navigation_status` exposes
+`pending_seat` and `last_seat`; timeout, cancellation and region or permission
+changes leave an explicit unconfirmed outcome. Do not resubmit a request until
+its actual outcome has been observed.
 
 ### Surface selections and PBR overrides
 

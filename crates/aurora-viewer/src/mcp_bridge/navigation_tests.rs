@@ -1166,3 +1166,59 @@ fn script_permission_grants_are_strictly_limited() {
         assert!(!navigation::grantable(mask));
     }
 }
+
+#[test]
+fn seat_outcomes_wait_for_parent_transition_and_cancel_without_resending() {
+    use crate::demo::{action_id, sit_on_prim, stand_from_prim};
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, region) = seats();
+    let now = Instant::now();
+    let mut nav = navigation::Navigator::default();
+    let (pending, answer) = call(CONTROL, seat_request("sit", 101), false);
+    nav.start_seat(pending, navigation::SeatControl::Sit(action_id(101)), region, now);
+    let mut events = sit_on_prim(103, action_id(103), Vec3::ONE).into_iter();
+    let _ = world.apply(events.next().expect("sit response"));
+    nav.poll_seat(&world, true, now + Duration::from_millis(100));
+    assert!(answer.try_recv().is_err());
+    for event in events {
+        let _ = world.apply(event);
+    }
+    nav.poll_seat(&world, true, now + Duration::from_millis(250));
+    let result = answered(&answer).expect("confirmed seat");
+    assert_eq!(result["done"], true);
+    assert_eq!(result["seat_object_id"], json!(action_id(103)));
+    assert_eq!(result["elapsed_ms"], 250);
+    let (pending, answer) = call(CONTROL, seat_request("stand", 101), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Stand(Some(action_id(101))),
+        region,
+        now + Duration::from_secs(1),
+    );
+    nav.poll_seat(&world, true, now + Duration::from_millis(1100));
+    assert!(answer.try_recv().is_err());
+    for event in stand_from_prim(ME, Vec3::ONE) {
+        let _ = world.apply(event);
+    }
+    nav.poll_seat(&world, true, now + Duration::from_millis(1300));
+    assert_eq!(answered(&answer).expect("confirmed stand")["done"], true);
+    let (pending, answer) = call(CONTROL, seat_request("sit", 102), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Sit(action_id(102)),
+        region,
+        now + Duration::from_secs(2),
+    );
+    nav.poll_seat(&world, true, now + Duration::from_secs(13));
+    assert_eq!(answered(&answer).expect_err("unconfirmed seat").code, ErrorCode::Timeout);
+    let (pending, answer) = call(CONTROL, seat_request("sit", 102), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Sit(action_id(102)),
+        region,
+        now + Duration::from_secs(14),
+    );
+    assert!(nav.stop("", false, now + Duration::from_secs(15)).is_some());
+    assert_eq!(answered(&answer).expect_err("observation cancelled").code, ErrorCode::Timeout);
+    assert!(!nav.seat_busy());
+}

@@ -56,3 +56,5 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'test_root::'
       - name: Portable recording archive tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::archive::tests::'
+      - name: Native navigation transition tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::navigation_tests::'
