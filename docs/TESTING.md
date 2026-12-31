@@ -22242,3 +22242,15 @@ or parent transition. A predicted stream requires recorded region-frame predicti
 Camera frame references are available when authorized; retrieve the referenced image
 through `recording_camera_frames`. Close the replay or cancel MCP activity to remove
 its local overlays. Replay supports four tracks, 512 samples per track, and 120 seconds.
+
+### Isolated live MCP sessions
+
+With an explicitly authorized saved account that is not logged into another viewer,
+launch the matching test binaries using the same isolated launcher with `-LiveAccount`
+set to that account. The launcher generates an independent profile, config/cache/log
+root, temporary and discovery directories, and a matching `.cypher-live-test` marker.
+The viewer reads the named account's existing main-grid saved credentials internally.
+Credential writes and removals stay disabled; no credentials are copied into test files.
+MCP `viewer_status` must confirm the intended character, `isolated_live`, profile and
+exact `viewer_session`. Coordinate exclusive account access and shut down only the
+owned test process. The offline scenario options are unavailable in live mode.

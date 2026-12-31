@@ -401,10 +401,10 @@ impl Batches {
         for plan in self.plans.iter_mut().filter(|plan| plan.phase == "running") {
             plan.cancel_requested = true;
             plan.phase = "cancelled";
-            if let Some(step) = plan.steps.get_mut(plan.next) {
-                if step.status == "submitted" {
-                    step.status = "unconfirmed";
-                }
+            if let Some(step) = plan.steps.get_mut(plan.next)
+                && step.status == "submitted"
+            {
+                step.status = "unconfirmed";
             }
             plan.active = None;
         }
