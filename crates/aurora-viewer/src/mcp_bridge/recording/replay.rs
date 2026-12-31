@@ -403,6 +403,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                         readback_us: row["readback_us"].as_u64(),
                         completed_us: row["completed_us"].as_u64(),
                         pose: None,
+                        held_from_us: row["held_from_us"].as_u64(),
                         size: serde_json::from_value(row["size"].clone()).ok(),
                         jpeg_base64: row["jpeg_base64"].as_str().map(str::to_owned),
                         dropped_reason: row["dropped_reason"].as_str().map(str::to_owned),
@@ -986,7 +987,7 @@ impl Recordings {
                 for view_index in 1..=2 {
                     if track.archived {
                         if let Some(frame) = track.archive_frame(time, replay.max_gap_us, view_index, false) {
-                            refs.push(json!({"archive_id":track.recording_id,"frame":{"sequence":frame.sequence,"view_index":view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"dropped_reason":frame.dropped_reason}}));
+                            refs.push(json!({"archive_id":track.recording_id,"frame":{"sequence":frame.sequence,"view_index":view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"held_from_us":frame.held_from_us,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"dropped_reason":frame.dropped_reason}}));
                         }
                     } else {
                         let Some(run) = self.runs.get(&track.recording_id) else { continue };
