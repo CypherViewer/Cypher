@@ -685,9 +685,33 @@ fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// One submitted native sit or stand whose actual simulator seating state is pending.
+struct SeatWait {
+    call: Pending,
+    operation_id: String,
+    action: SeatControl,
+    region: u64,
+    started: Instant,
+    deadline: Instant,
+}
+impl SeatWait {
+    fn matched(&self, world: &World) -> bool {
+        match self.action {
+            SeatControl::Sit(target) => current_seat(world).is_some_and(|(prim, root)| target == prim || target == root),
+            SeatControl::Stand(_) => !world.agent.is_sitting(),
+        }
+    }
+    fn observation(&self, world: &World, now: Instant) -> Value {
+        let seat = current_seat(world);
+        json!({"operation_id":self.operation_id,"submitted":true,"done":self.matched(world),"elapsed_ms":now.saturating_duration_since(self.started).as_millis() as u64,"seat_object_id":seat.map(|(prim,_)|prim),"seat_root_id":seat.map(|(_,root)|root),"sitting":world.agent.is_sitting()})
+    }
+}
+
 /// The assistant's moves and teleports under way, held by the desk.
 #[derive(Default)]
 pub struct Navigator {
+    seat: Option<SeatWait>,
+    last_seat: Option<Value>,
     moving: Option<Moving>,
     teleport: Option<Teleporting>,
     last: Option<Last>,
@@ -698,6 +722,52 @@ pub struct Navigator {
 }
 
 impl Navigator {
+    pub fn seat_busy(&self) -> bool {
+        self.seat.is_some()
+    }
+    pub fn start_seat(&mut self, call: Pending, action: SeatControl, region: u64, now: Instant) {
+        call.receipt(Receipt::mark_sent);
+        let operation_id = call.operation_id.clone().unwrap_or_default();
+        self.seat = Some(SeatWait {
+            call,
+            operation_id,
+            action,
+            region,
+            started: now,
+            deadline: now + Duration::from_secs(10),
+        });
+    }
+    pub fn poll_seat(&mut self, world: &World, allowed: bool, now: Instant) {
+        let Some(wait) = self.seat.as_ref() else { return };
+        let invalid = !allowed || world.teleporting || world.main_region != Some(wait.region);
+        if !invalid && !wait.matched(world) && now < wait.deadline {
+            return;
+        }
+        let Some(wait) = self.seat.take() else { return };
+        let mut result = wait.observation(world, now);
+        result["done"] = json!(!invalid && wait.matched(world));
+        if result["done"] == true {
+            self.last_seat = Some(result.clone());
+            wait.call.answer(Ok(result));
+        } else {
+            result["reason"] = json!(if invalid { "region_or_permission_changed" } else { "timeout" });
+            self.last_seat = Some(result);
+            wait.call.answer(Err(err(
+                ErrorCode::Timeout,
+                "seat request submitted but actual simulator transition was not confirmed; inspect navigation_status before retrying",
+            )));
+        }
+    }
+    fn end_seat(&mut self, reason: &str) {
+        if let Some(wait) = self.seat.take() {
+            self.last_seat = Some(json!({"operation_id":wait.operation_id,"submitted":true,"done":false,"reason":reason}));
+            wait.call.answer(Err(err(
+                ErrorCode::Timeout,
+                "seat request was already submitted; observation stopped, inspect navigation status before retrying",
+            )));
+        }
+    }
+
     /// A move started: the autopilot `pilot` walks or flies to `mv`'s target.
     pub fn start_move(&mut self, call: Pending, mv: Move, pilot: PilotId, now: Instant) {
         call.receipt(Receipt::mark_sent);
@@ -771,6 +841,12 @@ impl Navigator {
     /// user's Stop), or ask the viewer to cancel the teleport. None: neither
     /// is under way.
     pub fn stop(&mut self, operation_id: &str, by_user: bool, now: Instant) -> Option<Value> {
+        if self.seat.as_ref().is_some_and(|wait| wait.operation_id == operation_id) {
+            self.end_seat("cancelled_observation");
+            return Some(
+                json!({"operation_id":operation_id,"stopped":true,"cancelled":false,"submitted":true,"message":"Seat request may still complete"}),
+            );
+        }
         if self.moving.as_ref().is_some_and(|m| m.operation_id == operation_id) {
             let reason = if by_user { Reason::UserStop } else { Reason::AssistantStop };
             self.end_move(reason, None, now);
@@ -793,6 +869,8 @@ impl Navigator {
 
     /// The login changed: what was under way belongs to the old one.
     pub fn login_changed(&mut self, now: Instant) {
+        self.end_seat("login_changed");
+        self.last_seat = None;
         self.end_move(Reason::LoginChanged, None, now);
         self.end_teleport(Reason::LoginChanged, None, now);
         self.last = None;
@@ -802,6 +880,7 @@ impl Navigator {
     /// Access turned off: the move stops (nothing more is sent), a teleport
     /// already submitted is followed no more.
     pub fn close(&mut self, now: Instant) {
+        self.end_seat("access_off");
         self.end_move(Reason::AccessOff, None, now);
         if let Some(t) = self.teleport.take() {
             t.call.answer(Err(ToolError::new(
@@ -1049,6 +1128,8 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
     out["pitch_degrees"] = json!(world.agent.pitch.to_degrees());
     out["flying"] = json!(world.agent.flying);
     out["sitting"] = json!(world.agent.is_sitting());
+    out["pending_seat"] = json!(nav.seat.as_ref().map(|wait| wait.observation(world, now)));
+    out["last_seat"] = json!(nav.last_seat);
     let seat = current_seat(world);
     out["seat_object_id"] = json!(seat.map(|(prim, _)| prim));
     out["seat_root_id"] = json!(seat.map(|(_, root)| root));

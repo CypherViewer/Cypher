@@ -795,6 +795,18 @@ impl App {
             )
         };
         match work {
+            navigation::Work::Control(navigation::Control::Seat(action)) => {
+                if mcp_bridge::navigation_seat_busy() {
+                    return call.answer(Err(busy()));
+                }
+                let Some(region) = self.world.main_region else {
+                    return call.answer(Err(ToolError::new(ErrorCode::NotReady, "region unavailable")));
+                };
+                match self.local_assistant_control(navigation::Control::Seat(action)) {
+                    Ok(()) => mcp_bridge::navigation_seating(call, action, region),
+                    Err(error) => call.answer(Err(error)),
+                }
+            }
             navigation::Work::Control(action) => {
                 call.answer(self.local_assistant_control(action).map(|()| serde_json::json!({"submitted":true})))
             }

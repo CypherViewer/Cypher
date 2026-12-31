@@ -955,6 +955,13 @@ pub fn navigation_moving(call: Pending, mv: navigation::Move, pilot: navigation:
 }
 
 /// Folderstorm: the app submitted the assistant's teleport.
+pub fn navigation_seat_busy() -> bool {
+    with(|rt| rt.desk.seat_busy())
+}
+pub fn navigation_seating(call: Pending, action: navigation::SeatControl, region: u64) {
+    with(|rt| rt.desk.start_seat(call, action, region, Instant::now()));
+}
+
 pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
     with(|rt| rt.desk.start_teleport(call, teleport, Instant::now()));
 }

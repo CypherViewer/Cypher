@@ -144,7 +144,7 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
         also: Some(Class::Interact),
         ..change(
             CONTROL,
-            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Verify the simulator's response with navigation_status before the next action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Requires client_request_id.",
+            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Sit and stand wait for confirmed simulator seating or return an unconfirmed timeout; navigation_status reports pending and last seat outcomes before another action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Requires client_request_id.",
             || {
                 json!({
                     "type":"object", "additionalProperties":false, "required":["action"],
@@ -155,7 +155,7 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
                     "pitch_degrees":{"type":"number","minimum":-89,"maximum":89}}
                 })
             },
-            Duration::from_secs(10),
+            Duration::from_secs(15),
         )
     },
     ToolSpec {

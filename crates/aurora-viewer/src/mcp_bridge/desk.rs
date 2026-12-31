@@ -1570,6 +1570,13 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn seat_busy(&self) -> bool {
+        self.nav.seat_busy()
+    }
+    pub fn start_seat(&mut self, call: Pending, action: navigation::SeatControl, region: u64, now: Instant) {
+        self.nav.start_seat(call, action, region, now);
+    }
+
     pub fn navigate(&mut self, frame: &navigation::Frame, now: Instant) -> Vec<navigation::Act> {
         if let Some(tool) = self.nav.moving_tool()
             && decision(&self.permissions, tool) == Decision::Refuse
@@ -1615,6 +1622,8 @@ impl Desk {
     /// Folderstorm: once per frame, the reads that wait or follow the
     /// inventory (phase 3).
     pub fn tick_reads(&mut self, world: &crate::world::World, now: Instant) {
+        self.nav
+            .poll_seat(world, decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse, now);
         self.journal.follow(&world.inventory, now);
         landmark::tick(&mut self.landmarks, world, now);
         // Folderstorm: content reads, checked again with what is in force
