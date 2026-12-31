@@ -466,9 +466,10 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
             if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
         "surface":edit(modify),
         "material":edit(modify),
-        "name":edit(modify),
-        "description":edit(modify),
-        "click_action":edit(modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME)),
+        "name":decision(rezzed && modify,"native_modify_permission_required"),
+        "description":decision(rezzed && modify,"native_modify_permission_required"),
+        "click_action":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
+        "feature":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
         "duplicate":decision(rezzed && target.idx == target.root_idx && crate::build::copyable_object(world, target.idx), "native_copy_permission_or_root_required"),
         "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
@@ -497,6 +498,7 @@ enum EditAuthority {
     Modify,
     Link,
     Copy,
+    Properties,
 }
 
 /// The server properties relevant to a fresh guarded edit. Raw permission
@@ -564,6 +566,7 @@ enum Expect {
         param_type: u16,
         expected: Option<Vec<u8>>,
         previous_serial: u64,
+        coupled: features::CoupledReadback,
     },
     Shape {
         expected: aurora_prim::RawShape,
@@ -653,6 +656,8 @@ pub struct Send {
     pub object: Uuid,
     /// The message the viewer's own tools would send.
     pub command: BuildCmd,
+    /// Further native messages that form the same compound edit.
+    pub followups: Vec<BuildCmd>,
     expect: Expect,
 }
 
@@ -1041,7 +1046,7 @@ impl Building {
         let object = uuid(args, "object_id")?;
         let t = match authority {
             EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
-            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link | EditAuthority::Copy => {
+            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link | EditAuthority::Copy | EditAuthority::Properties => {
                 objects.build_prim(&cx.objects, world, object)?
             }
         };
@@ -1062,7 +1067,7 @@ impl Building {
             EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
                 return Err(not_allowed("the native linked edit permission rules refuse this object"));
             }
-            EditAuthority::Modify if !crate::build::can_modify(world, t.idx) => {
+            EditAuthority::Modify | EditAuthority::Properties if !crate::build::can_modify(world, t.idx) => {
                 return Err(not_allowed("the simulator does not grant effective Modify on this object"));
             }
             EditAuthority::Transform
@@ -1081,7 +1086,7 @@ impl Building {
             }
             _ => {}
         }
-        if root.update_flags & FLAGS_USE_PHYSICS != 0 && !matches!(authority, EditAuthority::Copy) {
+        if root.update_flags & FLAGS_USE_PHYSICS != 0 && !matches!(authority, EditAuthority::Copy | EditAuthority::Properties) {
             return Err(not_allowed("this object is physical: an assistant does not edit it"));
         }
         self.check_revision(text(args, "revision")?, &t, world, now, !at_send)?;
@@ -1140,7 +1145,7 @@ impl Building {
             ));
         }
         let authority = match action {
-            "name" | "description" | "click_action" => EditAuthority::Modify,
+            "name" | "description" | "click_action" => EditAuthority::Properties,
             "link" | "unlink" => EditAuthority::Link,
             "duplicate" => EditAuthority::Copy,
             "delete" | "return" => EditAuthority::Owner,
@@ -1357,6 +1362,7 @@ impl Building {
                 tool,
                 object: t.object,
                 command,
+                followups: Vec::new(),
                 expect,
             },
             summary.to_string(),
@@ -1447,6 +1453,7 @@ impl Building {
                         uniform: false,
                     }],
                 },
+                followups: Vec::new(),
                 expect: Expect::Transform { position, rotation, scale },
             },
             summary.to_string(),
@@ -1568,6 +1575,7 @@ impl Building {
                     media_url: o.media_url.clone(),
                     texture_entry: aurora_prim::te::pack_texture_entry(&te, face_count(world, t.idx)),
                 },
+                followups: Vec::new(),
                 expect: Expect::Face { face, wanted },
             },
             summary.to_string(),
@@ -1607,6 +1615,7 @@ impl Building {
                     body,
                     tag: MATERIAL_TAG + self.tags,
                 },
+                followups: Vec::new(),
                 expect: Expect::Material { face, asset },
             },
             summary.to_string(),
@@ -1687,6 +1696,7 @@ impl Building {
                     rotation,
                     state: 0,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1737,6 +1747,7 @@ impl Building {
                     from_task: Uuid::nil(),
                     notecard: None,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1789,6 +1800,7 @@ impl Building {
                     modify,
                     transfer,
                 },
+                followups: Vec::new(),
                 expect: Expect::NextOwner(wanted),
             },
             summary,
@@ -1917,7 +1929,12 @@ impl Building {
                 param_type,
                 expected,
                 previous_serial,
-            } => o.full_update_serial != *previous_serial && features::bytes(&o.extra, *param_type).as_ref() == expected.as_ref(),
+                coupled,
+            } => {
+                o.full_update_serial != *previous_serial
+                    && features::bytes(&o.extra, *param_type).as_ref() == expected.as_ref()
+                    && coupled.seen(world, o)
+            }
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
             Expect::Face { face, wanted } => {
                 o.te.as_deref()

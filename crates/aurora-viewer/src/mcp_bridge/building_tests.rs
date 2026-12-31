@@ -1999,3 +1999,118 @@ fn native_pivot_rotation_keeps_the_cut_prim_edge_fixed() {
     assert_eq!(answered(&answer).expect("pivot readback")["done"], true);
     assert!((position(&world) + object_mut(&mut world).rotation * pivot - fixed).length() < 1e-4);
 }
+
+#[test]
+fn flexible_toggle_uses_all_native_messages_and_waits_for_complete_readback() {
+    use crate::build::edits::{CLICK_ACTION_SIT, CLICK_ACTION_TOUCH, FLAGS_PHANTOM, FLAGS_USE_PHYSICS};
+    use aurora_prim::params::{LL_PCODE_PATH_FLEXIBLE, LL_PCODE_PATH_LINE};
+    use folderstorm_mcp_bridge::protocol::building::FEATURE;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    object_mut(&mut world).click_action = CLICK_ACTION_SIT;
+    object_mut(&mut world).update_flags |= FLAGS_USE_PHYSICS;
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("flexible");
+    args["changes"] = json!({"enabled":true,"gravity":0.5});
+    args["client_request_id"] = json!("feature-flex-on");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    assert!(matches!(
+        send.command,
+        BuildCmd::SetClickAction {
+            action: CLICK_ACTION_TOUCH,
+            ..
+        }
+    ));
+    assert_eq!(send.followups.len(), 3);
+    let commands = std::iter::once(&send.command).chain(&send.followups).collect::<Vec<_>>();
+    for (index, command) in commands.iter().enumerate() {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+        if index + 1 < commands.len() {
+            assert!(answer.try_recv().is_err(), "partial feature update");
+        }
+    }
+    assert_eq!(answered(&answer).expect("complete flexible readback")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.volume.path.curve_type, LL_PCODE_PATH_FLEXIBLE);
+    assert_eq!(object.update_flags & (FLAGS_PHANTOM | FLAGS_USE_PHYSICS), FLAGS_PHANTOM);
+    assert_eq!(object.click_action, CLICK_ACTION_TOUCH);
+    assert_eq!(object.extra.flexible.expect("flexible params").gravity, 0.5);
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("flexible");
+    args["changes"] = json!({"enabled":false});
+    args["client_request_id"] = json!("feature-flex-off");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    for command in std::iter::once(&send.command).chain(&send.followups) {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+    }
+    assert_eq!(answered(&answer).expect("flexible disabled")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.volume.path.curve_type, LL_PCODE_PATH_LINE);
+    assert!(object.extra.flexible.is_none());
+    assert_eq!(object.update_flags & FLAGS_PHANTOM, 0);
+}
+
+#[test]
+fn probe_conversion_matches_native_shape_flags_and_transparency() {
+    use crate::build::edits::{FLAGS_PHANTOM, PROBE_BOX, PROBE_MIRROR, PROBE_UPDATE};
+    use folderstorm_mcp_bridge::protocol::building::FEATURE;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("reflection_probe");
+    args["changes"] = json!({"enabled":true,"shape":"box","mode":"mirror_everything"});
+    args["client_request_id"] = json!("probe-convert");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    assert!(matches!(
+        &send.command,
+        BuildCmd::SetExtraParam {
+            param_type: aurora_prim::extra::PARAMS_REFLECTION_PROBE,
+            ..
+        }
+    ));
+    assert_eq!(send.followups.len(), 3);
+    let commands = std::iter::once(&send.command).chain(&send.followups).collect::<Vec<_>>();
+    for (index, command) in commands.iter().enumerate() {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+        if index + 1 < commands.len() {
+            assert!(answer.try_recv().is_err(), "partial probe update");
+        }
+    }
+    assert_eq!(answered(&answer).expect("probe readback")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.update_flags & FLAGS_PHANTOM, FLAGS_PHANTOM);
+    assert_eq!(object.volume.to_raw(), crate::build::shapes::shapes()[0].raw());
+    let probe = object.extra.reflection_probe.expect("probe");
+    assert_eq!(probe.flags & (PROBE_BOX | PROBE_UPDATE), PROBE_BOX | PROBE_UPDATE);
+    assert_ne!(probe.flags & PROBE_MIRROR, 0);
+    let count = aurora_prim::volume::num_faces(&object.volume);
+    assert!(
+        object.te.as_ref().expect("texture entry").faces[..count]
+            .iter()
+            .all(|face| face.color[3] == 0.0)
+    );
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["kind"] = json!("reflection_probe");
+    denied["changes"] = json!({"shape":"sphere"});
+    denied["client_request_id"] = json!("probe-invalid-shape");
+    assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::NotAllowed);
+}

@@ -559,6 +559,41 @@ impl DemoSim {
                 handle: *handle,
                 local_ids: objects.iter().map(|(id, _)| *id).collect(),
             }],
+            BuildCmd::SetFlags {
+                handle,
+                local_id,
+                physics,
+                temporary,
+                phantom,
+            } => {
+                use crate::build::edits::{FLAGS_PHANTOM, FLAGS_TEMPORARY_ON_REZ, FLAGS_USE_PHYSICS};
+                let Some(object) = world
+                    .objects
+                    .index_of(&crate::world::objects::ObjKey {
+                        region: *handle,
+                        local_id: *local_id,
+                    })
+                    .and_then(|idx| world.objects.get(idx))
+                else {
+                    return Vec::new();
+                };
+                let mut update = super::replace::demo_update(object);
+                for (bit, enabled) in [
+                    (FLAGS_USE_PHYSICS, *physics),
+                    (FLAGS_TEMPORARY_ON_REZ, *temporary),
+                    (FLAGS_PHANTOM, *phantom),
+                ] {
+                    if enabled {
+                        update.update_flags |= bit;
+                    } else {
+                        update.update_flags &= !bit;
+                    }
+                }
+                vec![NetEvent::ObjectUpdates {
+                    handle: *handle,
+                    objects: vec![update],
+                }]
+            }
             BuildCmd::SetPhysicsParams {
                 handle, local_id, params, ..
             } => {
@@ -578,6 +613,47 @@ impl DemoSim {
                     })
                     .collect();
                 vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
+            }
+            BuildCmd::SetExtraParam {
+                handle,
+                local_id,
+                param_type,
+                in_use,
+                data,
+            } => {
+                use aurora_prim::extra::*;
+                let Some(object) = world
+                    .objects
+                    .index_of(&crate::world::objects::ObjKey {
+                        region: *handle,
+                        local_id: *local_id,
+                    })
+                    .and_then(|idx| world.objects.get(idx))
+                else {
+                    return Vec::new();
+                };
+                let mut update = super::replace::demo_update(object);
+                let parsed = if *in_use {
+                    let mut blob = vec![1];
+                    blob.extend(param_type.to_le_bytes());
+                    blob.extend((data.len() as u32).to_le_bytes());
+                    blob.extend(data);
+                    parse_extra_params(&blob)
+                } else {
+                    ExtraParams::default()
+                };
+                match *param_type {
+                    PARAMS_FLEXIBLE => update.extra.flexible = parsed.flexible,
+                    PARAMS_LIGHT => update.extra.light = parsed.light,
+                    PARAMS_LIGHT_IMAGE => update.extra.light_image = parsed.light_image,
+                    PARAMS_REFLECTION_PROBE => update.extra.reflection_probe = parsed.reflection_probe,
+                    PARAMS_EXTENDED_MESH => update.extra.extended_mesh_flags = parsed.extended_mesh_flags,
+                    _ => return Vec::new(),
+                }
+                vec![NetEvent::ObjectUpdates {
+                    handle: *handle,
+                    objects: vec![update],
+                }]
             }
             BuildCmd::SetShape { handle, local_ids, shape } => {
                 let objects = Self::uuids(world, *handle, local_ids)

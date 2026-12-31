@@ -125,15 +125,19 @@ shape editing remain outside this initial #51 delivery.
 `build_object_feature` requires a fresh revision from `build_object_get`
 with `permissions=true` and effective Modify rights on the prim. Set `kind`
 and a nonempty `changes` object. For light, patch `enabled`, linear `color`
-(RGB), `intensity`, `radius`, or `falloff`. Existing flexible prims expose
+(RGB), `intensity`, `radius`, or `falloff`. Flexible prims expose
 `softness`, `gravity`, `tension`, `air_friction`, `wind_sensitivity` and
 `user_force`. Projectors expose `enabled`, a full-permission `texture_item`,
 `fov`, `focus` and `ambiance`. The projector's asset identity is never returned.
-Existing non-mirror reflection probes expose `enabled`, `ambiance`,
-`clip_distance` and `dynamic`. The animated mesh flag can be set explicitly
-on an unattached volume root. Native compound flexibility and probe-enabling
-operations still require additional integration because they change shape or
-flags; a reflector's mirror mode is handled by the native compound editor.
+Reflection probes expose `enabled`, `ambiance`, `clip_distance`, `shape`, and
+`mode` (static, dynamic, mirror_environment, mirror_everything). The legacy
+`dynamic` boolean is also accepted. Mirrors require a box and do not permit
+ambiance or clip-distance changes. The animated mesh flag can be set explicitly
+on an unattached volume root. Native compound enable and disable use the same root physics/phantom flags,
+path shape and click-action changes as the Build editor. Enabling a probe
+converts a parametric volume to a box or sphere, sets phantom, and makes all
+resulting faces transparent. Every coupled state must be observed before success.
+Sculpt and mesh conversion is refused when a parametric shape is required.
 The shared catalogue exposes typed `feature.*` observations with unavailable
 fields when the simulator has not reported the relevant parameter. A mutation
 uses the native packed extra-parameter block and requires a subsequent full

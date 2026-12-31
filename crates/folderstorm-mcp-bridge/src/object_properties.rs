@@ -108,6 +108,8 @@ macro_rules! field {
             enum_values: match $path.as_bytes() {
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
                 b"geometry.kind" => &["parametric", "sculpt", "mesh"],
+                b"feature.reflection_probe.shape" => &["box", "sphere"],
+                b"feature.reflection_probe.mode" => &["static", "dynamic", "mirror_environment", "mirror_everything"],
                 _ => &[],
             },
         }
@@ -510,6 +512,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Linear RGB and intensity alpha."
     ),
     field!(
+        "feature.light.intensity",
+        Number,
+        "0..1",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native light intensity."
+    ),
+    field!(
         "feature.light.radius",
         Number,
         "m",
@@ -643,6 +654,24 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         Some("build_object_feature"),
         "Native probe shape and update flags."
+    ),
+    field!(
+        "feature.reflection_probe.shape",
+        Enum,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native probe shape flag."
+    ),
+    field!(
+        "feature.reflection_probe.mode",
+        Enum,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native probe update and mirror flags."
     ),
     field!(
         "feature.animated_mesh.enabled",
