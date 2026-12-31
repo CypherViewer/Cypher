@@ -341,6 +341,42 @@ the same bounded recording and do not duplicate observations. The frame-side rin
 holds up to 5,000 queued sample references; original values remain in the existing
 bounded journal. `disarm` disables new triggers without erasing committed evidence.
 
+### Numerical recording summaries
+
+Use `recording_query` with `summary: {"field":"motion.angular_speed", "buckets":16}`
+to calculate exact scalar statistics over the selected committed time window.
+For a face property also specify `face`; optional `source` and `freshness` filter
+observations without converting them into another source. The response contains
+counts, mean, p05/p50/p95, and original timestamp/sequence for each minimum and
+maximum. Each time bucket retains first, last and extrema, with empty buckets
+representing gaps. Coverage reports observed, missed-schedule, unavailable,
+filtered and excluded counts. Live queries use a committed journal prefix.
+
+Use `exclude: [{"start_us":500000,"end_us":750000,"reason":"external impact"}]`
+inside the summary to omit an explicitly identified interval. Raw samples and
+markers are unchanged and remain queryable. The summary supports at most 64
+buckets and 16 exclusion intervals per query; it streams the bounded journal
+on the asynchronous query worker rather than allocating full capture snapshots.
+
+Each trigger window retains separate pre/post coverage for every configured
+track, including first/last original sample times and sequence numbers,
+queued and available snapshot counts, and missed schedule intervals. An absent
+track has explicit zero coverage. `prehistory_complete` says that every track's
+reference ring reached the entire requested pre-window; per-track coverage
+still reports missing samples. `post_complete` marks the elapsed end boundary,
+while sample counters describe what actually entered the journal queue. Query
+committed rows for evidence. Overlapping windows share sample references and
+retain independent coverage, even after the rolling reference ring wraps.
+
+A rule may specify `burst: {"track_id":"root","cadence":{"mode":"hz","hz":20},"duration_us":500000}`
+within its post-window to temporarily increase a configured track's fixed rate.
+Admission validates the highest possible overlapping rates against the 80 Hz
+aggregate cap. Overlapping bursts use the fastest admitted cadence and restore
+the pre-burst cadence when the last window expires. The recorder journals each
+actual cadence transition with its original elapsed time and configuration
+revision. Existing burst windows finish when disarming; normal edits to an
+actively overridden track wait for automatic restoration. `recording_triggers`
+reports the active baseline rates and any refused or unqueued burst transition.
 
 ### Portable camera pages
 

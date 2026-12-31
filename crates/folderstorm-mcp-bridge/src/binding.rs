@@ -105,7 +105,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING, 7),
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
-    (RECORDING_TRIGGERS, 1),
+    (RECORDING_TRIGGERS, 2),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -214,6 +214,12 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == crate::protocol::recording::QUERY
+        && arguments.get("summary").is_some()
+        && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
+    {
+        return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
     if spec.name == "navigation_control"
