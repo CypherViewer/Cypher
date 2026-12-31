@@ -1665,10 +1665,19 @@ impl Building {
         let args = known(args, &["shape", "position", "rotation", "scale"])?;
         let shape = text(args, "shape")?;
         let index = match shape {
-            "cube" => 0,
+            "cube" | "box" => 0,
+            "prism" => 1,
+            "pyramid" => 2,
+            "tetrahedron" => 3,
             "cylinder" => 4,
+            "half_cylinder" => 5,
             "cone" => 6,
+            "half_cone" => 7,
             "sphere" => 8,
+            "half_sphere" => 9,
+            "torus" => 10,
+            "tube" => 11,
+            "ring" => 12,
             _ => return Err(invalid(format!("`shape` is one of {}", SHAPES.join(", ")))),
         };
         let rotation = rotation(args)?.ok_or_else(|| invalid("`rotation` is required"))?;
