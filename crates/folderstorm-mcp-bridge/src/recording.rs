@@ -124,6 +124,17 @@ fn valid_token(value: &str) -> bool {
 
 pub const MAX_CAMERA_FRAMES: u64 = 120;
 pub const MAX_CAMERA_EDGE: u32 = 512;
+pub const MAX_CAMERA_KEYFRAMES: usize = 32;
+pub const MAX_CAMERA_VIEWS: usize = 2;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraKeyframe {
+    pub at_ms: u64,
+    pub position: [f32; 3],
+    /// Unit quaternion, with +X forward and +Z up.
+    pub rotation: [f32; 4],
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -139,36 +150,139 @@ pub enum CameraMode {
         inherit_rotation: bool,
         horizon_lock: bool,
     },
+    FixedGlobal {
+        position: [f64; 3],
+        focus: [f64; 3],
+    },
+    FixedPose {
+        position: [f32; 3],
+        rotation: [f32; 4],
+    },
+    Mounted {
+        object_id: String,
+        camera_offset: [f32; 3],
+        rotation_offset: [f32; 4],
+        inherit_rotation: bool,
+        horizon_lock: bool,
+    },
+    Orbit {
+        object_id: String,
+        radius: f32,
+        height: f32,
+        period_ms: u64,
+        initial_angle_degrees: f32,
+        focus_offset: [f32; 3],
+    },
+    Keyframed {
+        keyframes: Vec<CameraKeyframe>,
+    },
+}
+
+impl CameraMode {
+    pub fn target_id(&self) -> Option<&str> {
+        match self {
+            Self::Tracked { object_id, .. } | Self::Mounted { object_id, .. } | Self::Orbit { object_id, .. } => Some(object_id),
+            _ => None,
+        }
+    }
+
+    pub fn region_local(&self) -> bool {
+        matches!(self, Self::Fixed { .. } | Self::FixedPose { .. } | Self::Keyframed { .. })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraConfig {
     pub view: CameraMode,
+    #[serde(default)]
+    pub secondary_view: Option<CameraMode>,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
     pub hz: u8,
     pub width: u32,
     pub height: u32,
     pub fov_degrees: f32,
 }
 
-impl CameraConfig {
-    pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
+fn default_jpeg_quality() -> u8 {
+    75
+}
+fn first_camera_view() -> u8 {
+    1
+}
+
+impl CameraMode {
+    fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
         let finite = |point: &[f32; 3]| point.iter().all(|n| n.is_finite());
-        let mode = match &self.view {
+        let unit = |rotation: &[f32; 4]| {
+            rotation.iter().all(|n| n.is_finite()) && (rotation.iter().map(|n| n * n).sum::<f32>() - 1.0).abs() <= 0.001
+        };
+        let permitted_target = self.target_id().is_none_or(|id| tracks.iter().any(|track| track.object_id == id));
+        let mode = match self {
             CameraMode::Fixed { position, focus } => finite(position) && finite(focus) && position != focus,
+            CameraMode::FixedGlobal { position, focus } => position.iter().chain(focus).all(|n| n.is_finite()) && position != focus,
+            CameraMode::FixedPose { position, rotation } => finite(position) && unit(rotation),
             CameraMode::Tracked {
-                object_id,
                 camera_offset,
                 focus_offset,
                 ..
+            } => finite(camera_offset) && finite(focus_offset) && camera_offset != focus_offset,
+            CameraMode::Mounted {
+                camera_offset,
+                rotation_offset,
+                ..
+            } => finite(camera_offset) && unit(rotation_offset),
+            CameraMode::Orbit {
+                radius,
+                height,
+                period_ms,
+                initial_angle_degrees,
+                focus_offset,
+                ..
             } => {
-                tracks.iter().any(|track| &track.object_id == object_id)
-                    && finite(camera_offset)
+                (0.1..=64.0).contains(radius)
+                    && (-64.0..=64.0).contains(height)
+                    && (1000..=600_000).contains(period_ms)
+                    && initial_angle_degrees.is_finite()
                     && finite(focus_offset)
-                    && camera_offset != focus_offset
+            }
+            CameraMode::Keyframed { keyframes } => {
+                (2..=MAX_CAMERA_KEYFRAMES).contains(&keyframes.len())
+                    && keyframes[0].at_ms == 0
+                    && keyframes.windows(2).all(|pair| pair[0].at_ms < pair[1].at_ms)
+                    && keyframes
+                        .iter()
+                        .all(|key| key.at_ms <= duration_ms && finite(&key.position) && unit(&key.rotation))
             }
         };
-        mode && (1..=2).contains(&self.hz)
+        permitted_target && mode
+    }
+}
+
+impl CameraConfig {
+    pub fn view_count(&self) -> usize {
+        1 + usize::from(self.secondary_view.is_some())
+    }
+    pub fn view_at(&self, index: u8) -> Option<&CameraMode> {
+        match index {
+            1 => Some(&self.view),
+            2 => self.secondary_view.as_ref(),
+            _ => None,
+        }
+    }
+    pub fn scheduled_view(&self, elapsed_us: u64) -> u8 {
+        let interval = 1_000_000 / u64::from(self.hz.max(1));
+        (elapsed_us / interval % self.view_count() as u64) as u8 + 1
+    }
+    pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
+        self.view.validate(duration_ms, tracks)
+            && self
+                .secondary_view
+                .as_ref()
+                .is_none_or(|view| self.hz == 2 && view.validate(duration_ms, tracks))
+            && (40..=90).contains(&self.jpeg_quality)
+            && (1..=2).contains(&self.hz)
             && (128..=MAX_CAMERA_EDGE).contains(&self.width)
             && (128..=MAX_CAMERA_EDGE).contains(&self.height)
             && (5.0..=120.0).contains(&self.fov_degrees)
@@ -190,6 +304,8 @@ pub struct CameraPose {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraFrame {
     pub sequence: u64,
+    #[serde(default = "first_camera_view")]
+    pub view_index: u8,
     pub scheduled_us: u64,
     pub requested_us: u64,
     pub readback_us: Option<u64>,

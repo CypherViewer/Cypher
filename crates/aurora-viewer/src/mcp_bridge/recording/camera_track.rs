@@ -21,6 +21,7 @@ type EncodedImage = Result<([u32; 2], String), &'static str>;
 struct PendingFrame {
     tag: u64,
     frame: CameraFrame,
+    jpeg_quality: u8,
     encoding: Option<mpsc::Receiver<EncodedImage>>,
 }
 
@@ -31,7 +32,7 @@ pub(super) struct Track {
     missed: u64,
     queue_drops: u64,
     busy_drops: u64,
-    fixed_region: Option<u64>,
+    fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
     frames: Vec<CameraFrame>,
     pending: Option<PendingFrame>,
 }
@@ -49,10 +50,10 @@ pub(super) fn target_access(objects: &mut Objects, world: &World, mode: &CameraM
     if !allowed(world) {
         return Err(err(ErrorCode::PermissionDenied, "camera capture is restricted"));
     }
-    if let CameraMode::Tracked { object_id, .. } = mode {
+    if let Some(object_id) = mode.target_id() {
         let track = folderstorm_mcp_bridge::recording::TrackConfig {
             track_id: "camera".into(),
-            object_id: object_id.clone(),
+            object_id: object_id.to_owned(),
             fields: vec!["transform.position".into()],
             faces: vec![],
             cadence: Cadence::Hz { hz: 1 },
@@ -62,10 +63,39 @@ pub(super) fn target_access(objects: &mut Objects, world: &World, mode: &CameraM
     Ok(())
 }
 
-fn resolve(world: &World, config: &CameraConfig) -> Option<CameraPose> {
+pub(super) fn config_access(objects: &mut Objects, world: &World, config: &CameraConfig, now: Instant) -> Result<(), ToolError> {
+    target_access(objects, world, &config.view, now)?;
+    if let Some(view) = &config.secondary_view {
+        target_access(objects, world, view, now)?;
+    }
+    Ok(())
+}
+
+fn target_pose(world: &World, object_id: &str, region: u64) -> Option<(Vec3, Quat, String, u64)> {
+    let id = Uuid::parse_str(object_id).ok()?;
+    let idx = world.objects.index_of_uuid(&id)?;
+    let object = world.objects.get(idx)?;
+    if object.key.region != region {
+        return None;
+    }
+    let (position, rotation) = crate::build::replace::region_transform(world, idx)?;
+    rotation
+        .is_normalized()
+        .then_some((position, rotation, id.to_string(), object.full_update_serial))
+}
+
+fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8) -> Option<CameraPose> {
     let region = world.main_region?;
-    let (eye, focus, up, target, serial) = match &config.view {
+    let orientation = |value: &[f32; 4]| Quat::from_array(*value).normalize();
+    let positioned = |eye: Vec3, rotation: Quat| (eye, eye + rotation * Vec3::X, rotation * Vec3::Z, None, None);
+    let (eye, focus, up, target, serial) = match config.view_at(view_index)? {
         CameraMode::Fixed { position, focus } => (Vec3::from_array(*position), Vec3::from_array(*focus), Vec3::Z, None, None),
+        CameraMode::FixedGlobal { position, focus } => {
+            let origin = [(region >> 32) as f64, (region & 0xffff_ffff) as f64, 0.0];
+            let region_point = |point: &[f64; 3]| Vec3::new((point[0] - origin[0]) as f32, (point[1] - origin[1]) as f32, point[2] as f32);
+            (region_point(position), region_point(focus), Vec3::Z, None, None)
+        }
+        CameraMode::FixedPose { position, rotation } => positioned(Vec3::from_array(*position), orientation(rotation)),
         CameraMode::Tracked {
             object_id,
             camera_offset,
@@ -73,24 +103,58 @@ fn resolve(world: &World, config: &CameraConfig) -> Option<CameraPose> {
             inherit_rotation,
             horizon_lock,
         } => {
-            let id = Uuid::parse_str(object_id).ok()?;
-            let idx = world.objects.index_of_uuid(&id)?;
-            let object = world.objects.get(idx)?;
-            if object.key.region != region {
-                return None;
-            }
-            let (position, rotation) = crate::build::replace::region_transform(world, idx)?;
-            if !rotation.is_normalized() {
-                return None;
-            }
+            let (position, rotation, id, serial) = target_pose(world, object_id, region)?;
             let frame = if *inherit_rotation { rotation } else { Quat::IDENTITY };
             let up = if *horizon_lock { Vec3::Z } else { frame * Vec3::Z };
             (
                 position + frame * Vec3::from_array(*camera_offset),
                 position + frame * Vec3::from_array(*focus_offset),
                 up,
-                Some(id.to_string()),
-                Some(object.full_update_serial),
+                Some(id),
+                Some(serial),
+            )
+        }
+        CameraMode::Mounted {
+            object_id,
+            camera_offset,
+            rotation_offset,
+            inherit_rotation,
+            horizon_lock,
+        } => {
+            let (position, rotation, id, serial) = target_pose(world, object_id, region)?;
+            let frame = if *inherit_rotation { rotation } else { Quat::IDENTITY };
+            let eye = position + frame * Vec3::from_array(*camera_offset);
+            let rotation = frame * orientation(rotation_offset);
+            let up = if *horizon_lock { Vec3::Z } else { rotation * Vec3::Z };
+            (eye, eye + rotation * Vec3::X, up, Some(id), Some(serial))
+        }
+        CameraMode::Orbit {
+            object_id,
+            radius,
+            height,
+            period_ms,
+            initial_angle_degrees,
+            focus_offset,
+        } => {
+            let (position, _, id, serial) = target_pose(world, object_id, region)?;
+            let period_us = period_ms.saturating_mul(1000).max(1);
+            let angle = initial_angle_degrees.to_radians() + std::f32::consts::TAU * (elapsed_us % period_us) as f32 / period_us as f32;
+            let eye = position + Vec3::new(radius * angle.cos(), radius * angle.sin(), *height);
+            (eye, position + Vec3::from_array(*focus_offset), Vec3::Z, Some(id), Some(serial))
+        }
+        CameraMode::Keyframed { keyframes } => {
+            let at = elapsed_us as f64 / 1000.0;
+            let next = keyframes.partition_point(|key| key.at_ms as f64 <= at);
+            let before = keyframes.get(next.saturating_sub(1))?;
+            let after = keyframes.get(next).unwrap_or(before);
+            let alpha = if after.at_ms == before.at_ms {
+                0.0
+            } else {
+                ((at - before.at_ms as f64) / (after.at_ms - before.at_ms) as f64).clamp(0.0, 1.0) as f32
+            };
+            positioned(
+                Vec3::from_array(before.position).lerp(Vec3::from_array(after.position), alpha),
+                orientation(&before.rotation).slerp(orientation(&after.rotation), alpha),
             )
         }
     };
@@ -148,8 +212,10 @@ impl Track {
             self.busy_drops = self.busy_drops.saturating_add(1);
             return None;
         }
+        let view_index = config.scheduled_view(scheduled);
         let mut frame = CameraFrame {
             sequence: self.attempted,
+            view_index,
             scheduled_us: scheduled,
             requested_us: elapsed,
             readback_us: None,
@@ -161,14 +227,15 @@ impl Track {
         };
         match pose {
             Ok(pose) => {
-                if matches!(&config.view, CameraMode::Fixed { .. }) {
-                    self.fixed_region = Some(pose.region_handle);
+                if config.view_at(view_index).is_some_and(CameraMode::region_local) {
+                    self.fixed_regions[usize::from(view_index - 1)] = Some(pose.region_handle);
                 }
                 let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (TAG_BIT - 1));
                 frame.pose = Some(pose.clone());
                 self.pending = Some(PendingFrame {
                     tag,
                     frame,
+                    jpeg_quality: config.jpeg_quality,
                     encoding: None,
                 });
                 Some(Capture {
@@ -198,6 +265,7 @@ impl Track {
             self.cancel(writer, "render_unavailable");
             return;
         };
+        let quality = pending.jpeg_quality;
         let (send, receive) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new().name("cypher-camera-jpeg".into()).spawn(move || {
             let result = (|| {
@@ -206,7 +274,7 @@ impl Track {
                 }
                 let image = image::RgbaImage::from_raw(width, height, pixels).ok_or("invalid_image_buffer")?;
                 let mut bytes = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75)
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
                     .encode_image(&image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(image).to_rgb8()))
                     .map_err(|_| "jpeg_encoding_failed")?;
                 if bytes.len() > ENCODE_LIMIT {
@@ -257,17 +325,17 @@ impl Track {
         self.commit(pending.frame, writer);
     }
 
-    pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64) -> Option<&CameraFrame> {
+    pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<&CameraFrame> {
         self.frames
             .iter()
             .take(committed as usize)
-            .filter(|frame| frame.jpeg_base64.is_some())
+            .filter(|frame| frame.view_index == view_index && frame.jpeg_base64.is_some())
             .min_by_key(|frame| frame.requested_us.abs_diff(time))
             .filter(|frame| frame.requested_us.abs_diff(time) <= gap)
     }
-    pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64) -> Option<Value> {
-        let frame = self.nearest_image(time, gap, committed)?;
-        (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
+    pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<Value> {
+        let frame = self.nearest_image(time, gap, committed, view_index)?;
+        (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"view_index":frame.view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
     }
 
     pub(super) fn portable_page(&self, start: u64, end: u64, after: u64, include_images: bool, committed: u64) -> Value {
@@ -288,7 +356,7 @@ impl Track {
                 .pose
                 .as_ref()
                 .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees}));
-            rows.push(json!({"sequence":frame.sequence,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason}));
+            rows.push(json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason}));
         }
         let truncated = matches.next().is_some();
         let next = truncated.then(|| rows.last().and_then(|row| row["sequence"].as_u64())).flatten();
@@ -297,7 +365,7 @@ impl Track {
 
     pub(super) fn status(&self) -> Value {
         json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.frames.len(),
-            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"pending":self.pending.is_some()})
+            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":([1,2].map(|index|self.frames.iter().filter(|frame|frame.view_index==index).count())),"pending":self.pending.is_some()})
     }
 }
 
@@ -320,10 +388,13 @@ impl Recordings {
         let elapsed = clock.elapsed(now);
         for run in self.runs.values_mut() {
             if let Some(config) = &run.timeline.config.camera
-                && run.camera.pending.is_some()
+                && let Some(pending) = &run.camera.pending
             {
                 let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
-                let access = permit && target_access(objects, world, &config.view, now).is_ok();
+                let access = permit
+                    && config
+                        .view_at(pending.frame.view_index)
+                        .is_some_and(|view| target_access(objects, world, view, now).is_ok());
                 run.camera.poll(&run.writer, age, access);
             }
         }
@@ -340,17 +411,19 @@ impl Recordings {
             if !run.camera.is_due(age) {
                 continue;
             }
-            let pose = if matches!(&config.view, CameraMode::Fixed { .. })
-                && run.camera.fixed_region.is_some()
-                && run.camera.fixed_region != world.main_region
-            {
+            let view_index = config.scheduled_view(age);
+            let Some(view) = config.view_at(view_index) else {
+                continue;
+            };
+            let fixed_region = run.camera.fixed_regions[usize::from(view_index - 1)];
+            let pose = if view.region_local() && fixed_region.is_some() && fixed_region != world.main_region {
                 Err("fixed_region_changed")
             } else if !renderer_available || busy {
                 Err("renderer_or_encoder_busy")
-            } else if target_access(objects, world, &config.view, now).is_err() {
+            } else if target_access(objects, world, view, now).is_err() {
                 Err("target_unavailable_or_restricted")
             } else {
-                resolve(world, config).ok_or("invalid_or_out_of_range_pose")
+                resolve(world, config, age, view_index).ok_or("invalid_or_out_of_range_pose")
             };
             if let Some(job) = run.camera.begin(config, &run.writer, age, pose) {
                 busy = true;
@@ -386,6 +459,7 @@ impl Recordings {
             viewer_session: String,
             recording_id: String,
             sequence: Option<u64>,
+            view_index: Option<u8>,
             #[serde(default)]
             after_sequence: u64,
         }
@@ -408,7 +482,6 @@ impl Recordings {
             .objects
             .world
             .ok_or_else(|| err(ErrorCode::NotReady, "viewer world unavailable"))?;
-        target_access(objects, world, &config.view, now)?;
         let committed = run.writer.status().camera_frames_written as usize;
         if let Some(sequence) = args.sequence {
             let frame = run
@@ -416,16 +489,32 @@ impl Recordings {
                 .frames
                 .iter()
                 .take(committed)
-                .find(|frame| frame.sequence == sequence)
+                .find(|frame| frame.sequence == sequence && args.view_index.is_none_or(|index| index == frame.view_index))
                 .ok_or_else(|| err(ErrorCode::NotFound, "committed camera frame not found"))?;
+            target_access(
+                objects,
+                world,
+                config.view_at(frame.view_index).ok_or_else(|| invalid("unknown camera view"))?,
+                now,
+            )?;
             return Ok(json!({"recording_id":args.recording_id,"frame":frame}));
+        }
+        if let Some(index) = args.view_index {
+            target_access(
+                objects,
+                world,
+                config.view_at(index).ok_or_else(|| invalid("unknown camera view"))?,
+                now,
+            )?;
+        } else {
+            config_access(objects, world, config, now)?;
         }
         let mut matches = run
             .camera
             .frames
             .iter()
             .take(committed)
-            .filter(|frame| frame.sequence > args.after_sequence);
+            .filter(|frame| frame.sequence > args.after_sequence && args.view_index.is_none_or(|index| index == frame.view_index));
         let mut frames = Vec::new();
         for frame in matches.by_ref().take(16) {
             let mut metadata = serde_json::to_value(frame).map_err(|_| err(ErrorCode::Internal, "camera frame metadata unavailable"))?;
@@ -465,18 +554,88 @@ mod tests {
                 inherit_rotation: true,
                 horizon_lock: true,
             },
+            secondary_view: None,
+            jpeg_quality: 75,
             hz: 1,
             width: 128,
             height: 128,
             fov_degrees: 45.0,
         };
-        let pose = resolve(&world, &config).expect("resolved track");
+        let pose = resolve(&world, &config, 0, 1).expect("resolved track");
         assert!(Vec3::from_array(pose.position).abs_diff_eq(Vec3::new(8.0, 5.0, 21.0), 1e-4));
         assert!(Vec3::from_array(pose.focus).abs_diff_eq(Vec3::new(7.0, 8.0, 20.0), 1e-4));
         assert_eq!(pose.up, Vec3::Z.to_array());
         if let CameraMode::Tracked { object_id, .. } = &mut config.view {
             *object_id = Uuid::nil().to_string();
         }
-        assert!(resolve(&world, &config).is_none());
+        assert!(resolve(&world, &config, 0, 1).is_none());
+    }
+
+    #[test]
+    fn keyframed_and_mounted_cameras_use_monotonic_time_and_local_rotation() {
+        use folderstorm_mcp_bridge::recording::CameraKeyframe;
+        let mut world = plaza();
+        let object_id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0000_0076);
+        let idx = world.objects.index_of_uuid(&object_id).expect("fixture prim");
+        let object = world.objects.get_mut(idx).expect("loaded prim");
+        object.position = Vec3::new(8.0, 8.0, 20.0);
+        object.rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        world.agent.position = Vec3::new(8.0, 8.0, 20.0);
+        let mut config = CameraConfig {
+            view: CameraMode::Keyframed {
+                keyframes: vec![
+                    CameraKeyframe {
+                        at_ms: 0,
+                        position: [4.0, 8.0, 20.0],
+                        rotation: Quat::IDENTITY.to_array(),
+                    },
+                    CameraKeyframe {
+                        at_ms: 1000,
+                        position: [8.0, 8.0, 20.0],
+                        rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
+                    },
+                ],
+            },
+            secondary_view: None,
+            jpeg_quality: 75,
+            hz: 2,
+            width: 128,
+            height: 128,
+            fov_degrees: 45.0,
+        };
+        assert!(config.validate(2000, &[]));
+        assert!(!config.validate(500, &[]));
+        let halfway = resolve(&world, &config, 500_000, 1).expect("interpolated pose");
+        assert!(Vec3::from_array(halfway.position).abs_diff_eq(Vec3::new(6.0, 8.0, 20.0), 1e-4));
+        let direction = Vec3::from_array(halfway.focus) - Vec3::from_array(halfway.position);
+        assert!(direction.abs_diff_eq(Vec3::new(1.0, 1.0, 0.0).normalize(), 1e-4));
+        let held = resolve(&world, &config, 1_500_000, 1).expect("hold last pose");
+        assert_eq!(held.position, [8.0, 8.0, 20.0]);
+        config.view = CameraMode::Mounted {
+            object_id: object_id.to_string(),
+            camera_offset: [0.0, 0.0, 1.0],
+            rotation_offset: Quat::IDENTITY.to_array(),
+            inherit_rotation: true,
+            horizon_lock: false,
+        };
+        let mounted = resolve(&world, &config, 0, 1).expect("mounted pose");
+        assert!(Vec3::from_array(mounted.position).abs_diff_eq(Vec3::new(8.0, 7.0, 20.0), 1e-4));
+        assert!(Vec3::from_array(mounted.up).abs_diff_eq(-Vec3::Y, 1e-4));
+        config.view = CameraMode::Orbit {
+            object_id: object_id.to_string(),
+            radius: 4.0,
+            height: 1.0,
+            period_ms: 4000,
+            initial_angle_degrees: 0.0,
+            focus_offset: [0.0; 3],
+        };
+        let orbit = resolve(&world, &config, 1_000_000, 1).expect("quarter orbit");
+        assert!(Vec3::from_array(orbit.position).abs_diff_eq(Vec3::new(8.0, 12.0, 21.0), 1e-4));
+        let handle = world.main_region.expect("fixture region");
+        config.view = CameraMode::FixedGlobal {
+            position: [(handle >> 32) as f64 + 4.0, (handle & 0xffff_ffff) as f64 + 8.0, 20.0],
+            focus: [(handle >> 32) as f64 + 8.0, (handle & 0xffff_ffff) as f64 + 8.0, 20.0],
+        };
+        assert_eq!(resolve(&world, &config, 0, 1).expect("global pose").position, [4.0, 8.0, 20.0]);
     }
 }

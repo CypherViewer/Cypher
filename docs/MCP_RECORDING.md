@@ -277,17 +277,29 @@ one of:
 
 - `{"mode":"fixed","position":[x,y,z],"focus":[x,y,z]}` in the current region.
 - `{"mode":"tracked","object_id":"...","camera_offset":[x,y,z],"focus_offset":[x,y,z],"inherit_rotation":true,"horizon_lock":true}`.
+- `fixed_global` uses double-precision grid coordinates for `position` and `focus`.
+- `fixed_pose` uses a region position and a unit `[x,y,z,w]` quaternion.
+- `mounted` uses an authorized `object_id`, `camera_offset`, unit `rotation_offset`, `inherit_rotation`, and `horizon_lock`. The mounting rotation is composed after the inherited object rotation.
+- `orbit` uses an authorized `object_id`, `radius`, `height`, `period_ms`, `initial_angle_degrees`, and region-aligned `focus_offset`.
+- `keyframed` uses two to 32 `{at_ms, position, rotation}` entries beginning at zero, with increasing elapsed milliseconds. Position interpolates linearly and rotation by quaternion slerp; the final pose holds. The local quaternion convention is +X forward and +Z up.
 
 A tracked camera requires an authorized target included in the recording tracks.
 Offsets use the stored composed region transform when rotation inheritance is
 selected; otherwise they are region-aligned. The focus offset is independent of
 the camera offset. Horizon lock uses region Z, otherwise the tracked rotation
-sets up. The fixed camera stops capturing its original coordinates if the viewer
-crosses regions. Both eye and focus remain within 64 m of the avatar. RLVa camera
+sets up. Region-local fixed and keyframed cameras stop capturing their original
+coordinates if the viewer crosses regions. A global pose is converted to the
+current region frame. Target-dependent tracks report missing or restricted
+poses and resume on an authorized reacquisition. Both eye and focus remain within 64 m of the avatar. RLVa camera
 or location restrictions prevent capture and retrieval.
 
+Optionally include `secondary_view` with a separate camera mode. Set aggregate
+`hz` to 2 for two views, interleaved at 1 Hz each on the shared session clock.
 The existing secondary renderer supplies one independent color view at a time,
-without changing the primary camera or the native secondary-camera window. The
+without changing the primary camera or the native secondary-camera window. Each
+committed frame has a stable one-based `view_index`; filter `recording_camera_frames`
+by that index. Cameras preserve each view's region anchor and target authorization.
+JPEG quality is configurable with `jpeg_quality` from 40 to 90 (default 75). The
 viewer prioritizes that user window and other active capture work. At most one
 camera image is being rendered or encoded, with up to 120 scheduled images and
 bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are
@@ -330,6 +342,9 @@ monotonic sample sequence, elapsed time, anonymous marker timing, face selectors
 and the typed privacy-filtered observation values. The response contains an
 in-memory `archive_id` and the validated historical page; `get` retrieves it and
 `close` releases it. The page contains no link to live object or asset identities.
+Original camera views replay independently against the same elapsed timeline;
+missing or unauthorized frames remain absent, and legacy camera pages use view 1.
+
 The importer accepts at most four open pages, 16 observations per page and a
 512 KiB payload. No filesystem path or network resource is opened.
 
@@ -400,3 +415,19 @@ observed or explicitly annotated events; they do not infer collision forces.
 The live runner uses bounded observed native pose samples and the same metric
 logic. Place event markers in the appropriate trial steps; preserve the recording
 for original sample comparison and timing evidence.
+
+### Replay a portable archive locally
+
+Open a validated portable page with `recording_archive`, then use
+`recording_replay` with `action: "open_archive"`, up to four `archives` selectors,
+`local_origin: [x,y,z]`, `start_offset_us`, `duration_us`, `max_gap_us`, and
+`stream: "stored"` or `"predicted"`. Each selector has `archive_id` and an
+optional `anchor_us` or `marker_sequence`. The original anchor pose is mapped
+to the explicitly selected current-region point, within 64 metres of the avatar.
+Subsequent observed displacements and rotations render as an anonymous local
+ghost. The archive does not restore a live object, its region identity or its
+parent hierarchy; consequently trails are omitted when continuity cannot be
+established. Missing samples remain gaps. The same play, pause, seek and step
+controls apply. Original authorized JPEG frames remain synchronized at their
+archived timestamps when Camera access is available. Closing an archive also
+closes any replay using it.

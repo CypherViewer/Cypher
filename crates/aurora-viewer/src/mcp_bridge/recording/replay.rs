@@ -2,9 +2,9 @@
 use super::*;
 use base64::Engine as _;
 use folderstorm_mcp_bridge::object_properties::{Frame, Observation, Source};
-use folderstorm_mcp_bridge::recording::TrackConfig;
+use folderstorm_mcp_bridge::recording::{CameraFrame, TrackConfig};
 use folderstorm_mcp_bridge::recording_store::{ReconstructedSample, Window};
-use glam::Quat;
+use glam::{Quat, Vec3};
 use std::sync::Arc;
 
 const MAX_GHOSTS: usize = 4;
@@ -28,8 +28,24 @@ struct Selector {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveSelector {
+    archive_id: String,
+    anchor_us: Option<u64>,
+    marker_sequence: Option<u64>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
+    OpenArchive {
+        archives: Vec<ArchiveSelector>,
+        local_origin: [f32; 3],
+        start_offset_us: i64,
+        duration_us: u64,
+        max_gap_us: u64,
+        stream: Stream,
+    },
     Open {
         tracks: Vec<Selector>,
         start_offset_us: i64,
@@ -122,6 +138,8 @@ struct LoadedTrack {
     track: TrackConfig,
     anchor_us: u64,
     points: Vec<Point>,
+    archived: bool,
+    archive_images: Vec<CameraFrame>,
 }
 
 struct Prepared {
@@ -138,9 +156,10 @@ struct Load {
 }
 
 pub struct DisplayTrack {
+    pub archived: bool,
     pub ghost: Option<Ghost>,
     pub path: Vec<[f32; 3]>,
-    pub image: Option<DisplayImage>,
+    pub images: [Option<DisplayImage>; 2],
 }
 #[derive(Clone)]
 pub struct DisplayImage {
@@ -150,7 +169,7 @@ pub struct DisplayImage {
     pub pixels: Arc<egui::ColorImage>,
 }
 struct ImageJob {
-    index: usize,
+    index: (usize, u8),
     recording_id: String,
     sequence: u64,
     requested_us: u64,
@@ -165,7 +184,7 @@ pub struct Display {
 
 pub(super) struct Replay {
     load: Option<Load>,
-    images: BTreeMap<usize, DisplayImage>,
+    images: BTreeMap<(usize, u8), DisplayImage>,
     image_job: Option<ImageJob>,
     tracks: Vec<LoadedTrack>,
     start_offset_us: i64,
@@ -258,10 +277,162 @@ fn prepare_points(window: Window, prepared: Prepared, stream: Stream) -> std::io
         track: prepared.track,
         anchor_us: prepared.anchor_us,
         points,
+        archived: false,
+        archive_images: Vec::new(),
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ArchivePlacement {
+    region: u64,
+    origin: Vec3,
+    start_offset: i64,
+    duration: u64,
+    max_gap: u64,
+    stream: Stream,
+}
+fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlacement) -> Result<LoadedTrack, ToolError> {
+    let ArchivePlacement {
+        region,
+        origin,
+        start_offset,
+        duration,
+        max_gap,
+        stream,
+    } = placement;
+    let header = &page["manifest"];
+    let first = header["start_us"].as_u64().ok_or_else(|| invalid("archive start unavailable"))?;
+    let last = header["end_us"].as_u64().ok_or_else(|| invalid("archive end unavailable"))?;
+    let context = &header["context"];
+    let anchor = match (selector.anchor_us, selector.marker_sequence) {
+        (Some(anchor), None) => anchor,
+        (None, Some(marker)) => context["markers"]
+            .as_array()
+            .and_then(|markers| markers.iter().find(|value| value["sequence"] == marker))
+            .and_then(|value| value["elapsed_us"].as_u64())
+            .ok_or_else(|| err(ErrorCode::NotFound, "archive marker not found"))?,
+        (None, None) => first,
+        _ => return Err(invalid("choose an archive elapsed anchor or marker")),
+    };
+    let start = anchor
+        .checked_add_signed(start_offset)
+        .ok_or_else(|| invalid("archive replay starts before recording"))?;
+    let end = start
+        .checked_add(duration)
+        .ok_or_else(|| invalid("archive replay range overflow"))?;
+    if start < first || end > last || !(first..=last).contains(&anchor) {
+        return Err(invalid("archive replay must stay inside its validated page"));
+    }
+    let (pos, rot) = match stream {
+        Stream::Stored => ("transform.region_position", "transform.region_rotation"),
+        Stream::Predicted => ("motion.predicted_position", "motion.predicted_rotation"),
+    };
+    let fields: Vec<String> = serde_json::from_value(context["fields"].clone()).map_err(|_| invalid("archive fields unavailable"))?;
+    if !fields.iter().any(|field| field == pos) || !fields.iter().any(|field| field == rot) {
+        return Err(invalid("archive lacks required pose stream"));
+    }
+    let rows = page["samples"].as_array().ok_or_else(|| invalid("archive samples unavailable"))?;
+    let mut points = Vec::new();
+    for row in rows {
+        let time = row["elapsed_us"]
+            .as_u64()
+            .ok_or_else(|| invalid("archive sample time unavailable"))?;
+        let observation = |path: &str| {
+            serde_json::from_value::<Observation>(row["fields"][path].clone())
+                .ok()
+                .filter(|obs| obs.availability == Availability::Available)
+        };
+        let pose = (|| {
+            let position = observation(pos).filter(|obs| obs.frame == Some(Frame::Region))?;
+            let rotation = observation(rot)
+                .filter(|obs| obs.frame == Some(Frame::Region))
+                .and_then(|obs| numeric_vector::<4>(&obs))
+                .map(Quat::from_array)
+                .filter(|q| q.is_normalized())?;
+            let scale = observation("transform.scale")
+                .and_then(|obs| numeric_vector::<3>(&obs))
+                .filter(|v| v.iter().all(|v| *v > 0.0 && *v <= 64.0));
+            Some(Ghost {
+                region_handle: region,
+                position: numeric_vector::<3>(&position).filter(|point| point.iter().all(|value| value.abs() <= 4096.0))?,
+                rotation: rotation.to_array(),
+                scale: scale.unwrap_or([0.25; 3]),
+                bounds_known: scale.is_some(),
+                source: position.source?,
+                elapsed_us: time,
+                parent_known: false,
+                velocity: observation("motion.velocity")
+                    .filter(|obs| obs.frame == Some(Frame::Region))
+                    .and_then(|obs| numeric_vector::<3>(&obs)),
+                acceleration: observation("motion.acceleration")
+                    .filter(|obs| obs.frame == Some(Frame::Region))
+                    .and_then(|obs| numeric_vector::<3>(&obs)),
+                probes: Vec::new(),
+                parent: None,
+            })
+        })();
+        points.push(Point { time, ghost: pose });
+    }
+    let base = points
+        .iter()
+        .rev()
+        .find(|point| point.time <= anchor && anchor - point.time <= max_gap)
+        .and_then(|point| point.ghost.as_ref())
+        .ok_or_else(|| err(ErrorCode::NotReady, "archive anchor has no observed pose"))?;
+    let offset = origin - Vec3::from_array(base.position);
+    for point in &mut points {
+        if let Some(ghost) = &mut point.ghost {
+            ghost.position = (Vec3::from_array(ghost.position) + offset).to_array();
+        }
+    }
+    let images = context["camera"]["frames"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let sequence = row["sequence"].as_u64()?;
+                    Some(CameraFrame {
+                        sequence,
+                        view_index: row["view_index"].as_u64().and_then(|index| u8::try_from(index).ok()).unwrap_or(1),
+                        scheduled_us: row["scheduled_us"].as_u64()?,
+                        requested_us: row["requested_us"].as_u64()?,
+                        readback_us: row["readback_us"].as_u64(),
+                        completed_us: row["completed_us"].as_u64(),
+                        pose: None,
+                        size: serde_json::from_value(row["size"].clone()).ok(),
+                        jpeg_base64: row["jpeg_base64"].as_str().map(str::to_owned),
+                        dropped_reason: row["dropped_reason"].as_str().map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let track = TrackConfig {
+        track_id: "archive".into(),
+        object_id: String::new(),
+        fields,
+        faces: Vec::new(),
+        cadence: serde_json::from_value(context["cadence"].clone()).map_err(|_| invalid("archive cadence unavailable"))?,
+    };
+    Ok(LoadedTrack {
+        recording_id: selector.archive_id,
+        track,
+        anchor_us: anchor,
+        points,
+        archived: true,
+        archive_images: images,
     })
 }
 
 impl LoadedTrack {
+    fn archive_frame(&self, time: u64, gap: u64, view: u8, require_image: bool) -> Option<&CameraFrame> {
+        self.archive_images
+            .iter()
+            .filter(|frame| {
+                frame.view_index == view && (!require_image || frame.jpeg_base64.is_some()) && frame.requested_us.abs_diff(time) <= gap
+            })
+            .min_by_key(|frame| frame.requested_us.abs_diff(time))
+    }
     fn select(&self, time: u64, gap: u64) -> Option<&Ghost> {
         let index = self.points.partition_point(|point| point.time <= time).checked_sub(1)?;
         let point = self.points.get(index)?;
@@ -328,9 +499,10 @@ impl Replay {
                     .zip(time)
                     .map_or_else(Vec::new, |(ghost, time)| track.trail(time, self.max_gap_us, ghost));
                 DisplayTrack {
+                    archived: track.archived,
                     ghost,
                     path,
-                    image: self.images.get(&index).cloned(),
+                    images: [1, 2].map(|view| self.images.get(&(index, view)).cloned()),
                 }
             })
             .collect();
@@ -344,7 +516,7 @@ impl Replay {
     fn status(&self) -> Value {
         let tracks=self.tracks.iter().map(|track|{
             let ghost=self.time(track).and_then(|time|track.select(time,self.max_gap_us));
-            json!({"recording_id":track.recording_id,"track_id":track.track.track_id,"ghost":ghost,"samples":track.points.len(),"available":ghost.is_some()})
+            json!({"recording_id":track.recording_id,"track_id":track.track.track_id,"archive_anchored":track.archived,"ghost":ghost,"samples":track.points.len(),"available":ghost.is_some()})
         }).collect::<Vec<_>>();
         json!({"phase":if self.load.is_some(){"loading"}else if self.error.is_some(){"failed"}else if self.playing{"playing"}else{"paused"},"error":self.error,
             "cursor_us":self.offset(),"duration_us":self.duration_us,"start_offset_us":self.start_offset_us,"speed":self.speed,"loop":self.looping,"stream":self.stream,"tracks":tracks,"method":"hold_observed_pose_without_interpolation"})
@@ -398,20 +570,29 @@ impl Replay {
             self.image_job = None;
             return;
         }
-        let desired = self
-            .tracks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, track)| {
-                let run = runs.get(&track.recording_id)?;
-                let camera = run.timeline.config.camera.as_ref()?;
-                super::camera_track::target_access(objects, world, &camera.view, now).ok()?;
-                let frame = run
-                    .camera
-                    .nearest_image(self.time(track)?, self.max_gap_us, run.writer.status().camera_frames_written)?;
-                Some((index, track.recording_id.as_str(), frame))
-            })
-            .collect::<Vec<_>>();
+        let mut desired = Vec::new();
+        for (index, track) in self.tracks.iter().enumerate() {
+            let Some(time) = self.time(track) else { continue };
+            for view_index in 1..=2 {
+                let frame = if track.archived {
+                    track.archive_frame(time, self.max_gap_us, view_index, true)
+                } else {
+                    let Some(run) = runs.get(&track.recording_id) else { continue };
+                    let Some(config) = run.timeline.config.camera.as_ref() else {
+                        continue;
+                    };
+                    let Some(view) = config.view_at(view_index) else { continue };
+                    if super::camera_track::target_access(objects, world, view, now).is_err() {
+                        continue;
+                    }
+                    run.camera
+                        .nearest_image(time, self.max_gap_us, run.writer.status().camera_frames_written, view_index)
+                };
+                if let Some(frame) = frame {
+                    desired.push(((index, view_index), track.recording_id.as_str(), frame));
+                }
+            }
+        }
         self.images.retain(|index, image| {
             desired
                 .iter()
@@ -515,7 +696,7 @@ impl Replay {
             world: Some(world),
             props: &[],
         };
-        if self.tracks.iter().any(|track| {
+        if self.tracks.iter().filter(|track| !track.archived).any(|track| {
             Uuid::parse_str(&track.track.object_id)
                 .ok()
                 .is_none_or(|id| objects.build_prim(&scene, world, id).is_err())
@@ -548,6 +729,69 @@ impl Recordings {
             return Ok(json!({"phase":"closed"}));
         }
         match action {
+            Action::OpenArchive {
+                archives,
+                local_origin,
+                start_offset_us,
+                duration_us,
+                max_gap_us,
+                stream,
+            } => {
+                if archives.is_empty()
+                    || archives.len() > MAX_GHOSTS
+                    || !(1..=MAX_DURATION_US).contains(&duration_us)
+                    || !(50_000..=5_000_000).contains(&max_gap_us)
+                {
+                    return Err(invalid("invalid archive replay range or count"));
+                }
+                if self.replay.as_ref().is_some_and(Replay::active) {
+                    return Err(err(ErrorCode::Busy, "close the current replay first"));
+                }
+                let world = cx
+                    .objects
+                    .world
+                    .ok_or_else(|| err(ErrorCode::NotReady, "viewer world unavailable"))?;
+                let origin = Vec3::from_array(local_origin);
+                if !origin.is_finite() || origin.distance(world.agent.position) > 64.0 || world.rlva.has("showloc") {
+                    return Err(err(ErrorCode::NotAllowed, "archive local anchor outside permitted reach"));
+                }
+                let region = world.main_region.ok_or_else(|| err(ErrorCode::NotReady, "region unavailable"))?;
+                let mut tracks = Vec::new();
+                for selector in archives {
+                    let page = self
+                        .archives
+                        .get(&selector.archive_id)
+                        .ok_or_else(|| err(ErrorCode::NotFound, "archive not open"))?;
+                    tracks.push(archive_track(
+                        page,
+                        selector,
+                        ArchivePlacement {
+                            region,
+                            origin,
+                            start_offset: start_offset_us,
+                            duration: duration_us,
+                            max_gap: max_gap_us,
+                            stream,
+                        },
+                    )?);
+                }
+                self.replay = Some(Replay {
+                    load: None,
+                    tracks,
+                    images: BTreeMap::new(),
+                    image_job: None,
+                    start_offset_us,
+                    duration_us,
+                    max_gap_us,
+                    cursor: 0.0,
+                    stream,
+                    playing: false,
+                    speed: 1.0,
+                    looping: false,
+                    last: now,
+                    error: None,
+                });
+            }
             Action::Open {
                 tracks,
                 start_offset_us,
@@ -719,19 +963,32 @@ impl Recordings {
         };
         let mut result = replay.status();
         if camera_allowed && let Some(world) = cx.objects.world {
-            let refs: Vec<_> = replay
-                .tracks
-                .iter()
-                .filter_map(|track| {
-                    let run = self.runs.get(&track.recording_id)?;
-                    let camera = run.timeline.config.camera.as_ref()?;
-                    super::camera_track::target_access(objects, world, &camera.view, now).ok()?;
-                    let frame =
-                        run.camera
-                            .nearest_ref(replay.time(track)?, replay.max_gap_us, run.writer.status().camera_frames_written)?;
-                    Some(json!({"recording_id":track.recording_id,"frame":frame}))
-                })
-                .collect();
+            let mut refs = Vec::new();
+            for track in &replay.tracks {
+                let Some(time) = replay.time(track) else { continue };
+                for view_index in 1..=2 {
+                    if track.archived {
+                        if let Some(frame) = track.archive_frame(time, replay.max_gap_us, view_index, false) {
+                            refs.push(json!({"archive_id":track.recording_id,"frame":{"sequence":frame.sequence,"view_index":view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"dropped_reason":frame.dropped_reason}}));
+                        }
+                    } else {
+                        let Some(run) = self.runs.get(&track.recording_id) else { continue };
+                        let Some(config) = run.timeline.config.camera.as_ref() else {
+                            continue;
+                        };
+                        let Some(view) = config.view_at(view_index) else { continue };
+                        if super::camera_track::target_access(objects, world, view, now).is_err() {
+                            continue;
+                        }
+                        if let Some(frame) =
+                            run.camera
+                                .nearest_ref(time, replay.max_gap_us, run.writer.status().camera_frames_written, view_index)
+                        {
+                            refs.push(json!({"recording_id":track.recording_id,"frame":frame}));
+                        }
+                    }
+                }
+            }
             result["camera_frame_refs"] = json!(refs);
         }
         Ok(result)
@@ -763,10 +1020,59 @@ mod tests {
     }
 
     #[test]
+    fn anonymous_archive_replay_anchors_poses_locally_without_live_identity() {
+        use folderstorm_mcp_bridge::object_properties::Freshness;
+        let pose = |x: f32| {
+            json!({
+                "transform.region_position": Observation::available(json!([x,20.0,30.0]),Source::Received,Freshness::Cached,Some(Frame::Region)),
+                "transform.region_rotation": Observation::available(json!([0.0,0.0,0.0,1.0]),Source::Received,Freshness::Cached,Some(Frame::Region)),
+            })
+        };
+        let mut page = json!({"manifest":{"start_us":0,"end_us":1_000_000,"context":{"fields":["transform.region_position","transform.region_rotation"],"cadence":{"mode":"hz","hz":2},"markers":[{"sequence":1,"elapsed_us":0}]}},"samples":[{"elapsed_us":0,"fields":pose(10.0)},{"elapsed_us":500_000,"fields":pose(12.0)},{"elapsed_us":1_000_000,"fields":{}}]});
+        page["manifest"]["context"]["camera"]["frames"] = json!([
+            {"sequence":1,"scheduled_us":0,"requested_us":10_000,"jpeg_base64":"first","size":[128,128]},
+            {"sequence":2,"view_index":2,"scheduled_us":100_000,"requested_us":110_000,"jpeg_base64":"second","size":[128,128]},
+            {"sequence":3,"view_index":1,"scheduled_us":200_000,"requested_us":210_000,"dropped_reason":"test_gap"}
+        ]);
+        let selector = ArchiveSelector {
+            archive_id: "arc-fixture".into(),
+            anchor_us: None,
+            marker_sequence: Some(1),
+        };
+        let track = archive_track(
+            &page,
+            selector,
+            ArchivePlacement {
+                region: 99,
+                origin: Vec3::new(100.0, 100.0, 40.0),
+                start_offset: 0,
+                duration: 1_000_000,
+                max_gap: 200_000,
+                stream: Stream::Stored,
+            },
+        )
+        .expect("anonymous archive replay");
+        assert!(track.archived && track.track.object_id.is_empty());
+        assert_eq!(track.archive_frame(110_000, 150_000, 1, true).unwrap().sequence, 1);
+        assert_eq!(track.archive_frame(110_000, 150_000, 2, true).unwrap().sequence, 2);
+        assert_eq!(track.archive_frame(210_000, 150_000, 1, false).unwrap().sequence, 3);
+        assert!(track.archive_frame(210_000, 150_000, 1, true).is_none());
+        assert_eq!(track.select(0, 200_000).expect("local anchor").position, [100.0, 100.0, 40.0]);
+        let ghost = track.select(500_000, 200_000).expect("local displacement");
+        assert_eq!(ghost.position, [102.0, 100.0, 40.0]);
+        assert_eq!(ghost.region_handle, 99);
+        assert!(!ghost.parent_known);
+        assert!(track.trail(500_000, 200_000, ghost).is_empty());
+        assert!(track.select(1_000_000, 200_000).is_none());
+    }
+
+    #[test]
     fn historical_trails_stop_at_missing_samples_relinks_regions_and_gaps() {
         let track = LoadedTrack {
             recording_id: "test".into(),
             anchor_us: 0,
+            archived: false,
+            archive_images: Vec::new(),
             track: TrackConfig {
                 track_id: "child".into(),
                 object_id: "test".into(),

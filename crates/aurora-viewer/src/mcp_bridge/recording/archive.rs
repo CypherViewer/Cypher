@@ -51,6 +51,8 @@ struct PortableCameraPage {
 #[serde(deny_unknown_fields)]
 struct PortableFrame {
     sequence: u64,
+    #[serde(default = "default_view_index")]
+    view_index: u8,
     scheduled_us: u64,
     requested_us: u64,
     readback_us: Option<u64>,
@@ -69,6 +71,9 @@ struct PortablePose {
     up: [f32; 3],
     fov_degrees: f32,
 }
+fn default_view_index() -> u8 {
+    1
+}
 impl PortableCameraPage {
     fn validate(&self, start: u64, end: u64) -> Result<(), ToolError> {
         if self.frames.len() > 4 || self.truncated != self.next_after_sequence.is_some() {
@@ -77,6 +82,7 @@ impl PortableCameraPage {
         let mut prior = 0;
         for frame in &self.frames {
             if frame.sequence <= prior
+                || !(1..=2).contains(&frame.view_index)
                 || !(start..=end).contains(&frame.requested_us)
                 || frame.scheduled_us > frame.requested_us
                 || frame.readback_us.is_some_and(|time| time < frame.requested_us)
@@ -295,6 +301,9 @@ impl Recordings {
             }
             "close" => {
                 let id = request.archive_id.ok_or_else(|| invalid("archive_id required"))?;
+                if self.replay.as_ref().is_some_and(|replay| replay.references(&id)) {
+                    self.replay = None;
+                }
                 if self.archives.remove(&id).is_none() {
                     return Err(err(ErrorCode::NotFound, "archive not open"));
                 }
@@ -320,8 +329,18 @@ mod tests {
         let data = json!({"frames":[{"sequence":1,"scheduled_us":0,"requested_us":10,"readback_us":20,"completed_us":25,"pose":{"position":[1.0,2.0,3.0],"focus":[1.0,2.0,0.0],"up":[0.0,1.0,0.0],"fov_degrees":55.0},"size":[128,128],"has_image":true,"jpeg_base64":encoded,"dropped_reason":null}],"truncated":false,"next_after_sequence":null});
         let page: PortableCameraPage = serde_json::from_value(data.clone()).expect("page");
         page.validate(0, 100).expect("valid JPEG and pose");
-        assert_eq!(serde_json::to_value(&page).expect("roundtrip"), data);
-        let mut bad = data;
+        let mut normalized = data;
+        normalized["frames"][0]["view_index"] = json!(1);
+        assert_eq!(serde_json::to_value(&page).expect("legacy single-view normalization"), normalized);
+        normalized["frames"][0]["view_index"] = json!(2);
+        let page: PortableCameraPage = serde_json::from_value(normalized.clone()).expect("second view");
+        page.validate(0, 100).expect("valid second-view frame");
+        assert_eq!(serde_json::to_value(&page).expect("second-view roundtrip"), normalized);
+        let mut bad = normalized.clone();
+        bad["frames"][0]["view_index"] = json!(3);
+        let page: PortableCameraPage = serde_json::from_value(bad).expect("typed page");
+        assert!(page.validate(0, 100).is_err());
+        let mut bad = normalized;
         bad["frames"][0]["size"] = json!([256, 256]);
         let page: PortableCameraPage = serde_json::from_value(bad).expect("typed page");
         assert!(page.validate(0, 100).is_err());

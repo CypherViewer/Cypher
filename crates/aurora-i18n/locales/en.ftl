@@ -19580,10 +19580,11 @@ fs-mcp-replay-history = Historical replay
 fs-mcp-replay-time = { $seconds } s / { $duration } s
 fs-mcp-replay-tracks = { $count } of { $total } tracks visible
 fs-mcp-replay-ghost = Recorded track { $track }
+fs-mcp-replay-archive-ghost = Archive track { $track } (local anchor)
 fs-mcp-replay-placeholder = Recorded track { $track } (bounds unknown)
 fs-mcp-automation-cancel = Click here to cancel
 
-fs-mcp-replay-camera-frame = Recorded camera { $track } · { $seconds } s
+fs-mcp-replay-camera-frame = Recorded track { $track } · view { $view } · { $seconds } s
 
 fs-mcp-replay-velocity = Velocity vector · 0.25 s scale
 fs-mcp-replay-acceleration = Acceleration vector · 0.25 s² scale
