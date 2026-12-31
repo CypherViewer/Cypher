@@ -452,9 +452,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_materials_require_v8_without_breaking_pbr_edits() {
+        let current = capabilities();
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 7);
+        let material = protocol::tool(building::MATERIAL).expect("material tool");
+        for arguments in [json!({"face":0,"legacy":{"glossiness":100}}), json!({"face":0,"reset_legacy":true})] {
+            assert!(check_arguments(&current, material, &arguments).is_ok());
+            assert_eq!(
+                check_arguments(&previous, material, &arguments).expect_err("older viewer").code,
+                ErrorCode::Unsupported
+            );
+        }
+        assert!(check_arguments(&previous, material, &json!({"face":0,"overrides":{"roughness":0.5}})).is_ok());
+    }
+
+    #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 7);
+        assert_eq!(current[BUILDING], 8);
         let mut v5 = current.clone();
         v5.insert(BUILDING.to_owned(), 5);
         let shape = protocol::tool(building::SHAPE).expect("listed");
