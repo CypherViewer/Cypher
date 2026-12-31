@@ -142,6 +142,21 @@ per-link physics mutation and recording refresh cadence remain open in
 #52/#57. The native panel uses the same optional-field parser so a
 shape-only response preserves its existing material settings.
 
+### Guarded physics writes
+
+`build_object_physics` accepts one of three operations at a current object
+revision: `params` (shape, density, friction, restitution, gravity multiplier),
+root `flags` (physical, phantom, temporary), or a native `material_code` (0–6).
+For parameter patches, refresh `physics.revision` together with the desired
+physics fields using `build_object_inspect`. The token is issued only for a fresh,
+complete per-link capability response. A shape-only report cannot authorize an
+ExtraPhysics message that would guess other material parameters. Root shape None
+and unverified mesh prim-shape changes are refused. Parameter edits preserve all
+unrequested values and the current root flags, even when a child's flag copy is
+stale. Full simulator readback must match the expected complete parameter set.
+Root flags and material codes require a subsequent full object update. Enabling
+physics may change simulator motion. Refresh the materials after a preset change.
+
 ### Physical root movement
 
 `build_object_transform` permits direct root position and rotation changes on a
@@ -151,3 +166,8 @@ preview, physics toggle or stand command. Resize and child edits of physical
 linksets remain excluded. The result reports `physical_motion.momentum` as
 `unknown` because actual simulator momentum is not guaranteed by the command.
 Confirm the observed pose and seat separately before starting a trial.
+Seat controls wait up to ten seconds for the simulator parent transition.
+The response identifies the observed seat prim and linkset root when seated.
+`navigation_status` reports `pending_seat` and `last_seat`; timeout, cancellation,
+and region or permission change report an unconfirmed result. Inspect its actual
+outcome before submitting another seat command.
