@@ -1,5 +1,6 @@
 //! Viewer-owned object-property recordings. The frame thread samples a
 //! bounded number of tracks, while storage runs on separate bounded workers.
+mod archive;
 mod comparison;
 mod controls;
 mod export;
@@ -183,6 +184,7 @@ pub(crate) struct Recordings {
     clock: Option<ClockAnchor>,
     root: Option<PathBuf>,
     runs: BTreeMap<String, Run>,
+    archives: BTreeMap<String, Value>,
     deleted: VecDeque<(String, String)>,
     round_robin: usize,
     query: Option<query::QueryWait>,
@@ -283,6 +285,7 @@ impl Recordings {
                     json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>() }),
                 )
             }
+            tool::ARCHIVE => self.archive_call(args, cx),
             tool::MARK => self.mark(args, cx, elapsed),
             tool::EVENTS => self.events(args, cx),
             tool::UPDATE => {

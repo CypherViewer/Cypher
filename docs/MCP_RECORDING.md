@@ -267,3 +267,16 @@ included. JSONL has a manifest line followed by samples; CSV uses one row per
 field and face. Request further pages with `next_after_sequence`. Archive JSON
 can be reopened locally without the original viewer session or grid connection.
 Camera frames and portable multi-track manifests are tracked under #59/#63.
+
+
+### Reopen a portable page
+
+In a clean isolated viewer session, call `recording_archive` with `action: open`,
+the exact archive JSON `payload` returned by `recording_export`, its `sha256`,
+and the new `viewer_session`. The viewer validates size, digest, schema,
+monotonic sample sequence, elapsed time, anonymous marker timing, face selectors
+and the typed privacy-filtered observation values. The response contains an
+in-memory `archive_id` and the validated historical page; `get` retrieves it and
+`close` releases it. The page contains no link to live object or asset identities.
+The importer accepts at most four open pages, 16 observations per page and a
+512 KiB payload. No filesystem path or network resource is opened.

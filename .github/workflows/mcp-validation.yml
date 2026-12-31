@@ -50,3 +50,5 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::tests::'
       - name: Isolated demo state root tests
         run: cargo test --profile ci --locked -p aurora-viewer 'test_root::'
+      - name: Portable recording archive tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::archive::tests::'

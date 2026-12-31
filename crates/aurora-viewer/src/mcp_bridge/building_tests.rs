@@ -2033,6 +2033,28 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(reopened["manifest"]["context"]["markers"][0]["elapsed_us"], 7_500_000);
     assert_eq!(reopened["samples"][0]["fields"]["motion.speed"]["value"], 5.0);
     assert!(reopened["samples"][0].get("snapshot").is_none());
+    let mut clean_desk = desk_with(allow_all());
+    let clean_session = format!("vs-{}", Uuid::new_v4().simple());
+    clean_desk.set_login(1, Some(clean_session.clone()));
+    let mut clean_view = ctx(&world);
+    clean_view.viewer_session = Some(clean_session.clone());
+    let (import, answer) = call(
+        recording::ARCHIVE,
+        json!({"viewer_session":clean_session,"action":"open","payload":payload,"sha256":expected}),
+    );
+    clean_desk.take(import, &clean_view, end);
+    let imported = answered(&answer).expect("reopened in independent session");
+    assert_eq!(imported["archive"]["samples"], reopened["samples"]);
+    assert_eq!(imported["archive"]["manifest"], reopened["manifest"]);
+    assert_eq!(imported["world_objects_bound"], false);
+    let archive_id = imported["archive_id"].clone();
+    let (close, answer) = call(
+        recording::ARCHIVE,
+        json!({"viewer_session":clean_session,"action":"close","archive_id":archive_id}),
+    );
+    clean_desk.take(close, &clean_view, end);
+    assert_eq!(answered(&answer).expect("archive closed")["closed"], true);
+    clean_desk.close();
 
     let (revoked, answer) = call(recording::QUERY, query_args);
     desk.take(revoked, &view, end);

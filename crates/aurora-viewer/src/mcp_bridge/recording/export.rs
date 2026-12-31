@@ -29,7 +29,7 @@ pub(super) fn safe_field(path: &str) -> bool {
     })
 }
 
-fn safe_observation(path: &str, value: &Value) -> Option<Value> {
+pub(super) fn safe_observation(path: &str, value: &Value) -> Option<Value> {
     let spec = field_spec(path)?;
     if !safe_field(path) {
         return None;
