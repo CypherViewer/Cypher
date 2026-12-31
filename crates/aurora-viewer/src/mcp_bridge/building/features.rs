@@ -194,13 +194,13 @@ impl Building {
                     } else {
                         flags = (flags & !FLAGS_USE_PHYSICS) | FLAGS_PHANTOM;
                     }
-                    preceding.push(BuildCmd::SetFlags {
+                    let flag_update = BuildCmd::SetFlags {
                         handle: t.handle,
                         local_id: root.key.local_id,
                         physics: flags & FLAGS_USE_PHYSICS != 0,
                         temporary: flags & FLAGS_TEMPORARY_ON_REZ != 0,
                         phantom: flags & FLAGS_PHANTOM != 0,
-                    });
+                    };
                     coupled.root_flags = Some((root.full_id, root.full_update_serial, flags));
                     let mut volume = o.volume;
                     volume.path.curve_type = if off { LL_PCODE_PATH_LINE } else { LL_PCODE_PATH_FLEXIBLE };
@@ -211,6 +211,14 @@ impl Building {
                         shape,
                     });
                     coupled.shape = Some(shape);
+                    // The simulator enforces phantom while the path is still
+                    // flexible. Clear it only after the removal and regular
+                    // path update have been submitted through the same circuit.
+                    if off {
+                        followups.push(flag_update);
+                    } else {
+                        preceding.push(flag_update);
+                    }
                 }
                 let mut f = o.extra.flexible.unwrap_or(FLEX_DEFAULT);
                 if let Some(v) = patch.get("softness") {

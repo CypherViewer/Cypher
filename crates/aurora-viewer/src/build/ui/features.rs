@@ -426,12 +426,16 @@ fn set_flexible(tool: &mut BuildTool, world: &mut World, idx: usize, on: bool, c
         tool.set_flags(world, Some(false), None, Some(true));
         tool.set_extra(world, idx, Extra::Flexible(Some(FLEX_DEFAULT)));
     } else {
-        tool.set_flags(world, None, None, Some(false));
         tool.set_extra(world, idx, Extra::Flexible(None));
     }
     if let Some(mut v) = world.objects.get(idx).map(|o| o.volume) {
         v.path.curve_type = if on { LL_PCODE_PATH_FLEXIBLE } else { LL_PCODE_PATH_LINE };
         tool.set_shape(world, idx, v);
+    }
+    if !on {
+        // A flexible path is forced phantom by the simulator. Clearing the
+        // flag before reverting the path can be ignored by the simulator.
+        tool.set_flags(world, None, None, Some(false));
     }
 }
 
