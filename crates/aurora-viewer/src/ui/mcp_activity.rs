@@ -83,6 +83,66 @@ mod tests {
         }
     }
     #[test]
+    fn active_banner_cancel_button_receives_a_native_egui_click() {
+        fn label_rect(shape: &egui::Shape, label: &str) -> Option<Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == label && !t.galley.elided => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| label_rect(s, label)),
+                _ => None,
+            }
+        }
+        let ctx = egui::Context::default();
+        let theme = crate::theme::Theme::default();
+        theme.apply(&ctx, 1.0);
+        crate::ui::fonts::apply(&ctx, crate::ui::fonts::DEFAULT);
+        let palette = theme.palette();
+        let mut time = 0.0;
+        let mut frame = |active, events| {
+            time += 0.1;
+            let mut cancelled = false;
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    cancelled = show(&ctx, &palette, active);
+                },
+            );
+            (crate::ui::login::test_output(out), cancelled)
+        };
+        let label = aurora_i18n::tr!("fs-mcp-automation-cancel");
+        let (idle, cancelled) = frame(false, vec![]);
+        assert!(!cancelled);
+        assert!(idle.shapes.iter().all(|shape| label_rect(&shape.shape, label).is_none()));
+        for _ in 0..3 {
+            frame(true, vec![]);
+        }
+        let (active, _) = frame(true, vec![]);
+        let at = active
+            .shapes
+            .iter()
+            .find_map(|shape| label_rect(&shape.shape, label))
+            .expect("visible cancel label")
+            .center();
+        let click = |pressed| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        assert!(!frame(true, click(true)).1);
+        assert!(frame(true, click(false)).1);
+    }
+
+    #[test]
     fn narrow_viewports_keep_the_gradient_inside_the_viewport() {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(20.0, 12.0));
         let mesh = perimeter(rect, Color32::GREEN);
