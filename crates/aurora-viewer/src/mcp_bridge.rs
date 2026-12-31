@@ -978,6 +978,10 @@ pub fn held_input_set(requests: Vec<held_input::Request>) {
     with(|rt| rt.desk.held_input.replace_sequence(requests, Instant::now()));
 }
 
+pub fn held_input_cancel(reason: &'static str) {
+    with(|rt| rt.desk.held_input.cancel(reason));
+}
+
 pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
     with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
 }

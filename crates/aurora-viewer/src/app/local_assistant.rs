@@ -98,7 +98,7 @@ impl App {
     pub(super) fn local_assistant_frame(&mut self) {
         self.assistant_release_due();
         if !self.in_world() {
-            mcp_bridge::held_input_frame(false);
+            mcp_bridge::held_input_cancel("world_unavailable");
             self.assistant_cancel_mouse();
         }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
@@ -758,7 +758,7 @@ impl App {
                     return Err(denied());
                 }
                 if self.camera.mouselook() != enabled {
-                    mcp_bridge::held_input_frame(false);
+                    mcp_bridge::held_input_cancel("camera_mode_changed");
                     self.assistant_cancel_mouse();
                     self.toggle_mouselook();
                 }

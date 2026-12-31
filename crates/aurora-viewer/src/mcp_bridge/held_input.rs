@@ -138,11 +138,13 @@ struct TimedStep {
 #[derive(Default)]
 pub struct Lease {
     steps: VecDeque<TimedStep>,
+    last_release: Option<&'static str>,
 }
 
 impl Lease {
     pub fn replace(&mut self, request: Request, now: Instant) {
-        self.clear();
+        self.steps.clear();
+        self.last_release = request.keys.is_empty().then_some("explicit_release");
         if !request.keys.is_empty() {
             self.steps.push_back(TimedStep {
                 keys: request.keys,
@@ -159,7 +161,8 @@ impl Lease {
             self.replace(request, now);
             return;
         }
-        self.clear();
+        self.steps.clear();
+        self.last_release = None;
         let mut deadline = now;
         for (index, request) in requests.into_iter().enumerate() {
             deadline += request.duration;
@@ -172,6 +175,13 @@ impl Lease {
     }
 
     pub fn clear(&mut self) {
+        self.cancel("cleared");
+    }
+
+    pub fn cancel(&mut self, reason: &'static str) {
+        if !self.steps.is_empty() {
+            self.last_release = Some(reason);
+        }
         self.steps.clear();
     }
 
@@ -181,10 +191,14 @@ impl Lease {
 
     pub fn frame(&mut self, allowed: bool, now: Instant) -> Vec<Key> {
         if !allowed {
-            self.clear();
+            self.cancel("permission_or_viewer_unavailable");
         }
+        let had_steps = !self.steps.is_empty();
         while self.steps.front().is_some_and(|step| step.deadline <= now) {
             self.steps.pop_front();
+        }
+        if had_steps && self.steps.is_empty() {
+            self.last_release = Some("expired");
         }
         self.steps.front().map_or_else(Vec::new, |step| step.keys.clone())
     }
@@ -192,7 +206,7 @@ impl Lease {
     pub fn status(&self, now: Instant) -> Value {
         let current = self.steps.iter().find(|step| now < step.deadline);
         let keys: Vec<_> = current.map_or_else(Vec::new, |step| step.keys.iter().map(|key| key.name()).collect());
-        json!({"keys":keys,"remaining_ms":current.map_or(0, |step| step.deadline.saturating_duration_since(now).as_millis() as u64),"step_index":current.map(|step|step.index),"sequence_remaining_ms":self.steps.back().map_or(0, |step|step.deadline.saturating_duration_since(now).as_millis() as u64)})
+        json!({"keys":keys,"remaining_ms":current.map_or(0, |step| step.deadline.saturating_duration_since(now).as_millis() as u64),"step_index":current.map(|step|step.index),"sequence_remaining_ms":self.steps.back().map_or(0, |step|step.deadline.saturating_duration_since(now).as_millis() as u64),"last_release_reason":self.last_release})
     }
 }
 
@@ -250,6 +264,7 @@ mod tests {
         assert_eq!(lease.status(reverse)["sequence_remaining_ms"], 300);
         assert!(lease.frame(false, reverse).is_empty());
         assert!(!lease.active(reverse));
+        assert_eq!(lease.status(reverse)["last_release_reason"], "permission_or_viewer_unavailable");
         lease.replace_sequence(parse_sequence(&steps).unwrap(), start);
         assert_eq!(lease.frame(true, reverse), vec![Key::Back]);
         assert!(lease.frame(true, start + Duration::from_millis(900)).is_empty());

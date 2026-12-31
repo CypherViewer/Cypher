@@ -387,7 +387,7 @@ impl App {
     /// A mouse button of the window, pressed or released: handled now, or
     /// in its turn behind the click that waits for its depth.
     pub(super) fn mouse_input(&mut self, button: MouseButton, pressed: bool, over_ui: bool) {
-        crate::mcp_bridge::held_input_frame(false);
+        crate::mcp_bridge::held_input_cancel("manual_mouse_button");
         self.assistant_cancel_mouse();
         if self.studio_mouse(button, pressed, over_ui) {
             return;

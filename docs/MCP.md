@@ -266,6 +266,8 @@ view, or held zoom in mouselook. LSL has separate normal and mouselook left
 button controls.
 Empty steps are timed release intervals; missed steps expire rather than being
 replayed after a delayed frame. Cancellation releases the entire sequence.
+The status also exposes `last_release_reason` to distinguish timer expiry,
+explicit release, physical input, focus loss and restricted camera or pointer.
 Use `navigation_status.held_input` to
 inspect the active lease and remaining milliseconds.
 

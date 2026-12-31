@@ -11344,7 +11344,7 @@ impl App {
             axes
         };
         if blocked {
-            crate::mcp_bridge::held_input_frame(false);
+            crate::mcp_bridge::held_input_cancel("viewer_mode_blocked");
             self.assistant_cancel_mouse();
             self.input = MoveInput::default();
             return;
@@ -11431,6 +11431,18 @@ impl App {
                 || self.game_control_has_movement();
         let automation_allowed = self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none();
         if !automation_allowed {
+            let reason = if !self.focused {
+                "focus_lost"
+            } else if typing {
+                "keyboard_focus"
+            } else if manual_input {
+                "manual_movement"
+            } else if self.autopilot.is_some() {
+                "autopilot_active"
+            } else {
+                "viewer_mode_blocked"
+            };
+            crate::mcp_bridge::held_input_cancel(reason);
             self.assistant_cancel_mouse();
         }
         let mut held = crate::mcp_bridge::held_input_frame(automation_allowed);
@@ -11438,8 +11450,12 @@ impl App {
         use crate::mcp_bridge::held_input::Key;
         let left = held.contains(&Key::MouseLeft);
         let right = held.contains(&Key::MouseRight);
-        if ((left || right) && !self.mcp_left_button_allowed()) || (held.contains(&Key::Brake) && self.world.agent.is_sitting()) {
-            held = crate::mcp_bridge::held_input_frame(false);
+        if (left && !self.mcp_held_left_button_allowed())
+            || (right && !self.mcp_left_button_allowed())
+            || (held.contains(&Key::Brake) && self.world.agent.is_sitting())
+        {
+            crate::mcp_bridge::held_input_cancel("pointer_or_seat_restricted");
+            held.clear();
             self.assistant_cancel_mouse();
         }
         // Release the other button first at a step boundary; native right
@@ -29883,7 +29899,7 @@ impl ApplicationHandler for App {
                 self.numeric_drag.cancel();
                 self.build.reset_selection_wheel();
                 self.focused = false;
-                crate::mcp_bridge::held_input_frame(false);
+                crate::mcp_bridge::held_input_cancel("focus_lost");
                 self.assistant_cancel_mouse();
                 self.down.clear();
                 // (the release of a button held when the focus goes never comes)
@@ -30386,7 +30402,7 @@ impl ApplicationHandler for App {
                 return;
             }
             if (self.camera.mouselook() || self.assistant_mouse_held()) && delta != (0.0, 0.0) {
-                crate::mcp_bridge::held_input_frame(false);
+                crate::mcp_bridge::held_input_cancel("manual_mouse_motion");
                 self.assistant_cancel_mouse();
             }
             let dy = if self.settings.invert_mouse { -delta.1 } else { delta.1 };
