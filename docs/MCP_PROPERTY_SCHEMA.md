@@ -87,3 +87,14 @@ not exact mesh bounds or physics hulls. Motion is the last stored report with
 no inferred timing or coordinate frame for ambiguous simulator fields.
 Protected asset identifiers remain absent. The collision shape/material
 inspection and full contents metadata remain tracked under #52 and #50.
+
+### Terrain diagnostics
+
+Select `spatial.terrain_probes` to read five vertically evaluated points at the
+rotated prim scale-box bottom (four corners and center). Points use the composed
+region pose and global coordinates in metres. Each point reports availability,
+signed height clearance, interpolated received terrain normal and slope, and water
+clearance when the region water level is known. The field shares inspection and
+recording permission checks, including location restrictions. Unloaded regions,
+unreceived patches and incomplete borders produce explicit unknown values. This
+is a terrain-height observation, independent of physics collision geometry.

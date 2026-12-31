@@ -340,3 +340,9 @@ camera frames. Encoded images are limited to 256 KiB per page and the total
 archive to 512 KiB; `has_image` remains true if the image itself does not fit.
 Reopening validates dimensions, JPEG bytes and frame ordering locally. No
 current scene or live object is bound to imported camera data.
+
+The `spatial.terrain_probes` recording field captures signed terrain clearances at
+five rotated scale-box bottom points, including the world-space origins and
+available terrain normals. Missing terrain remains unknown. Sampling reuses
+received heightmap data without issuing simulator requests; it is subject to the
+same frame and recording budgets as other fields.

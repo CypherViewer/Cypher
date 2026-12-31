@@ -66,6 +66,7 @@ pub enum ValueKind {
     Rights,
     EffectiveRights,
     ActionDecisions,
+    TerrainProbes,
     Enum,
 }
 
@@ -696,6 +697,15 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Main agent count in the matching main-region report."
+    ),
+    field!(
+        "spatial.terrain_probes",
+        TerrainProbes,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Four local scale-box bottom corners and bottom center. Vertical clearance to actually received bilinear terrain, with world positions, normals, slope, and missing-sample status. Not a collision proxy."
     ),
     field!(
         "face.color",

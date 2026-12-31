@@ -27,6 +27,7 @@
 
 mod linksets;
 mod property_inspection;
+mod terrain_probes;
 
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};
