@@ -109,7 +109,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING, 8),
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
-    (RECORDING_TRIGGERS, 1),
+    (RECORDING_TRIGGERS, 2),
     (BUILD_FEATURES, 2),
     (BUILDING, 7), // Face masks and PBR override patches.
     (PHYSICS, 1),
@@ -224,6 +224,12 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == crate::protocol::recording::QUERY
+        && arguments.get("summary").is_some()
+        && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
+    {
+        return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
     if spec.name == "navigation_control" {

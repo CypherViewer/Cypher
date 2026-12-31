@@ -8,6 +8,7 @@ mod export;
 mod markers;
 mod query;
 pub(crate) mod replay;
+mod summary;
 
 use super::{
     building::Building,
@@ -141,6 +142,8 @@ struct Run {
     camera: camera_track::Track,
     triggers: folderstorm_mcp_bridge::recording_triggers::Engine,
     trigger_markers: usize,
+    burst_baselines: BTreeMap<String, Cadence>,
+    burst_error: Option<String>,
 }
 impl Run {
     fn answer(&self, now_us: u64) -> Value {
@@ -172,6 +175,61 @@ impl Run {
             })
             .collect();
         json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"camera":self.camera.status(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+    }
+    fn sync_bursts(&mut self, now: u64, relative: u64) {
+        let active = self.triggers.active_bursts(relative);
+        if active.is_empty() && self.burst_baselines.is_empty() {
+            return;
+        }
+        let mut baseline = self.burst_baselines.clone();
+        let mut changes = Vec::new();
+        for track in &self.timeline.config.tracks {
+            let desired = if let Some(burst) = active.get(&track.track_id) {
+                let original = *baseline.entry(track.track_id.clone()).or_insert(track.cadence);
+                if burst.interval_us().ok() < original.interval_us().ok() {
+                    *burst
+                } else {
+                    original
+                }
+            } else if let Some(original) = baseline.remove(&track.track_id) {
+                original
+            } else {
+                continue;
+            };
+            if desired != track.cadence {
+                // Apply rate decreases before increases to avoid a transient aggregate budget violation.
+                changes.push((
+                    desired.interval_us().ok() < track.cadence.interval_us().ok(),
+                    track.track_id.clone(),
+                    desired,
+                ));
+            }
+        }
+        changes.sort_by_key(|(increasing, _, _)| *increasing);
+        let mut timeline = self.timeline.clone();
+        for (_, track, cadence) in &changes {
+            if let Err(reason) = timeline.update_cadence(track, *cadence, now) {
+                self.burst_error = Some(reason.into());
+                return;
+            }
+        }
+        if !changes.is_empty() {
+            if self.writer.enqueue(JournalEvent::Configuration {
+                revision: timeline.configuration_revision,
+                elapsed_us: relative,
+                config: timeline.config.clone(),
+            }) != Enqueue::Queued
+            {
+                self.burst_error = Some("writer unavailable for trigger cadence transition".into());
+                return;
+            }
+            self.timeline = timeline;
+            for (_, track, _) in changes {
+                self.previous.remove(&track);
+                self.unavailable.remove(&track);
+            }
+        }
+        self.burst_baselines = baseline;
     }
     fn finish(&mut self, now: u64, why: &str) {
         self.camera.cancel(&self.writer, why);
@@ -283,6 +341,8 @@ impl Recordings {
                     camera: camera_track::Track::default(),
                     triggers: Default::default(),
                     trigger_markers: 0,
+                    burst_baselines: BTreeMap::new(),
+                    burst_error: None,
                 };
                 let result = run.answer(elapsed);
                 self.runs.insert(recording_id, run);
@@ -306,6 +366,12 @@ impl Recordings {
                     .runs
                     .get_mut(&request.recording_id)
                     .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+                if run.burst_baselines.contains_key(&request.track_id) {
+                    return Err(err(
+                        ErrorCode::Busy,
+                        "wait for the bounded trigger burst to restore this track's cadence",
+                    ));
+                }
                 let mut next = run.timeline.clone();
                 if next.update_cadence(&request.track_id, request.cadence, elapsed).map_err(invalid)? {
                     let event = JournalEvent::Configuration {
@@ -519,11 +585,14 @@ impl Recordings {
                 let track_id = timing.track_id.clone();
                 let sample_time = timing.elapsed_us;
                 let sample_seq = timing.sequence;
+                let missed = timing.missed_intervals;
+                let available = new_previous.is_some();
                 match run.writer.enqueue(JournalEvent::Sample {
                     sample: Sample { timing, payload },
                 }) {
                     Enqueue::Queued => {
-                        run.triggers.note_queued_sample(sample_time, sample_seq);
+                        run.triggers
+                            .note_queued_sample(&track_id, sample_time, sample_seq, available, missed);
                         run.timeline.record_result(&track_id, SampleResult::Queued);
                         if let Some(previous) = new_previous {
                             run.previous.insert(track_id.clone(), previous);
@@ -540,6 +609,7 @@ impl Recordings {
             if run.timeline.phase == Phase::Running {
                 let relative = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
                 run.triggers.tick(relative);
+                run.sync_bursts(elapsed, relative);
                 run.flush_trigger_markers(relative);
             }
             let work_us = micros(run_started.elapsed());
