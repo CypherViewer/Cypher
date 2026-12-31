@@ -104,6 +104,8 @@ fn query_schema() -> Value {
 fn export_schema() -> Value {
     let mut schema = query_schema();
     schema["properties"]["format"] = json!({"enum":["archive","jsonl","csv"]});
+    schema["properties"]["include_camera"] = json!({"enum":["metadata","images"]});
+    schema["properties"]["camera_after_sequence"] = json!({"type":"integer","minimum":0});
     schema["required"] = json!([
         "viewer_session",
         "recording_id",

@@ -325,3 +325,18 @@ retaining gaps and actual marker/sample commit status. Overlapping windows refer
 the same bounded recording and do not duplicate observations. The frame-side ring
 holds up to 5,000 queued sample references; original values remain in the existing
 bounded journal. `disarm` disables new triggers without erasing committed evidence.
+
+
+### Portable camera pages
+
+An archive export may explicitly include `include_camera: metadata` or
+`include_camera: images`, with current Camera Allow and Read access. The
+viewer rechecks camera target authorization before delivery. Up to four
+committed frames are included from the requested elapsed window, stripped
+of target and region identities. The original frame sequence, request,
+readback and completion times, anonymous pose, dimensions and explicit
+availability are preserved. `camera_after_sequence` independently pages
+camera frames. Encoded images are limited to 256 KiB per page and the total
+archive to 512 KiB; `has_image` remains true if the image itself does not fit.
+Reopening validates dimensions, JPEG bytes and frame ordering locally. No
+current scene or live object is bound to imported camera data.

@@ -187,6 +187,9 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
             text
         }
     };
+    if matches!(format, Format::Archive) && payload.len() > 512 * 1024 {
+        return Err(std::io::Error::other("archive page exceeds portable size limit"));
+    }
     let digest: String = Sha256::digest(payload.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

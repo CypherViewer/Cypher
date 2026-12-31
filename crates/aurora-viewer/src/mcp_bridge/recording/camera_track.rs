@@ -45,7 +45,7 @@ fn allowed(world: &World) -> bool {
         && !world.rlva.has("shownametags")
 }
 
-fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
+pub(super) fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
     if !allowed(world) {
         return Err(err(ErrorCode::PermissionDenied, "camera capture is restricted"));
     }
@@ -255,6 +255,31 @@ impl Track {
             Err(reason) => pending.frame.dropped_reason = Some(reason.into()),
         }
         self.commit(pending.frame, writer);
+    }
+
+    pub(super) fn portable_page(&self, start: u64, end: u64, after: u64, include_images: bool, committed: u64) -> Value {
+        let mut matches = self
+            .frames
+            .iter()
+            .take(committed as usize)
+            .filter(|frame| frame.sequence > after && (start..=end).contains(&frame.requested_us));
+        let mut bytes = 0usize;
+        let mut rows = Vec::new();
+        for frame in matches.by_ref().take(4) {
+            let image = frame
+                .jpeg_base64
+                .as_ref()
+                .filter(|image| include_images && bytes.saturating_add(image.len()) <= 256 * 1024);
+            bytes += image.map_or(0, String::len);
+            let pose = frame
+                .pose
+                .as_ref()
+                .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees}));
+            rows.push(json!({"sequence":frame.sequence,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason}));
+        }
+        let truncated = matches.next().is_some();
+        let next = truncated.then(|| rows.last().and_then(|row| row["sequence"].as_u64())).flatten();
+        json!({"frames":rows,"truncated":truncated,"next_after_sequence":next})
     }
 
     pub(super) fn status(&self) -> Value {

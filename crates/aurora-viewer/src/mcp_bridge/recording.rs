@@ -406,8 +406,8 @@ impl Recordings {
         }
     }
 
-    pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
-        self.poll_query(objects, world, allow_read, now);
+    pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, allow_camera: bool, now: Instant) {
+        self.poll_query(objects, world, allow_read, allow_camera, now);
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {
             return;

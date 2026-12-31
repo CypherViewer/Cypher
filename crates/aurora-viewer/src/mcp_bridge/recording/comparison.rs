@@ -197,6 +197,7 @@ impl Recordings {
             })
             .map_err(|_| err(ErrorCode::Internal, "could not start comparison worker"))?;
         Ok(QueryWait {
+            camera: None,
             recording_ids: ids,
             call: None,
             tracks,
