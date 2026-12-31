@@ -359,7 +359,8 @@ impl Engine {
                 }
             }
             for coverage in tracks.values_mut() {
-                coverage.prehistory_complete = time >= rule.config.pre_us && coverage.history_first_us.is_some_and(|first| first <= begin);
+                coverage.prehistory_complete = rule.config.pre_us == 0
+                    || (time >= rule.config.pre_us && coverage.history_first_us.is_some_and(|first| first <= begin));
             }
             let complete = !tracks.is_empty() && tracks.values().all(|coverage| coverage.prehistory_complete);
             self.windows.push(Window {

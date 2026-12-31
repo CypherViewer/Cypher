@@ -1954,6 +1954,92 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
 }
 
 #[test]
+fn native_trigger_burst_journals_faster_rate_and_restores_base_cadence() {
+    use folderstorm_mcp_bridge::protocol::recording;
+    let now = Instant::now();
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    object_mut(&mut world).velocity = Vec3::new(5.0, 0.0, 0.0);
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({"viewer_session":session,"client_request_id":"burst-fixture","config":{"duration_ms":2000,"tracks":[{"track_id":"root","object_id":the_box(),"fields":["motion.speed"],"cadence":{"mode":"hz","hz":2}}]}}),
+    );
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("create")["recording_id"].clone();
+    let args = json!({"viewer_session":session,"recording_id":id});
+    let (arm, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":id,"action":"arm","rules":[{"id":"speed","predicates":[{"track_id":"root","field":"motion.speed","condition":{"kind":"above","threshold":4.0,"hysteresis":0.5}}],"combine":"all","debounce_us":0,"cooldown_us":1000000,"max_age_us":1000000,"pre_us":0,"post_us":800000,"burst":{"track_id":"root","cadence":{"mode":"hz","hz":10},"duration_us":500000}}]}),
+    );
+    desk.take(arm, &view, now);
+    assert_eq!(answered(&answer).expect("arm")["armed"], true);
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    for step in 0..21 {
+        desk.tick_reads(&world, now + Duration::from_millis(step * 100));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let end = now + Duration::from_secs(2);
+    let mut status = Value::Null;
+    for _ in 0..300 {
+        let (request, answer) = call(recording::STATUS, args.clone());
+        desk.take(request, &view, end);
+        status = answered(&answer).expect("status");
+        if status["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["storage"]["finalized"], true);
+    assert_eq!(status["configuration_revision"], 3);
+    assert_eq!(status["config"]["tracks"][0]["cadence"], json!({"mode":"hz","hz":2}));
+    let (request, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":id,"action":"status"}),
+    );
+    desk.take(request, &view, end);
+    let trigger = answered(&answer).expect("coverage");
+    assert!(trigger["burst_error"].is_null());
+    assert_eq!(trigger["active_burst_baselines"], json!({}));
+    let window = &trigger["windows"][0]["window"];
+    assert_eq!(window["tracks"]["root"]["post"]["available_snapshots"], 5);
+    assert_eq!(window["tracks"]["root"]["post"]["last_us"], 500000);
+    let root = crate::settings::config_dir().join("mcp-recordings").join(&session);
+    let raw =
+        folderstorm_mcp_bridge::recording_store::read_track_interval(&root, id.as_str().expect("recording id"), "root", 0, 2_000_000, 32)
+            .expect("original timestamps");
+    assert!(
+        raw.samples
+            .iter()
+            .any(|sample| sample.timing.configuration_revision == 2 && sample.timing.elapsed_us == 100000)
+    );
+    assert!(
+        raw.samples
+            .iter()
+            .any(|sample| sample.timing.configuration_revision == 3 && sample.timing.elapsed_us == 1000000)
+    );
+    let (delete, answer) = call(recording::DELETE, args.clone());
+    desk.take(delete, &view, end);
+    assert_eq!(answered(&answer).expect("delete")["deleting"], true);
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        let (request, answer) = call(recording::DELETE, args.clone());
+        desk.take(request, &view, end);
+        if answered(&answer).expect("delete progress")["deleted"] == true {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("owned recording deletion did not finish");
+}
+
+#[test]
 fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
     use folderstorm_mcp_bridge::protocol::building::{LINK, LINKSET_INSPECT, UNLINK};
     let mut world = plaza();
