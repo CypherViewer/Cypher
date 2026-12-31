@@ -9,6 +9,8 @@ mod export;
 mod markers;
 mod portable_events;
 mod query;
+mod recovery;
+pub(super) use recovery::session_root;
 mod summary;
 
 use super::{
@@ -255,6 +257,7 @@ pub(crate) struct Recordings {
     deleted: VecDeque<(String, String)>,
     round_robin: usize,
     query: Option<query::QueryWait>,
+    recovery: recovery::Recovery,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -269,6 +272,14 @@ fn session(cx: &Ctx, id: &str) -> Result<(), ToolError> {
     }
     Ok(())
 }
+fn recording_world<'a>(cx: &Ctx<'a>) -> Result<&'a World, ToolError> {
+    let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
+    if world.agent_id.is_nil() || cx.session != Session::Demo && world.social_grid.is_empty() {
+        return Err(err(ErrorCode::NotReady, "recording account and grid identity are not ready"));
+    }
+    Ok(world)
+}
+
 fn invalid(reason: impl Into<String>) -> ToolError {
     err(ErrorCode::InvalidArguments, reason)
 }
@@ -282,8 +293,10 @@ impl Recordings {
             tool::CAPABILITIES => {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
+                let restart = json!({"profile_and_grid_account_scoped":true,"list_discovers_prior_sessions":true,"property_query":true,"old_unscoped_sessions":false});
+                let camera = json!({"modes":["fixed","tracked","fixed_global","fixed_pose","mounted","orbit","keyframed"],"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"maximum_views":recording::MAX_CAMERA_VIEWS, "interleaved_views":true,"target_loss":{"modes":["gap","hold_last_pose"],"max_hold_age_ms":5000,"requires_current_target_access":true},"jpeg_quality_range":[40,90],"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"});
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":{"modes":["fixed","tracked","fixed_global","fixed_pose","mounted","orbit","keyframed"],"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"maximum_views":recording::MAX_CAMERA_VIEWS, "interleaved_views":true,"target_loss":{"modes":["gap","hold_last_pose"],"max_hold_age_ms":5000,"requires_current_target_access":true},"jpeg_quality_range":[40,90],"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"},"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true,"archive_events":{"opt_in":true,"maximum_per_kind":portable_events::MAX_EVENTS_PER_KIND}},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","restart_recovery":restart,"rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":camera,"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true,"archive_events":{"opt_in":true,"maximum_per_kind":portable_events::MAX_EVENTS_PER_KIND}},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
                 )
             }
             tool::CREATE => {
@@ -316,9 +329,10 @@ impl Recordings {
                 let recording_id = receipts::new_operation_id()
                     .map_err(|_| err(ErrorCode::Internal, "could not allocate recording id"))?
                     .replacen("op-", "rec-", 1);
+                let world = recording_world(cx)?;
                 let root = self
                     .root
-                    .get_or_insert_with(|| crate::settings::config_dir().join("mcp-recordings").join(&request.viewer_session))
+                    .get_or_insert_with(|| session_root(world, &request.viewer_session))
                     .clone();
                 let manifest = Manifest {
                     schema_version: recording::VERSION,
@@ -355,8 +369,10 @@ impl Recordings {
             tool::LIST => {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
+                self.recovery.start(recording_world(cx)?, &request.viewer_session)?;
+                self.recovery.poll();
                 Ok(
-                    json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>() }),
+                    json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>(),"recovery":self.recovery.list(&request.viewer_session)}),
                 )
             }
             tool::ARCHIVE => self.archive_call(args, cx),
@@ -410,6 +426,16 @@ impl Recordings {
                         ErrorCode::Busy,
                         "only one independent camera recording can use the secondary renderer",
                     ));
+                }
+                self.recovery.poll();
+                let query_busy = self
+                    .query
+                    .as_ref()
+                    .is_some_and(|query| query.recording_ids.contains(&request.recording_id));
+                if !self.runs.contains_key(&request.recording_id)
+                    && let Some(result) = self.recovery.call(name, &request.recording_id, &request.viewer_session, query_busy)
+                {
+                    return result;
                 }
                 if name == tool::DELETE && self.deleted.iter().any(|(id, _)| id == &request.recording_id) {
                     return Ok(json!({"recording_id":request.recording_id,"deleted":true}));
@@ -495,6 +521,7 @@ impl Recordings {
     }
 
     pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, allow_camera: bool, now: Instant) {
+        self.recovery.poll();
         self.poll_query(objects, world, allow_read, allow_camera, now);
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {

@@ -237,6 +237,14 @@ fn write_journal(
     fs::create_dir_all(root)?;
     let folder = root.join(&manifest.recording_id);
     fs::create_dir(&folder)?;
+    // Held by the writer until its committed prefix is quiescent. A restart
+    // cannot mistake an old login's still-draining worker for an interruption.
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(folder.join("writer.lock"))?;
+    lease.lock()?;
     json_file(&folder.join("manifest.json"), manifest)?;
     let mut journal = new_file(&folder.join("journal.jsonl"))?;
     let mut index = new_file(&folder.join("index.jsonl"))?;
@@ -308,6 +316,7 @@ fn write_journal(
     {
         json_file(&folder.join("terminal.json"), terminal)?;
     }
+    drop(lease);
     if let Ok(mut state) = shared.status.lock() {
         state.finalized = true;
     }
@@ -321,16 +330,38 @@ pub struct StoredRecording {
     pub interrupted: bool,
 }
 
+const MAX_RECOVERY_SESSIONS: usize = 64;
+const MAX_RECOVERY_RECORDINGS: usize = 128;
+const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
+
+fn recovery_file<T: serde::de::DeserializeOwned>(path: &Path, maximum: u64) -> Option<T> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > maximum {
+        return None;
+    }
+    serde_json::from_reader(File::open(path).ok()?).ok()
+}
+
 /// Scoped to a trusted per-viewer recording root. Invalid names or incomplete
 /// manifests are ignored; a missing terminal marker signals interruption.
 pub fn recover(root: &Path) -> io::Result<Vec<StoredRecording>> {
+    Ok(recover_bounded(root)?.0)
+}
+
+fn recover_bounded(root: &Path) -> io::Result<(Vec<StoredRecording>, bool)> {
     let mut out = Vec::new();
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((out, false)),
         Err(err) => return Err(err),
     };
-    for entry in entries {
+    let root = root.canonicalize()?;
+    let mut truncated = false;
+    for (index, entry) in entries.enumerate() {
+        if index >= MAX_RECOVERY_RECORDINGS {
+            truncated = true;
+            break;
+        }
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|id| recording_id(id)) else {
@@ -340,18 +371,17 @@ pub fn recover(root: &Path) -> io::Result<Vec<StoredRecording>> {
             continue;
         }
         let path = entry.path();
-        let Ok(file) = File::open(path.join("manifest.json")) else {
+        let Ok(resolved) = path.canonicalize() else { continue };
+        if resolved.parent() != Some(root.as_path()) {
             continue;
-        };
-        let Ok(manifest) = serde_json::from_reader::<_, Manifest>(file) else {
+        }
+        let Some(manifest): Option<Manifest> = recovery_file(&path.join("manifest.json"), MAX_MANIFEST_BYTES) else {
             continue;
         };
         if manifest.recording_id != name || manifest.schema_version != VERSION || manifest.config.validate().is_err() {
             continue;
         }
-        let terminal = File::open(path.join("terminal.json"))
-            .ok()
-            .and_then(|file| serde_json::from_reader::<_, Terminal>(file).ok());
+        let terminal = recovery_file(&path.join("terminal.json"), 4096);
         out.push(StoredRecording {
             interrupted: terminal.is_none(),
             manifest,
@@ -359,7 +389,104 @@ pub fn recover(root: &Path) -> io::Result<Vec<StoredRecording>> {
         });
     }
     out.sort_by(|a, b| a.manifest.recording_id.cmp(&b.manifest.recording_id));
-    Ok(out)
+    Ok((out, truncated))
+}
+
+/// A recovered recording's exact prior session directory. Never serialize
+/// the local path to a client; callers independently authorize that account.
+#[derive(Debug)]
+pub struct RecoveredRecording {
+    pub root: PathBuf,
+    pub stored: StoredRecording,
+}
+
+fn writer_quiescent(folder: &Path) -> bool {
+    let path = folder.join("writer.lock");
+    let Ok(meta) = fs::symlink_metadata(&path) else { return false };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(lease) = OpenOptions::new().read(true).write(true).open(&path) else {
+        return false;
+    };
+    lease.try_lock().is_ok()
+}
+
+/// Discover prior sessions under an already account/profile-scoped directory.
+/// An active viewer session is excluded, and arbitrary or symlinked paths
+/// cannot become recording roots. All I/O belongs on a worker thread.
+pub fn recover_prior_sessions(account_root: &Path, active_session: &str) -> io::Result<(Vec<RecoveredRecording>, bool)> {
+    match fs::symlink_metadata(account_root) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "recording account root is not a directory",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
+        Err(error) => return Err(error),
+    }
+    let entries = match fs::read_dir(account_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
+        Err(error) => return Err(error),
+    };
+    let account_root = account_root.canonicalize()?;
+    let mut recordings = Vec::new();
+    let mut truncated = false;
+    for (index, entry) in entries.enumerate() {
+        if index >= MAX_RECOVERY_SESSIONS {
+            truncated = true;
+            break;
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(session) = name
+            .to_str()
+            .filter(|name| crate::binding::is_viewer_session(name) && *name != active_session)
+        else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let root = entry.path().canonicalize()?;
+        if root.parent() != Some(account_root.as_path()) {
+            continue;
+        }
+        let (stored, partial) = recover_bounded(&root)?;
+        truncated |= partial;
+        for recording in stored {
+            if recording.manifest.viewer_session != session {
+                continue;
+            }
+            if !writer_quiescent(&root.join(&recording.manifest.recording_id)) {
+                truncated = true;
+                continue;
+            }
+            if recordings.len() >= MAX_RECOVERY_RECORDINGS {
+                truncated = true;
+                break;
+            }
+            recordings.push(RecoveredRecording {
+                root: root.clone(),
+                stored: recording,
+            });
+        }
+        if recordings.len() >= MAX_RECOVERY_RECORDINGS {
+            truncated = true;
+            break;
+        }
+    }
+    recordings.sort_by(|a, b| {
+        b.stored
+            .manifest
+            .created_at_unix_ms
+            .cmp(&a.stored.manifest.created_at_unix_ms)
+            .then_with(|| a.stored.manifest.recording_id.cmp(&b.stored.manifest.recording_id))
+    });
+    Ok((recordings, truncated))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -569,6 +696,9 @@ pub fn delete(root: &Path, id: &str) -> io::Result<()> {
     if !metadata.file_type().is_dir() || folder.canonicalize()?.parent() != Some(root.as_path()) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording is outside its root"));
     }
+    if folder.join("writer.lock").exists() && !writer_quiescent(&folder) {
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, "recording writer is still active"));
+    }
     fs::remove_dir_all(folder)
 }
 
@@ -600,6 +730,71 @@ mod tests {
                 camera: None,
                 script_diagnostics: Vec::new(),
             },
+        }
+    }
+
+    #[test]
+    fn prior_sessions_are_scoped_and_active_session_is_excluded() {
+        let directory = tempfile::tempdir().expect("root");
+        let account = directory.path().join("account-a");
+        let other = directory.path().join("account-b");
+        let prior = "vs-11111111111111111111111111111111";
+        let active = "vs-22222222222222222222222222222222";
+        let distinct = "vs-33333333333333333333333333333333";
+        let mut completed = manifest("rec-aaaa");
+        completed.viewer_session = prior.into();
+        let mut running = manifest("rec-bbbb");
+        running.viewer_session = active.into();
+        let mut unrelated = manifest("rec-cccc");
+        unrelated.viewer_session = distinct.into();
+        let waiting = "vs-44444444444444444444444444444444";
+        let mut unfinished = manifest("rec-dddd");
+        unfinished.viewer_session = waiting.into();
+        let ongoing = Writer::open(account.join(waiting), unfinished).expect("older login worker");
+        let mut a = Writer::open(account.join(prior), completed).expect("prior");
+        let mut b = Writer::open(account.join(active), running).expect("active");
+        let mut c = Writer::open(other.join(distinct), unrelated).expect("other account");
+        a.finish(Terminal {
+            end_us: 1000,
+            reason: "manual".into(),
+        });
+        b.finish(Terminal {
+            end_us: 1000,
+            reason: "manual".into(),
+        });
+        c.finish(Terminal {
+            end_us: 1000,
+            reason: "manual".into(),
+        });
+        let until = Instant::now() + Duration::from_secs(3);
+        while !(a.status().finalized && b.status().finalized && c.status().finalized) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(a.status().finalized && b.status().finalized && c.status().finalized);
+        while !ongoing.status().ready && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ongoing.status().ready);
+        let (records, truncated) = recover_prior_sessions(&account, active).expect("recover");
+        assert!(truncated, "a still-active prior writer is explicitly excluded");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].stored.manifest.recording_id, "rec-aaaa");
+        assert_eq!(records[0].root, account.join(prior).canonicalize().expect("root"));
+        assert!(!records[0].stored.interrupted);
+        assert_eq!(
+            delete(&account.join(waiting), "rec-dddd").expect_err("active writer").kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(ongoing);
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let (records, _) = recover_prior_sessions(&account, active).expect("recover interrupted");
+            if let Some(interrupted) = records.iter().find(|r| r.stored.manifest.recording_id == "rec-dddd") {
+                assert!(interrupted.stored.interrupted);
+                break;
+            }
+            assert!(Instant::now() < until, "interrupted recording not discovered");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -743,6 +938,18 @@ mod tests {
                 "transform.position".into(),
                 Observation::available(json!([sequence, 0, 0]), Source::ViewerState, Freshness::Cached, Some(Frame::Region)),
             );
+            // Both the keyframe and subsequent delta carry JSON numeric face keys.
+            // Remove a face on sequence 3 to cover the tombstone path as well.
+            snapshot.faces.insert(
+                2,
+                BTreeMap::from([(
+                    "face.glow".into(),
+                    Observation::available(json!(sequence as f64 / 10.0), Source::ViewerState, Freshness::Cached, None),
+                )]),
+            );
+            if sequence == 3 {
+                snapshot.faces.remove(&2);
+            }
             let payload = if sequence == 0 {
                 Payload::Keyframe {
                     snapshot: snapshot.clone(),
