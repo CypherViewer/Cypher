@@ -54,14 +54,7 @@ fn cadence() -> Value {
     ]})
 }
 fn create_schema() -> Value {
-    json!({"type":"object","properties":{
-    "viewer_session":session(),"client_request_id":{"type":"string","minLength":1,"maxLength":128},
-    "config":{"type":"object","properties":{
-        "tracks":{"type":"array","minItems":1,"maxItems":recording::MAX_TRACKS,"items":{"type":"object","properties":{
-            "track_id":{"type":"string","minLength":1,"maxLength":64},"object_id":{"type":"string"},
-            "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
-            "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence(),
-            "probes":{"type":"array","maxItems":recording::MAX_PROBES,"items":{"type":"object","properties":{
+    let probes = json!({"type":"array","maxItems":recording::MAX_PROBES,"items":{"type":"object","properties":{
                 "probe_id":{"type":"string","minLength":1,"maxLength":64},"frame":{"enum":["prim_local","global"]},
                 "origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-4294967295000_i64,"maximum":4294967295000_i64}},
                 "direction":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-1000000,"maximum":1000000}},
@@ -69,7 +62,15 @@ fn create_schema() -> Value {
                 "sweep_radius_mm":{"type":"integer","minimum":0,"maximum":recording::MAX_SWEEP_RADIUS_MM},
                 "sources":{"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,"items":{"enum":["terrain","water","viewer_geometry"]}},
                 "targets":{"type":"array","maxItems":recording::MAX_PROBE_TARGETS,"uniqueItems":true,"items":{"type":"string"}}
-            },"required":["probe_id","frame","origin_mm","direction","range_mm","sources"],"additionalProperties":false}}
+            },"required":["probe_id","frame","origin_mm","direction","range_mm","sources"],"additionalProperties":false}});
+    json!({"type":"object","properties":{
+    "viewer_session":session(),"client_request_id":{"type":"string","minLength":1,"maxLength":128},
+    "config":{"type":"object","properties":{
+        "tracks":{"type":"array","minItems":1,"maxItems":recording::MAX_TRACKS,"items":{"type":"object","properties":{
+            "track_id":{"type":"string","minLength":1,"maxLength":64},"object_id":{"type":"string"},
+            "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
+            "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence(),
+            "probes":probes
         },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
         "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0}
     },"required":["tracks","duration_ms"],"additionalProperties":false}
