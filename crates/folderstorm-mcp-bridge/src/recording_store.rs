@@ -886,6 +886,18 @@ mod tests {
                 "transform.position".into(),
                 Observation::available(json!([sequence, 0, 0]), Source::ViewerState, Freshness::Cached, Some(Frame::Region)),
             );
+            // Both the keyframe and subsequent delta carry JSON numeric face keys.
+            // Remove a face on sequence 3 to cover the tombstone path as well.
+            snapshot.faces.insert(
+                2,
+                BTreeMap::from([(
+                    "face.glow".into(),
+                    Observation::available(json!(sequence as f64 / 10.0), Source::ViewerState, Freshness::Cached, None),
+                )]),
+            );
+            if sequence == 3 {
+                snapshot.faces.remove(&2);
+            }
             let payload = if sequence == 0 {
                 Payload::Keyframe {
                     snapshot: snapshot.clone(),
