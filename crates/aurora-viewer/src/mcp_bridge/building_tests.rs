@@ -2336,6 +2336,7 @@ fn recovered_recording_can_be_queried_after_login_replaced_and_deleted_without_t
     let config = json!({"duration_ms":1000,"tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":10}}]});
     let mut original = desk_with(allow_all());
     original.set_login(1, Some(old.clone()));
+    read(&mut original, &world, now).expect("original permitted target properties");
     let mut original_view = ctx(&world);
     original_view.viewer_session = Some(old.clone());
     let (create, answer) = call(
@@ -2395,6 +2396,7 @@ fn recovered_recording_can_be_queried_after_login_replaced_and_deleted_without_t
     assert_eq!(prior["recovered"], true);
     assert_eq!(prior["phase"], "stopped");
     assert!(prior.get("config").is_none());
+    read(&mut desk, &world, end).expect("fresh current-login target properties");
     let (query, answer) = call(
         recording::QUERY,
         json!({"viewer_session":current,"recording_id":id,"track_id":"root","start_us":0,"end_us":1000000,"limit":8}),
