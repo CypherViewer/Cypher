@@ -12,7 +12,7 @@ fn account_root(world: &World) -> PathBuf {
     digest.update(world.agent_id.as_bytes());
     digest.update([0_u8]);
     digest.update(world.social_grid.as_bytes());
-    let scope = format!("{:x}", digest.finalize());
+    let scope = digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     crate::settings::config_dir().join("mcp-recordings").join("accounts").join(scope)
 }
 
