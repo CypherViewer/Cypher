@@ -625,4 +625,85 @@ mod tests {
         };
         assert_eq!(resolve(&world, &config, 0, 1).expect("global pose").position, [4.0, 8.0, 20.0]);
     }
+
+    #[test]
+    fn stalled_camera_encoder_drops_due_work_and_cancels_without_waiting() {
+        let root = tempfile::tempdir().expect("isolated journal");
+        let camera = CameraConfig {
+            view: CameraMode::Fixed {
+                position: [4.0, 8.0, 20.0],
+                focus: [8.0, 8.0, 20.0],
+            },
+            secondary_view: None,
+            jpeg_quality: 75,
+            hz: 2,
+            width: 128,
+            height: 128,
+            fov_degrees: 45.0,
+        };
+        let config = serde_json::from_value(json!({
+            "duration_ms":3000,
+            "tracks":[{
+                "track_id":"root",
+                "object_id":"00000000-0000-0000-0000-000000000001",
+                "fields":["transform.position"],
+                "cadence":{"mode":"hz","hz":5}
+            }],
+            "camera":camera
+        }))
+        .expect("config");
+        let mut writer = Writer::open(
+            root.path().into(),
+            Manifest {
+                schema_version: recording::VERSION,
+                recording_id: "rec-abc123".into(),
+                viewer_session: "vs-test".into(),
+                created_at_unix_ms: 1,
+                clock_anchor_unix_ms: 1,
+                config,
+            },
+        )
+        .expect("writer");
+        let pose = CameraPose {
+            region_handle: 1,
+            position: [4.0, 8.0, 20.0],
+            focus: [8.0, 8.0, 20.0],
+            up: [0.0, 0.0, 1.0],
+            fov_degrees: 45.0,
+            target_object_id: None,
+            target_full_update_serial: None,
+        };
+        let mut track = Track::default();
+        let initial = track.begin(&camera, &writer, 0, Ok(pose.clone())).expect("first frame");
+        // An encoder that has received readback but cannot yet return a JPEG.
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = track.pending.as_mut().expect("pending frame");
+        pending.frame.readback_us = Some(100_000);
+        pending.encoding = Some(receiver);
+        track.poll(&writer, 400_000, true);
+        assert!(track.pending.is_some());
+        assert!(track.begin(&camera, &writer, 500_000, Ok(pose.clone())).is_none());
+        assert_eq!(track.busy_drops, 1);
+        assert_eq!(track.pending.as_ref().expect("original pending").tag, initial.tag);
+
+        track.poll(&writer, 600_000, false);
+        assert!(track.pending.is_none());
+        assert_eq!(track.frames[0].dropped_reason.as_deref(), Some("camera_permission_revoked"));
+        assert!(sender.send(Err("late result")).is_err());
+        let replacement = track.begin(&camera, &writer, 1_000_000, Ok(pose)).expect("admission after cancel");
+        assert_ne!(initial.tag, replacement.tag);
+        track.cancel(&writer, "user_cancelled");
+        assert_eq!(track.frames.len(), 2);
+        assert_eq!(track.frames[1].dropped_reason.as_deref(), Some("user_cancelled"));
+        writer.finish(Terminal {
+            end_us: 1_100_000,
+            reason: "user_cancelled".into(),
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(writer.status().finalized);
+        assert_eq!(writer.status().camera_frames_written, 2);
+    }
 }
