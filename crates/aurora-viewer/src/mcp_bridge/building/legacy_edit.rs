@@ -222,6 +222,7 @@ pub(super) fn plan(
                 body: legacy_mat::put_body(&puts),
                 tag: MATERIAL_TAG + building.tags,
             },
+            followups: Vec::new(),
             expect: Expect::LegacyMaterial { faces: expected },
         },
         aurora_i18n::tr!(
