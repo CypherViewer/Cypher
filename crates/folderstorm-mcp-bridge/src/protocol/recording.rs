@@ -104,7 +104,8 @@ fn query_schema() -> Value {
         "end_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
         "after_sequence":{"type":"integer","minimum":0},
         "limit":{"type":"integer","minimum":1,"maximum":MAX_QUERY_SAMPLES,"default":8},
-        "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}}
+        "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
+        "summary":{"type":"object","additionalProperties":false,"required":["field"],"properties":{"field":{"type":"string"},"face":{"type":"integer","minimum":0,"maximum":63},"source":{"enum":["received","viewer_state","predicted","rendered","calculated","script_reported"]},"freshness":{"enum":["cached","refreshed","unknown"]},"buckets":{"type":"integer","minimum":1,"maximum":64,"default":16},"exclude":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["start_us","end_us","reason"],"properties":{"start_us":{"type":"integer","minimum":0},"end_us":{"type":"integer","minimum":0},"reason":{"type":"string","minLength":1,"maxLength":256}}}}}}
     }})
 }
 
@@ -206,7 +207,7 @@ pub const TOOLS: &[ToolSpec] = &[
         ..spec(
             TRIGGERS,
             "Arm, disarm or inspect bounded compound predicates on recorded fields. Query the returned original journal time windows, including available pre/post history and gaps.",
-            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us, optional burst {track_id,cadence,duration_us}; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
         )
     },
     spec(
@@ -223,7 +224,7 @@ pub const TOOLS: &[ToolSpec] = &[
         wait: Duration::from_secs(30),
         ..spec(
             QUERY,
-            "Reconstruct a bounded page of stored samples on one track in a current viewer-session recording. The time window is inclusive, in microseconds since recording start. Supply the returned after-sequence cursor for the next page. Current object and field rights must permit retrieval.",
+            "Reconstruct a bounded page of stored samples on one track in a current viewer-session recording. The time window is inclusive, in microseconds since recording start. Supply the returned after-sequence cursor for the next page. An optional summary selects a numeric field for exact percentiles and extrema buckets with explicit reasoned exclusion intervals. Current object and field rights must permit retrieval.",
             query_schema,
         )
     },

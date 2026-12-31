@@ -2,10 +2,10 @@
 //! values have explicit state and never become fabricated numeric measurements.
 use crate::{
     object_properties::{Availability, Snapshot, ValueKind, field_spec},
-    recording::Config,
+    recording::{Cadence, Config},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 pub const MAX_RULES: usize = 8;
 pub const MAX_PREDICATES: usize = 4;
@@ -23,6 +23,15 @@ pub struct ConfigRule {
     pub max_age_us: u64,
     pub pre_us: u64,
     pub post_us: u64,
+    #[serde(default)]
+    pub burst: Option<Burst>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Burst {
+    pub track_id: String,
+    pub cadence: Cadence,
+    pub duration_us: u64,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +69,19 @@ impl ConfigRule {
             || !(50_000..=MAX_HISTORY_US).contains(&self.max_age_us)
         {
             return Err("invalid trigger limits");
+        }
+        if let Some(burst) = &self.burst {
+            let track = capture
+                .tracks
+                .iter()
+                .find(|track| track.track_id == burst.track_id)
+                .ok_or("burst track was not recorded")?;
+            if !(50_000..=self.post_us).contains(&burst.duration_us)
+                || burst.cadence.on_change()
+                || burst.cadence.interval_us()? >= track.cadence.interval_us()?
+            {
+                return Err("burst must temporarily increase a recorded track's fixed sampling rate within the post window");
+            }
         }
         for p in &self.predicates {
             let track = capture
@@ -99,6 +121,44 @@ struct Rule {
     last_fire: Option<u64>,
     latched: bool,
 }
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct QueuedCoverage {
+    pub queued_samples: u64,
+    pub available_snapshots: u64,
+    pub missed_intervals: u64,
+    pub first_us: Option<u64>,
+    pub last_us: Option<u64>,
+    pub first_sequence: Option<u64>,
+    pub last_sequence: Option<u64>,
+}
+
+struct RingSample {
+    track_id: String,
+    time: u64,
+    sequence: u64,
+    available: bool,
+    missed: u64,
+}
+impl QueuedCoverage {
+    fn note(&mut self, sample: &RingSample) {
+        self.queued_samples += 1;
+        self.available_snapshots += u64::from(sample.available);
+        self.missed_intervals = self.missed_intervals.saturating_add(sample.missed);
+        self.first_us.get_or_insert(sample.time);
+        self.first_sequence.get_or_insert(sample.sequence);
+        self.last_us = Some(sample.time);
+        self.last_sequence = Some(sample.sequence);
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TrackWindow {
+    pub history_first_us: Option<u64>,
+    pub prehistory_complete: bool,
+    pub pre: QueuedCoverage,
+    pub post: QueuedCoverage,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Window {
     pub sequence: u64,
@@ -108,13 +168,17 @@ pub struct Window {
     pub end_us: u64,
     pub first_available_us: Option<u64>,
     pub prehistory_complete: bool,
+    pub requested_pre_us: u64,
+    pub tracks: BTreeMap<String, TrackWindow>,
+    pub burst: Option<Burst>,
 }
 #[derive(Default)]
 pub struct Engine {
     rules: Vec<Rule>,
     // Only time/sequence references are retained here. Original samples live in
     // the bounded journal; overlapping windows share the same evidence.
-    ring: VecDeque<(u64, u64)>,
+    ring: VecDeque<RingSample>,
+    tracks: Vec<String>,
     windows: Vec<Window>,
     dropped_windows: u64,
 }
@@ -130,6 +194,17 @@ impl Engine {
                 return Err("duplicate trigger rule id");
             }
         }
+        // Admit the worst possible overlapping burst rates, not just one rule.
+        let mut maximum = capture.clone();
+        for burst in configs.iter().filter_map(|config| config.burst.as_ref()) {
+            if let Some(track) = maximum.tracks.iter_mut().find(|track| track.track_id == burst.track_id)
+                && burst.cadence.interval_us()? < track.cadence.interval_us()?
+            {
+                track.cadence = burst.cadence;
+            }
+        }
+        maximum.validate()?;
+        self.tracks = capture.tracks.iter().map(|track| track.track_id.clone()).collect();
         self.rules = configs
             .into_iter()
             .map(|config| Rule {
@@ -154,11 +229,55 @@ impl Engine {
     pub fn dropped_windows(&self) -> u64 {
         self.dropped_windows
     }
-    pub fn note_queued_sample(&mut self, time: u64, sequence: u64) {
-        self.ring.push_back((time, sequence));
-        while self.ring.front().is_some_and(|(old, _)| time.saturating_sub(*old) > MAX_HISTORY_US) || self.ring.len() > 5000 {
+    pub fn active_bursts(&self, time: u64) -> BTreeMap<String, Cadence> {
+        let mut active = BTreeMap::<String, Cadence>::new();
+        for window in &self.windows {
+            if let Some(burst) = &window.burst
+                && (window.triggered_us..window.triggered_us.saturating_add(burst.duration_us)).contains(&time)
+            {
+                active
+                    .entry(burst.track_id.clone())
+                    .and_modify(|current| {
+                        if burst.cadence.interval_us().ok() < current.interval_us().ok() {
+                            *current = burst.cadence;
+                        }
+                    })
+                    .or_insert(burst.cadence);
+            }
+        }
+        active
+    }
+    fn prune(&mut self, time: u64) {
+        while self
+            .ring
+            .front()
+            .is_some_and(|sample| time.saturating_sub(sample.time) > MAX_HISTORY_US)
+            || self.ring.len() > 5000
+        {
             self.ring.pop_front();
         }
+    }
+    pub fn note_queued_sample(&mut self, track: &str, time: u64, sequence: u64, available: bool, missed: u64) {
+        let sample = RingSample {
+            track_id: track.into(),
+            time,
+            sequence,
+            available,
+            missed,
+        };
+        for window in &mut self.windows {
+            if (window.begin_us..=window.end_us).contains(&time)
+                && let Some(coverage) = window.tracks.get_mut(track)
+            {
+                if time <= window.triggered_us {
+                    coverage.pre.note(&sample);
+                } else {
+                    coverage.post.note(&sample);
+                }
+            }
+        }
+        self.ring.push_back(sample);
+        self.prune(time);
     }
     pub fn observe(&mut self, track: &str, time: u64, snapshot: Option<&Snapshot>) {
         for rule in &mut self.rules {
@@ -192,6 +311,7 @@ impl Engine {
         self.evaluate(time);
     }
     fn evaluate(&mut self, time: u64) {
+        self.prune(time);
         for rule in &mut self.rules {
             let mut active = rule.states.iter().zip(&rule.config.predicates).map(|(state, p)| {
                 let fresh = state
@@ -228,7 +348,21 @@ impl Engine {
                 continue;
             }
             let begin = time.saturating_sub(rule.config.pre_us);
-            let first = self.ring.front().map(|(time, _)| *time);
+            let first = self.ring.front().map(|sample| sample.time);
+            let mut tracks: BTreeMap<_, _> = self.tracks.iter().map(|track| (track.clone(), TrackWindow::default())).collect();
+            for sample in &self.ring {
+                if let Some(coverage) = tracks.get_mut(&sample.track_id) {
+                    coverage.history_first_us.get_or_insert(sample.time);
+                    if (begin..=time).contains(&sample.time) {
+                        coverage.pre.note(sample);
+                    }
+                }
+            }
+            for coverage in tracks.values_mut() {
+                coverage.prehistory_complete = rule.config.pre_us == 0
+                    || (time >= rule.config.pre_us && coverage.history_first_us.is_some_and(|first| first <= begin));
+            }
+            let complete = !tracks.is_empty() && tracks.values().all(|coverage| coverage.prehistory_complete);
             self.windows.push(Window {
                 sequence: self.windows.len() as u64 + 1,
                 rule_id: rule.config.id.clone(),
@@ -236,7 +370,10 @@ impl Engine {
                 begin_us: begin,
                 end_us: time.saturating_add(rule.config.post_us),
                 first_available_us: first,
-                prehistory_complete: first.is_some_and(|first| first <= begin),
+                prehistory_complete: complete,
+                requested_pre_us: rule.config.pre_us,
+                tracks,
+                burst: rule.config.burst.clone(),
             });
         }
     }
@@ -266,12 +403,18 @@ mod tests {
             max_age_us: 100_000,
             pre_us: 60_000_000,
             post_us: 500_000,
+            burst: Some(Burst {
+                track_id: "wheel".into(),
+                cadence: Cadence::Hz { hz: 10 },
+                duration_us: 300_000,
+            }),
         };
         let mut engine = Engine::default();
         for i in 0..701 {
-            engine.note_queued_sample(i * 100_000, i);
+            engine.note_queued_sample("wheel", i * 100_000, i, true, 0);
         }
-        assert_eq!(engine.ring.front().unwrap().0, 10_000_000);
+        assert_eq!(engine.ring.front().unwrap().time, 10_000_000);
+        engine.tracks = vec!["wheel".into(), "absent".into()];
         engine.rules.push(Rule {
             config: config.clone(),
             states: vec![State::default()],
@@ -282,6 +425,11 @@ mod tests {
         engine.rules.push(Rule {
             config: ConfigRule {
                 id: "overlap".into(),
+                burst: Some(Burst {
+                    track_id: "wheel".into(),
+                    cadence: Cadence::Hz { hz: 20 },
+                    duration_us: 100_000,
+                }),
                 ..config
             },
             states: vec![State::default()],
@@ -293,8 +441,21 @@ mod tests {
         engine.tick(70_100_000);
         assert_eq!(engine.windows().len(), 2);
         assert_eq!(engine.windows()[0].begin_us, 10_100_000);
-        assert!(engine.windows()[0].prehistory_complete);
+        assert!(!engine.windows()[0].prehistory_complete);
+        assert!(engine.windows()[0].tracks["wheel"].prehistory_complete);
+        assert_eq!(engine.windows()[0].tracks["absent"].pre.queued_samples, 0);
+        engine.note_queued_sample("wheel", 70_200_000, 701, false, 1);
+        engine.note_queued_sample("wheel", 70_400_000, 702, true, 0);
+        for window in engine.windows() {
+            assert_eq!(window.tracks["wheel"].post.queued_samples, 2);
+            assert_eq!(window.tracks["wheel"].post.available_snapshots, 1);
+            assert_eq!(window.tracks["wheel"].post.missed_intervals, 1);
+            assert_eq!(window.tracks["wheel"].post.last_sequence, Some(702));
+        }
         assert_eq!(engine.windows()[0].end_us, 70_600_000);
+        assert_eq!(engine.active_bursts(70_150_000)["wheel"], Cadence::Hz { hz: 20 });
+        assert_eq!(engine.active_bursts(70_250_000)["wheel"], Cadence::Hz { hz: 10 });
+        assert!(engine.active_bursts(70_400_000).is_empty());
         engine.tick(71_000_000);
         assert_eq!(engine.windows().len(), 2);
     }
