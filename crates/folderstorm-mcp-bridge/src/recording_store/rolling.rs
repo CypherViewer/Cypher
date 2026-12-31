@@ -164,7 +164,7 @@ pub(super) fn write(folder: &Path, config: &Config, receiver: mpsc::Receiver<Que
         state.ready = true;
         state.retained_start_us = Some(0);
     }
-    let mut closed = VecDeque::new();
+    let mut closed = VecDeque::<SegmentInfo>::new();
     let mut snapshots = BTreeMap::new();
     let mut watermark = 0_u64;
     let mut cutoff = 0_u64;
