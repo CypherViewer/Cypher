@@ -7,6 +7,13 @@ on:
       - .github/actions/rust-cache/**
       - crates/aurora-viewer/src/mcp_bridge/**
       - crates/aurora-viewer/src/ui/mcp_activity.rs
+      - crates/aurora-viewer/src/scene/recorded_frames.rs
+      - crates/aurora-render/src/primary_frames.rs
+      - crates/aurora-render/src/main_thread.rs
+      - crates/aurora-render/src/packet.rs
+      - crates/aurora-render/src/render_thread.rs
+      - crates/aurora-render/src/renderer.rs
+      - crates/aurora-render/src/second_view.rs
       - crates/folderstorm-mcp-bridge/**
       - crates/folderstorm-mcp/**
       - Cargo.toml
@@ -24,7 +31,7 @@ jobs:
   mcp:
     name: MCP bridge, binding and Build integration tests (Windows)
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +49,10 @@ jobs:
         run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
       - name: Viewer Build MCP integration tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
+      - name: Native primary frame acknowledgments
+        run: cargo test --profile ci --locked -p aurora-render 'primary_frames::tests::'
+      - name: Rigid recorded model pose tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'scene::recorded_frames::tests::'
       - name: MCP activity overlay tests
         run: cargo test --profile ci --locked -p aurora-viewer 'ui::mcp_activity::'
       - name: Native navigation transition tests

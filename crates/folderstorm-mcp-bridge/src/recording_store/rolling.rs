@@ -6,10 +6,46 @@ use crate::recording::Payload;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::TryLockError;
 
-const LOCK: &str = "segments.lock";
+const LEASE_DIR: &str = ".rolling-leases";
 const PREFIX: &str = "segment-";
 const MAX_SEGMENTS: usize = 128;
 const TARGET_SEGMENT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Keep the membership lock beside the recording tree. Windows refuses to
+/// rename/remove a directory while a file inside it remains open, even when
+/// the caller owns that file's exclusive lock.
+fn lease_path(folder: &Path, create: bool) -> io::Result<PathBuf> {
+    let root = folder.parent().ok_or_else(invalid_data)?;
+    let id = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|id| recording_id(id))
+        .ok_or_else(invalid_data)?;
+    let directory = root.join(LEASE_DIR);
+    if create {
+        fs::create_dir_all(&directory)?;
+    }
+    if !fs::symlink_metadata(&directory)?.file_type().is_dir() || directory.canonicalize()?.parent() != Some(root) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid rolling lease directory"));
+    }
+    Ok(directory.join(format!("{id}.lock")))
+}
+
+fn existing_lease(folder: &Path, writable: bool) -> io::Result<Option<(File, PathBuf)>> {
+    let path = match lease_path(folder, false) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_file() && path.canonicalize()?.parent() == path.parent() => {}
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid segment lease")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let file = OpenOptions::new().read(true).write(writable).open(&path)?;
+    Ok(Some((file, path)))
+}
 
 struct Rotation<'a>(&'a File);
 
@@ -155,7 +191,11 @@ fn update_retention(shared: &Shared, cutoff: u64, retained: u64, evicted: u64) {
 pub(super) fn write(folder: &Path, config: &Config, receiver: mpsc::Receiver<QueuedEvent>, shared: &Shared, budget: u64) -> io::Result<()> {
     let retention = config.rolling_retention_ms.ok_or_else(invalid_data)? * 1000;
     let folder = folder.canonicalize()?;
-    let lock = OpenOptions::new().read(true).write(true).create_new(true).open(folder.join(LOCK))?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(lease_path(&folder, true)?)?;
     lock.lock()?;
     let mut number = 0;
     let mut active = SegmentWriter::open(&folder, number, 0)?;
@@ -164,7 +204,7 @@ pub(super) fn write(folder: &Path, config: &Config, receiver: mpsc::Receiver<Que
         state.ready = true;
         state.retained_start_us = Some(0);
     }
-    let mut closed = VecDeque::new();
+    let mut closed = VecDeque::<SegmentInfo>::new();
     let mut snapshots = BTreeMap::new();
     let mut watermark = 0_u64;
     let mut cutoff = 0_u64;
@@ -308,7 +348,8 @@ impl ReadSet {
         if !(1000..=crate::recording::MAX_DURATION_MS).contains(&retention) {
             return Err(invalid_data());
         }
-        let lease = open_recording_file(folder, LOCK)?;
+        let (lease, _) =
+            existing_lease(folder, false)?.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "rolling lease unavailable"))?;
         lease.lock_shared()?;
         let mut paths = Vec::new();
         let mut seen_segments = 0;
@@ -360,19 +401,31 @@ impl ReadSet {
     }
 }
 
-/// Prevent removal while a rolling reader has opened its segment set.
-pub(super) fn delete_lease(folder: &Path) -> io::Result<Option<File>> {
-    let path = folder.join(LOCK);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_file() && path.canonicalize()?.parent() == Some(folder) => {}
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid segment lease")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    }
-    let lock = OpenOptions::new().read(true).write(true).open(path)?;
+/// Prevent removal while a rolling reader has opened its segment set. The
+/// lease file is in the session root's dedicated sibling directory.
+pub(super) fn delete_lease(folder: &Path) -> io::Result<Option<(File, PathBuf)>> {
+    let Some((lock, path)) = existing_lease(folder, true)? else {
+        return Ok(None);
+    };
     match lock.try_lock() {
-        Ok(()) => Ok(Some(lock)),
+        Ok(()) => Ok(Some((lock, path))),
         Err(TryLockError::WouldBlock) => Err(io::Error::new(io::ErrorKind::WouldBlock, "recording reader is still active")),
         Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+pub(super) fn remove_deleted_lease(folder: &Path) -> io::Result<()> {
+    if let Some((lock, path)) = delete_lease(folder)? {
+        drop(lock);
+        remove_lease_file(&path)?;
+    }
+    Ok(())
+}
+
+pub(super) fn remove_lease_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
