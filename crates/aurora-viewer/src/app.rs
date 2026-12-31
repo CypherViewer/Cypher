@@ -11309,10 +11309,24 @@ impl App {
         self.alt_codes.key_pressed(code, ke.repeat)
     }
 
+    fn mcp_input_focused(&self) -> bool {
+        // The platform focus event can lag minimization or a Windows secure
+        // desktop transition. Check the same native foreground query used by
+        // the viewer's attention handling before accepting or renewing inputs.
+        #[cfg(windows)]
+        {
+            self.focused && self.gfx.as_ref().is_some_and(|gfx| attention::window_in_front(&gfx.window))
+        }
+        #[cfg(not(windows))]
+        {
+            self.focused
+        }
+    }
+
     fn mcp_held_input_allowed(&self) -> bool {
         self.in_world()
             && !self.exit_prompt.open
-            && self.focused
+            && self.mcp_input_focused()
             && !self.avatar_studio.active
             && !self.studio_transition.busy()
             && !self.joystick.active
@@ -11431,7 +11445,7 @@ impl App {
                 || self.game_control_has_movement();
         let automation_allowed = self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none();
         if !automation_allowed {
-            let reason = if !self.focused {
+            let reason = if !self.mcp_input_focused() {
                 "focus_lost"
             } else if typing {
                 "keyboard_focus"

@@ -48,7 +48,7 @@ impl App {
                 pilot: self.autopilot.is_some(),
                 mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
-                focused: self.focused,
+                focused: self.mcp_input_focused(),
                 pointer: self.gfx.as_ref().map(|gfx| {
                     let (width, height) = gfx.renderer.size();
                     navigation::Pointer {

@@ -538,7 +538,7 @@ impl App {
 
 /// The window is the foreground window and not minimized.
 #[cfg(windows)]
-fn window_in_front(window: &winit::window::Window) -> bool {
+pub(super) fn window_in_front(window: &winit::window::Window) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
