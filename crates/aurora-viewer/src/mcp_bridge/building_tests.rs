@@ -2115,3 +2115,69 @@ fn probe_conversion_matches_native_shape_flags_and_transparency() {
     denied["client_request_id"] = json!("probe-invalid-shape");
     assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::NotAllowed);
 }
+
+#[test]
+fn native_arrangement_verifies_each_rotated_root_and_uses_native_grid() {
+    use folderstorm_mcp_bridge::protocol::building::{ALIGN, SNAP};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let roots = demo_roots(&mut world, 3);
+    let targets = roots.iter().map(|id| link_read(&mut desk, &world, *id, now)).collect::<Vec<_>>();
+    let (change, answer) = call(
+        ALIGN,
+        json!({"targets":targets,"axis":"x","direction":"min","force":true,"client_request_id":"align-roots"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Transform { handle, updates } = &send.command else {
+        panic!("native transform set")
+    };
+    assert!(updates.len() >= 2 && updates.iter().all(|update| update.linked && update.rotation.is_none()));
+    let first = BuildCmd::Transform {
+        handle: *handle,
+        updates: vec![updates[0].clone()],
+    };
+    for event in sim.reply(&world, &first) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "partial update must not confirm alignment");
+    let remainder = BuildCmd::Transform {
+        handle: *handle,
+        updates: updates[1..].to_vec(),
+    };
+    for event in sim.reply(&world, &remainder) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("alignment observed")["done"], true);
+    let targets = roots.iter().map(|id| link_read(&mut desk, &world, *id, now)).collect::<Vec<_>>();
+    let (change, answer) = call(
+        SNAP,
+        json!({"targets":targets,"grid_resolution":0.6,"client_request_id":"snap-roots"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Transform { handle, updates } = &send.command else {
+        panic!("native grid snap")
+    };
+    let offset = world.region_offset(*handle).expect("region offset");
+    for update in updates {
+        let idx = world
+            .objects
+            .index_of(&crate::world::objects::ObjKey {
+                region: *handle,
+                local_id: update.local_id,
+            })
+            .expect("target root");
+        let pos = world.objects.get(idx).expect("root").position;
+        assert_eq!(update.position, Some(crate::build::ui::snap_xy_position(pos, offset, 0.6)));
+    }
+    for event in sim.reply(&world, &send.command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("snap observed")["done"], true);
+}

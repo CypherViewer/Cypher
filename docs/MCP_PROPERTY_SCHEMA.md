@@ -169,3 +169,15 @@ For children the computation and native update use the parent-local frame;
 for roots they use region coordinates and move the whole linkset. Explicit
 position and scale cannot accompany this operation. Both resulting position and
 rotation must be observed in the simulator before the change is confirmed.
+
+### Native selection alignment and grid snap
+
+`build_objects_align` takes an explicit `targets` list of two to sixteen root
+objects, each with a fresh permission revision, `axis: "x"|"y"|"z"`,
+`direction: "min"|"max"`, and boolean `force`. It applies the native Align
+algorithm to the loaded linkset bounds; forced alignment joins the selected
+edge and nonforced alignment packs the boxes without overlap. `build_objects_snap_xy`
+takes one to sixteen explicit roots and `grid_resolution` in metres. It uses
+the native XY grid calculation while preserving Z, scale and rotation. Both
+use one native transform packet for roots in the current region. The result
+reports the resulting positions and waits for every root to be observed.

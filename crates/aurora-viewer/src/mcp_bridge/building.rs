@@ -25,6 +25,7 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod arrangement;
 mod features;
 mod linksets;
 mod property_inspection;
@@ -43,8 +44,8 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, FEATURE, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
-    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SURFACE, TRANSFORM, UNLINK,
+    ALIGN, EDIT, FACES_MAX, FEATURE, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH,
+    REVISION_SECONDS, REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SNAP, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -562,6 +563,10 @@ enum Expect {
         rotation: Option<Quat>,
         scale: Option<Vec3>,
     },
+    TransformSet {
+        handle: u64,
+        positions: Vec<(Uuid, Vec3)>,
+    },
     Feature {
         param_type: u16,
         expected: Option<Vec<u8>>,
@@ -1006,7 +1011,7 @@ impl Building {
         // Do not send a transform, delete, return or any other edit then.
         if self.sent.iter().any(|pending| {
             matches!(&pending.expect,
-            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root))
+            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root)) || matches!(&pending.expect, Expect::TransformSet { positions, .. } if positions.iter().any(|(id,_)|*id==t.object || *id==t.root))
         }) {
             return Err(err(ErrorCode::Busy, "the linkset is waiting for a simulator update"));
         }
@@ -1102,6 +1107,7 @@ impl Building {
             LINK => self.plan_edit(LINK, args, objects, cx, now, at_send),
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
+            ALIGN | SNAP => self.plan_arrangement(call, objects, cx, now, at_send),
             SHAPE => self.plan_shape(args, objects, cx, now, at_send),
             FEATURE => self.plan_feature(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
@@ -1897,6 +1903,10 @@ impl Building {
                     for id in change.affected() {
                         *self.edits.entry(id).or_default() += 1;
                     }
+                } else if let Expect::TransformSet { positions, .. } = expect {
+                    for (id, _) in positions {
+                        *self.edits.entry(*id).or_default() += 1;
+                    }
                 } else {
                     *self.edits.entry(send.object).or_default() += 1;
                 }
@@ -1923,6 +1933,16 @@ impl Building {
                 position.is_none_or(|p| p.distance(o.position) <= 0.01)
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
+            }
+            Expect::TransformSet { handle, positions } => {
+                world.main_region == Some(*handle)
+                    && positions.iter().all(|(id, position)| {
+                        world
+                            .objects
+                            .index_of_uuid(id)
+                            .and_then(|idx| world.objects.get(idx))
+                            .is_some_and(|o| o.key.region == *handle && o.parent_id == 0 && o.position.distance(*position) <= 0.01)
+                    })
             }
             Expect::ClickAction { action, previous_serial } => o.full_update_serial != *previous_serial && o.click_action == *action,
             Expect::Feature {
