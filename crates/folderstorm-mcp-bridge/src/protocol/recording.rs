@@ -13,6 +13,8 @@ pub const STATUS: &str = "recording_status";
 pub const STOP: &str = "recording_stop";
 pub const LIST: &str = "recording_list";
 pub const DELETE: &str = "recording_delete";
+pub const QUERY: &str = "recording_query";
+pub const MAX_QUERY_SAMPLES: usize = 16;
 
 pub fn handles(name: &str) -> bool {
     TOOLS.iter().any(|tool| tool.name == name)
@@ -65,7 +67,28 @@ fn update_schema() -> Value {
     json!({"type":"object","properties":{"viewer_session":session(),"recording_id":id(),"track_id":{"type":"string","maxLength":64},"cadence":cadence()},"required":["viewer_session","recording_id","track_id","cadence"],"additionalProperties":false})
 }
 
+fn query_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+    "required":["viewer_session","recording_id","track_id","start_us","end_us"],
+    "properties":{
+        "viewer_session":session(),"recording_id":id(),"track_id":{"type":"string","maxLength":64},
+        "start_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
+        "end_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
+        "after_sequence":{"type":"integer","minimum":0},
+        "limit":{"type":"integer","minimum":1,"maximum":MAX_QUERY_SAMPLES,"default":8},
+        "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}}
+    }})
+}
+
 pub const TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        wait: Duration::from_secs(30),
+        ..spec(
+            QUERY,
+            "Reconstruct a bounded page of stored samples on one track in a current viewer-session recording. The time window is inclusive, in microseconds since recording start. Supply the returned after-sequence cursor for the next page. Current object and field rights must permit retrieval.",
+            query_schema,
+        )
+    },
     spec(
         CAPABILITIES,
         "Discover supported recording tracks, rates, storage and limits for this viewer session.",

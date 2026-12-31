@@ -590,6 +590,10 @@ impl Desk {
             let result = self.testing.stop(&call.arguments, now);
             return call.answer(result);
         }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::QUERY {
+            self.recordings.start_query(call, &mut self.objects, cx, now);
+            return;
+        }
         if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
             let result = self.recordings.call(&call.tool, &call.arguments, cx, now);
             return call.answer(result);

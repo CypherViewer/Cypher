@@ -1797,6 +1797,48 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
             .unwrap_or(0)
             > 0
     );
+
+    let mut query_args = json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast",
+        "start_us":0,"end_us":30_000_000,"limit":2,"fields":["motion.speed"]});
+    let request_page = |desk: &mut Desk, query_args: Value| {
+        let (query, answer) = call(recording::QUERY, query_args);
+        desk.take(query, &view, end);
+        for _ in 0..300 {
+            desk.tick_reads(&world, end);
+            if let Ok(result) = answer.try_recv() {
+                return result.expect("query result");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("query worker did not complete");
+    };
+    let first = request_page(&mut desk, query_args.clone());
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["samples"].as_array().expect("page").len(), 2);
+    assert_eq!(first["samples"][0]["snapshot"]["fields"]["motion.speed"]["value"], json!(5.0));
+    assert!(first["samples"][0]["snapshot"]["fields"].get("transform.position").is_none());
+    query_args["after_sequence"] = first["next_after_sequence"].clone();
+    let next = request_page(&mut desk, query_args.clone());
+    assert!(next["samples"][0]["timing"]["sequence"].as_u64().expect("sequence") > first["last_sequence"].as_u64().expect("cursor"));
+    assert_eq!(next["storage_finalized_at_request"], true);
+
+    let (revoked, answer) = call(recording::QUERY, query_args);
+    desk.take(revoked, &view, end);
+    let mut denied = plaza();
+    let prim = object_mut(&mut denied);
+    prim.owner_id = STRANGER;
+    prim.update_flags &=
+        !(crate::ui::context::flags::OBJECT_YOU_OWNER | crate::ui::context::flags::OBJECT_MOVE | crate::ui::context::flags::OBJECT_MODIFY);
+    let mut refusal = None;
+    for _ in 0..300 {
+        desk.tick_reads(&denied, end);
+        if let Ok(result) = answer.try_recv() {
+            refusal = Some(result);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(code(refusal.expect("reauthorized reply")), ErrorCode::PermissionDenied);
     let (stop, answer) = call(recording::STOP, args.clone());
     desk.take(stop, &view, end);
     assert_eq!(answered(&answer).expect("repeat stop")["stop_reason"], "duration_complete");

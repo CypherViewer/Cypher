@@ -340,17 +340,63 @@ fn invalid_data() -> io::Error {
 /// not grant permission to export the returned observations: MCP retrieval
 /// must reauthorize the selected object and filter every field before reply.
 pub fn read_track_interval(root: &Path, id: &str, track: &str, start_us: u64, end_us: u64, limit: usize) -> io::Result<Window> {
+    read_track_window(
+        root,
+        id,
+        track,
+        WindowRequest {
+            start_us,
+            end_us,
+            limit,
+            after_sequence: None,
+        },
+    )
+}
+
+/// A sequence cursor avoids dropping two observations with the same timestamp.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowRequest {
+    pub start_us: u64,
+    pub end_us: u64,
+    pub limit: usize,
+    pub after_sequence: Option<u64>,
+}
+
+pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequest) -> io::Result<Window> {
+    let WindowRequest {
+        start_us,
+        end_us,
+        limit,
+        after_sequence,
+    } = request;
     if !recording_id(id) || track.is_empty() || start_us > end_us || !(1..=1024).contains(&limit) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording window"));
     }
     let root = root.canonicalize()?;
-    let folder = root.join(id).canonicalize()?;
+    let folder = root.join(id);
+    if !fs::symlink_metadata(&folder)?.file_type().is_dir() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid recording directory"));
+    }
+    let folder = folder.canonicalize()?;
     if folder.parent() != Some(root.as_path()) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording outside session root"));
     }
-    let index_file = File::open(folder.join("index.jsonl"))?;
-    let mut journal = File::open(folder.join("journal.jsonl"))?;
-    if index_file.metadata()?.len() > MAX_JOURNAL_BYTES || journal.metadata()?.len() > MAX_JOURNAL_BYTES {
+    let open_recording_file = |name: &str| {
+        let path = folder.join(name);
+        if !fs::symlink_metadata(&path)?.file_type().is_file() || path.canonicalize()?.parent() != Some(folder.as_path()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "recording file outside its directory",
+            ));
+        }
+        File::open(path)
+    };
+    let index_file = open_recording_file("index.jsonl")?;
+    let mut journal = open_recording_file("journal.jsonl")?;
+    // A live query reads only a prefix of the index that existed when
+    // the worker opened it. A concurrently appended partial row is ignored.
+    let index_end = index_file.metadata()?.len();
+    if index_end > MAX_JOURNAL_BYTES || journal.metadata()?.len() > MAX_JOURNAL_BYTES {
         return Err(invalid_data());
     }
     let mut index = BufReader::new(index_file);
@@ -359,18 +405,18 @@ pub fn read_track_interval(root: &Path, id: &str, track: &str, start_us: u64, en
     loop {
         line.clear();
         let offset = index.stream_position()?;
-        if index.read_line(&mut line)? == 0 {
+        if offset >= index_end || index.read_line(&mut line)? == 0 || index.stream_position()? > index_end || !line.ends_with('\n') {
             break;
         }
-        let entry: IndexEntry = match serde_json::from_str(&line) {
-            Ok(entry) => entry,
-            Err(_) if !line.ends_with('\n') => break,
-            Err(_) => return Err(invalid_data()),
-        };
+        let entry: IndexEntry = serde_json::from_str(&line).map_err(|_| invalid_data())?;
         if entry.track_id.as_deref() != Some(track) {
             continue;
         }
-        if entry.elapsed_us > start_us {
+        if entry.elapsed_us >= start_us
+            && entry
+                .sequence
+                .is_some_and(|sequence| after_sequence.is_none_or(|after| sequence > after))
+        {
             break;
         }
         if entry.keyframe {
@@ -383,14 +429,14 @@ pub fn read_track_interval(root: &Path, id: &str, track: &str, start_us: u64, en
     let mut truncated = false;
     loop {
         line.clear();
-        if index.read_line(&mut line)? == 0 {
+        if index.stream_position()? >= index_end
+            || index.read_line(&mut line)? == 0
+            || index.stream_position()? > index_end
+            || !line.ends_with('\n')
+        {
             break;
         }
-        let entry: IndexEntry = match serde_json::from_str(&line) {
-            Ok(entry) => entry,
-            Err(_) if !line.ends_with('\n') => break,
-            Err(_) => return Err(invalid_data()),
-        };
+        let entry: IndexEntry = serde_json::from_str(&line).map_err(|_| invalid_data())?;
         if entry.track_id.as_deref() != Some(track) {
             continue;
         }
@@ -420,7 +466,7 @@ pub fn read_track_interval(root: &Path, id: &str, track: &str, start_us: u64, en
                 None
             }
         };
-        if entry.elapsed_us >= start_us {
+        if entry.elapsed_us >= start_us && after_sequence.is_none_or(|after| sample.timing.sequence > after) {
             if samples.len() >= limit {
                 truncated = true;
                 break;
@@ -610,10 +656,36 @@ mod tests {
             window.samples.into_iter().filter_map(|sample| sample.snapshot).collect::<Vec<_>>(),
             expected[2..]
         );
-        assert!(
-            read_track_interval(root.path(), "rec-1234", "track", 0, 4000, 1)
-                .expect("bounded")
-                .truncated
+        let first = read_track_window(
+            root.path(),
+            "rec-1234",
+            "track",
+            WindowRequest {
+                start_us: 0,
+                end_us: 4000,
+                limit: 1,
+                after_sequence: None,
+            },
+        )
+        .expect("first page");
+        assert!(first.truncated);
+        assert_eq!(first.samples[0].timing.sequence, 0);
+        let second = read_track_window(
+            root.path(),
+            "rec-1234",
+            "track",
+            WindowRequest {
+                start_us: 0,
+                end_us: 4000,
+                limit: 4,
+                after_sequence: Some(0),
+            },
+        )
+        .expect("next page");
+        assert!(!second.truncated);
+        assert_eq!(
+            second.samples.into_iter().filter_map(|sample| sample.snapshot).collect::<Vec<_>>(),
+            expected[1..]
         );
     }
 

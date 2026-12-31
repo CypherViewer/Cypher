@@ -1,0 +1,250 @@
+//! Bounded asynchronous reconstruction of a currently authorized track.
+use super::*;
+use folderstorm_mcp_bridge::object_properties::field_spec;
+use folderstorm_mcp_bridge::recording::TrackConfig;
+use folderstorm_mcp_bridge::recording_store::WindowRequest;
+use folderstorm_mcp_bridge::server::Pending;
+use std::collections::BTreeSet;
+use std::io;
+use std::time::Duration;
+
+const MAX_PAGE_BYTES: usize = 1024 * 1024;
+const WAIT: Duration = Duration::from_secs(25);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryArgs {
+    viewer_session: String,
+    recording_id: String,
+    track_id: String,
+    start_us: u64,
+    end_us: u64,
+    #[serde(default)]
+    after_sequence: Option<u64>,
+    #[serde(default = "default_limit")]
+    limit: usize,
+    fields: Option<Vec<String>>,
+}
+
+fn default_limit() -> usize {
+    8
+}
+
+pub(super) struct QueryWait {
+    pub(super) recording_id: String,
+    pub(super) call: Option<Pending>,
+    track: TrackConfig,
+    receiver: mpsc::Receiver<io::Result<Value>>,
+    deadline: Instant,
+}
+
+fn authorize(objects: &mut Objects, world: &World, track: &TrackConfig, now: Instant) -> Result<(), ToolError> {
+    if world.rlva.has("showloc") {
+        return Err(err(
+            ErrorCode::PermissionDenied,
+            "location privacy restriction prevents recording retrieval",
+        ));
+    }
+    let current = Building::recording_snapshot(objects, world, track, "query-auth", 0, now).map_err(|availability| match availability {
+        Availability::Pending => err(ErrorCode::NotReady, "current object properties are pending"),
+        _ => err(ErrorCode::PermissionDenied, "recorded object is no longer available to this viewer"),
+    })?;
+    for path in &track.fields {
+        let name_or_identity = matches!(
+            path.as_str(),
+            "object.name" | "object.description" | "object.creator_id" | "object.owner_id" | "object.group_id"
+        );
+        if name_or_identity && (world.rlva.has("shownames") || world.rlva.has("shownametags")) {
+            return Err(err(
+                ErrorCode::PermissionDenied,
+                "current name privacy restriction prevents this field",
+            ));
+        }
+        let requires_current_value =
+            name_or_identity || matches!(path.as_str(), "permissions.base" | "permissions.owner" | "permissions.next_owner");
+        if current
+            .fields
+            .get(path)
+            .is_some_and(|value| value.availability == Availability::PermissionDenied)
+            || current
+                .faces
+                .values()
+                .filter_map(|values| values.get(path))
+                .any(|value| value.availability == Availability::PermissionDenied)
+            || (requires_current_value
+                && current
+                    .fields
+                    .get(path)
+                    .is_none_or(|value| value.availability != Availability::Available))
+        {
+            return Err(err(
+                ErrorCode::PermissionDenied,
+                "one or more selected historical fields are no longer authorized",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: bool) -> io::Result<Value> {
+    let window = recording_store::read_track_window(
+        &root,
+        &request.recording_id,
+        &request.track_id,
+        WindowRequest {
+            start_us: request.start_us,
+            end_us: request.end_us,
+            limit: request.limit,
+            after_sequence: request.after_sequence,
+        },
+    )?;
+    let fields: BTreeSet<_> = track.fields.iter().map(String::as_str).collect();
+    let object = Uuid::parse_str(&track.object_id).map_err(io::Error::other)?;
+    let mut samples = Vec::with_capacity(request.limit);
+    let mut total = 0usize;
+    let mut last_sequence = None;
+    let mut truncated = window.truncated;
+    for mut sample in window.samples {
+        if let Some(snapshot) = &mut sample.snapshot {
+            if Uuid::parse_str(&snapshot.object_id).ok() != Some(object) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "recording object mismatch"));
+            }
+            snapshot.extra.clear();
+            snapshot.fields.retain(|path, _| fields.contains(path.as_str()));
+            snapshot.faces.retain(|face, values| {
+                values.retain(|path, _| fields.contains(path.as_str()));
+                (track.faces.is_empty() || track.faces.contains(face)) && !values.is_empty()
+            });
+            for value in snapshot
+                .fields
+                .values_mut()
+                .chain(snapshot.faces.values_mut().flat_map(|values| values.values_mut()))
+            {
+                value.extra.clear();
+            }
+        }
+        let sequence = sample.timing.sequence;
+        let encoded = serde_json::to_vec(&sample).map_err(io::Error::other)?;
+        if total.saturating_add(encoded.len()) > MAX_PAGE_BYTES {
+            if samples.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "recording sample exceeds query page limit",
+                ));
+            }
+            truncated = true;
+            break;
+        }
+        total += encoded.len();
+        samples.push(serde_json::from_slice::<Value>(&encoded).map_err(io::Error::other)?);
+        last_sequence = Some(sequence);
+    }
+    Ok(json!({
+        "recording_id":request.recording_id,"track_id":request.track_id,
+        "start_us":request.start_us,"end_us":request.end_us,"after_sequence":request.after_sequence,
+        "storage_finalized_at_request":finalized,"samples":samples,"truncated":truncated,
+        "last_sequence":last_sequence, "next_after_sequence":if truncated {last_sequence} else {None}
+    }))
+}
+
+impl Recordings {
+    pub(crate) fn start_query(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
+        match self.prepare_query(&call.arguments, objects, cx, now) {
+            Ok(mut query) => {
+                query.call = Some(call);
+                self.query = Some(query);
+            }
+            Err(error) => call.answer(Err(error)),
+        }
+    }
+
+    fn prepare_query(&self, args: &Value, objects: &mut Objects, cx: &Ctx, now: Instant) -> Result<QueryWait, ToolError> {
+        let request: QueryArgs = decode(args)?;
+        session(cx, &request.viewer_session)?;
+        if self.query.is_some() {
+            return Err(err(ErrorCode::Busy, "only one recording query can run per viewer session"));
+        }
+        if request.start_us > request.end_us
+            || request.end_us > recording::MAX_DURATION_MS * 1000
+            || !(1..=tool::MAX_QUERY_SAMPLES).contains(&request.limit)
+        {
+            return Err(invalid("invalid recording query window or page limit"));
+        }
+        let run = self
+            .runs
+            .get(&request.recording_id)
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+        if run.deletion.is_some() || !run.writer.status().ready {
+            return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
+        }
+        let mut track = run
+            .timeline
+            .track(&request.track_id)
+            .cloned()
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording track not found"))?;
+        if let Some(fields) = &request.fields {
+            if fields.is_empty()
+                || fields.len() > recording::MAX_FIELDS
+                || fields.iter().collect::<BTreeSet<_>>().len() != fields.len()
+                || fields
+                    .iter()
+                    .any(|field| !track.fields.contains(field) || field_spec(field).is_none())
+            {
+                return Err(invalid("query fields must be a unique subset of recorded fields"));
+            }
+            track.fields.clone_from(fields);
+        }
+        let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
+        authorize(objects, world, &track, now)?;
+        let root = self
+            .root
+            .clone()
+            .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
+        let finalized = run.writer.status().finalized;
+        let recording_id = request.recording_id.clone();
+        let worker_track = track.clone();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("cypher-recording-query".into())
+            .spawn(move || {
+                let _ = sender.send(read_page(root, request, worker_track, finalized));
+            })
+            .map_err(|_| err(ErrorCode::Internal, "could not start recording query worker"))?;
+        Ok(QueryWait {
+            recording_id,
+            call: None,
+            track,
+            receiver,
+            deadline: now + WAIT,
+        })
+    }
+
+    pub(super) fn poll_query(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
+        let Some(mut query) = self.query.take() else { return };
+        if (!allow_read || now >= query.deadline)
+            && let Some(call) = query.call.take()
+        {
+            let error = if allow_read {
+                err(ErrorCode::Timeout, "recording window query timed out")
+            } else {
+                err(ErrorCode::PermissionDenied, "read permission revoked during recording query")
+            };
+            call.answer(Err(error));
+        }
+        match query.receiver.try_recv() {
+            Ok(result) => {
+                if let Some(call) = query.call.take() {
+                    let result = authorize(objects, world, &query.track, now)
+                        .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
+                    call.answer(result);
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => self.query = Some(query),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                if let Some(call) = query.call.take() {
+                    call.answer(Err(err(ErrorCode::Internal, "recording query worker stopped")));
+                }
+            }
+        }
+    }
+}

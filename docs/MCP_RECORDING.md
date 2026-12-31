@@ -106,3 +106,33 @@ is inferred from an object-update gap.
 
 Event-by-event capture, packet sequence, viewer CPU/GPU timing, multi-region
 statistics and transport measurements remain open in #58.
+
+## Query committed recording windows (recording capability v2)
+
+Use `recording_query` with the exact current `viewer_session`, recording ID
+and track ID. Choose inclusive start/end microseconds relative to recording
+start, a page size from 1 to 16 (default 8), and optionally a unique subset
+of the track's recorded field names:
+
+```json
+{"viewer_session":"vs-example","recording_id":"rec-example","track_id":"root","start_us":500000,"end_us":1500000,"limit":8,"fields":["motion.velocity","motion.report_age"]}
+```
+
+The viewer reads the committed journal index on a background worker and
+reconstructs full samples from preceding keyframes and changes. It preserves
+actual times, sequence numbers, source/frame labels, configuration revision,
+missed intervals and explicit unavailable observations. A query may run
+during recording or after finalization; live queries see the index prefix
+available to the worker. The page is capped at one MiB and 16 samples, with
+one in-flight worker per viewer. A truncated page returns
+`next_after_sequence`; supply that cursor with the same interval and filters
+on the next call. `last_sequence` also allows subsequent live lookups.
+
+Each reply requires current access to the same simulator-backed object and
+selected fields, checked before reading and immediately before delivering.
+Lost object access, privacy restrictions or revoked Read permission refuse
+the query. Removed or inaccessible targets and sensitive fields without
+current authorization are not retrieved by this initial query tool.
+Markers, event filters, coverage summaries, percentiles, downsampling and
+triggered rolling capture remain open in #62; offline or cross-login export
+authorization is part of #63.
