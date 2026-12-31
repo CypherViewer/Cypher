@@ -1503,6 +1503,7 @@ impl ObjectStore {
     /// but visual damping starts when the report is applied, like
     /// LLDrawable::updateXform (indra/newview/lldrawable.cpp): time spent
     /// waiting in the event queue must not consume the visible transition.
+    #[cfg(test)]
     pub fn apply_terse_at(&mut self, idx: usize, t: &TerseUpdate, received: Option<Instant>, now: Instant) {
         self.apply_terse_at_with_packet(idx, t, received, now, None);
     }
@@ -2200,6 +2201,7 @@ impl ObjectStore {
     }
 
     /// `upsert` of a report the network `received` at (`apply_terse_at`).
+    #[cfg(test)]
     pub fn upsert_at(&mut self, region: RegionHandle, u: ObjectUpdate, received: Option<Instant>, now: Instant) -> usize {
         self.upsert_at_with_packet(region, u, received, now, None)
     }
