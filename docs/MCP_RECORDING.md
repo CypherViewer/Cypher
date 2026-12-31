@@ -438,7 +438,11 @@ The importer accepts at most four open pages, 16 observations per page and a
 `recording_triggers` arms up to eight rules on a created or running recording.
 Each has up to four predicates selecting a recorded track, exact field and optional
 face. Conditions are numeric `above`/`below` with hysteresis, numeric `change`,
-and `missing`; combine with `all` or `any`. Specify `debounce_us`, `cooldown_us`,
+and `missing`; combine with `all` or `any`. Record
+`spatial.minimum_terrain_clearance` to use the minimum signed clearance across
+the five scale-box terrain probes in a numeric threshold. The scalar is unknown
+when any of the five terrain observations is missing; it is diagnostic
+geometry, not measured collision contact. Specify `debounce_us`, `cooldown_us`,
 `max_age_us`, `pre_us` and `post_us` explicitly. Pre/post and freshness are limited
 to 60 seconds. Status returns the original elapsed-time window, available history
 boundary, post-window elapsed coverage and marker queue status. Trigger markers are

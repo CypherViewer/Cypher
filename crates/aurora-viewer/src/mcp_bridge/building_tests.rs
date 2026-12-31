@@ -3807,7 +3807,7 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
     let track = TrackConfig {
         track_id: "terrain".into(),
         object_id: the_box().to_string(),
-        fields: vec!["spatial.terrain_probes".into()],
+        fields: vec!["spatial.terrain_probes".into(), "spatial.minimum_terrain_clearance".into()],
         faces: vec![],
         probes: vec![],
         cadence: Cadence::Hz { hz: 10 },
@@ -3826,6 +3826,14 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
     near(&probes[0]["origin_global_m"][1], f64::from(oy) + 9.0);
     near(&probes[4]["terrain_global_m"][2], 12.4);
     near(&probes[4]["signed_clearance_m"], 6.6);
+    let minimum = probes
+        .iter()
+        .filter_map(|probe| probe["signed_clearance_m"].as_f64())
+        .fold(f64::INFINITY, f64::min);
+    near(
+        &reply["targets"][0]["snapshot"]["fields"]["spatial.minimum_terrain_clearance"]["value"],
+        minimum,
+    );
     let normal = Vec3::new(-0.1, -0.2, 1.0).normalize();
     near(&probes[4]["terrain_normal_global"][0], f64::from(normal.x));
     near(&probes[4]["terrain_normal_global"][1], f64::from(normal.y));
@@ -3844,6 +3852,11 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
     assert_eq!(partial["probes"][4]["availability"], "unknown");
     assert_eq!(partial["probes"][4]["reason"], "terrain_patch_or_border_incomplete");
     assert!(partial["probes"][4].get("terrain_global_m").is_none());
+    let unresolved = building::Building::recording_snapshot(desk.objects(), &world, &track, "terrain", 1, now).expect("partial terrain");
+    assert_eq!(
+        unresolved.fields["spatial.minimum_terrain_clearance"].availability,
+        folderstorm_mcp_bridge::object_properties::Availability::Unknown
+    );
     object_mut(&mut world).position = Vec3::new(8.0, 8.0, 11.0);
     let below = sample(&mut desk, &world);
     assert_eq!(below["probes"][4]["classification"], "below_observed_surface");

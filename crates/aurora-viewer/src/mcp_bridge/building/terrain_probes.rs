@@ -106,3 +106,22 @@ pub(super) fn sample(world: &World, target: &Target, region_pose: Option<(Vec3, 
         Some(Frame::Global),
     )
 }
+
+/// Derive a numeric triggerable field only when the entire five-point
+/// observation is known, so missing terrain cannot look like a clearance.
+pub(super) fn minimum_clearance(observation: &Observation) -> Observation {
+    if observation.availability != Availability::Available {
+        return Observation::unavailable(observation.availability);
+    }
+    let minimum = observation.value.as_ref().and_then(|data| {
+        let probes = data["probes"].as_array().filter(|probes| probes.len() == 5)?;
+        probes.iter().try_fold(f64::INFINITY, |minimum, probe| {
+            let clearance = probe["signed_clearance_m"].as_f64().filter(|value| value.is_finite())?;
+            (probe["availability"] == "available").then_some(minimum.min(clearance))
+        })
+    });
+    minimum.map_or_else(
+        || Observation::unavailable(Availability::Unknown),
+        |clearance| Observation::available(json!(clearance), Source::Calculated, Freshness::Cached, Some(Frame::Global)),
+    )
+}
