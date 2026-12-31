@@ -157,6 +157,18 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
                 {
                     ui.colored_label(p.amber, aurora_i18n::tr!("fs-mcp-replay-acceleration"));
                 }
+                for (index, track) in replay.tracks.iter().enumerate() {
+                    if let Some(control) = &track.control {
+                        ui.label(aurora_i18n::tr!(
+                            "fs-mcp-replay-local-controls",
+                            track = (index + 1).to_string(),
+                            seconds = format!("{:.2}", control.elapsed_us as f64 / 1e6),
+                            requested = format!("{:08X}", control.state.requested_flags),
+                            prepared = format!("{:08X}", control.state.prepared_flags),
+                            captured = format!("{:08X}", control.state.captured_flags)
+                        ));
+                    }
+                }
                 for index in 0..4 {
                     ui.horizontal(|ui| {
                         for view in 0..2 {

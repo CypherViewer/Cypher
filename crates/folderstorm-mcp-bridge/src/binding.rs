@@ -88,6 +88,7 @@ pub const RECORDING: &str = "recording";
 pub const RECORDING_ARCHIVE: &str = "recording_archive";
 pub const RECORDING_ARCHIVE_CAMERA: &str = "recording_archive_camera";
 pub const RECORDING_TRIGGERS: &str = "recording_triggers";
+pub const RECORDING_SCRIPT_DIAGNOSTICS: &str = "recording_script_diagnostics";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -110,6 +111,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_TRIGGERS, 2),
+    (RECORDING_SCRIPT_DIAGNOSTICS, 1),
     (BUILD_FEATURES, 2),
     (BUILDING, 8), // Face masks and PBR override patches.
     (PHYSICS, 1),
@@ -237,6 +239,15 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         return Err(ToolError::new(
             ErrorCode::Unsupported,
             "Update the viewer for native legacy material edits",
+        ));
+    }
+    if ((spec.name == crate::protocol::recording::CREATE && arguments["config"].get("script_diagnostics").is_some())
+        || (spec.name == crate::protocol::recording::EVENTS && arguments["kind"] == "script_diagnostics"))
+        && viewer.get(RECORDING_SCRIPT_DIAGNOSTICS).is_none_or(|version| *version < 1)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for typed recording script diagnostics",
         ));
     }
     // Never let an older viewer treat a targeted stand as unconditional,
@@ -584,6 +595,28 @@ mod tests {
     }
 
     #[test]
+    fn script_diagnostics_require_their_independent_capability() {
+        let mut older = capabilities();
+        older.remove(RECORDING_SCRIPT_DIAGNOSTICS);
+        for (name, args) in [
+            (
+                crate::protocol::recording::CREATE,
+                serde_json::json!({"config":{"script_diagnostics":["source"]}}),
+            ),
+            (crate::protocol::recording::EVENTS, serde_json::json!({"kind":"script_diagnostics"})),
+        ] {
+            let spec = protocol::tool(name).expect("tool");
+            assert_eq!(
+                check_arguments(&older, spec, &args).expect_err("unsupported viewer").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        }
+        let spec = protocol::tool(crate::protocol::recording::CREATE).expect("create");
+        assert!(check_arguments(&older, spec, &serde_json::json!({"config":{}})).is_ok());
+    }
+
+    #[test]
     fn this_build_supports_its_own_catalogue() {
         let mine = capabilities();
         assert!(protocol::all().all(|t| supports(&mine, t)), "every tool has a group of this build");
@@ -624,6 +657,7 @@ mod tests {
                 RECORDING_ARCHIVE,
                 RECORDING_ARCHIVE_CAMERA,
                 RECORDING_TRIGGERS,
+                RECORDING_SCRIPT_DIAGNOSTICS,
                 BUILD_FEATURES,
                 BUILDING,
                 PHYSICS,

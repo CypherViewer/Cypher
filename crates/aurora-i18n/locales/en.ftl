@@ -19594,3 +19594,5 @@ fs-mcp-ask-build-feature = Change { $feature } on { $object }.
 fs-mcp-ask-build-arrange = Arrange { $count } objects ({ $operation }).
 
 fs-mcp-ask-build-legacy-material = Edit legacy material on { $object }, face(s) { $face }
+
+fs-mcp-replay-local-controls = Track { $track } · Local controls at { $seconds } s: requested { $requested }, prepared { $prepared }, captured { $captured }

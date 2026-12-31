@@ -53,6 +53,14 @@ impl Trace {
             .map(|event| event.elapsed_us)
     }
 
+    pub(super) fn committed_window(&self, start: u64, end: u64, committed: u64) -> Vec<ControlEvent> {
+        self.events
+            .iter()
+            .filter(|event| event.sequence <= committed && (start..=end).contains(&event.elapsed_us))
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn page(&self, start: u64, end: u64, after: u64, limit: usize, committed: u64) -> Value {
         let mut matches = self
             .events
@@ -94,5 +102,31 @@ impl Recordings {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_control_window_excludes_uncommitted_and_outside_samples() {
+        let trace = Trace {
+            events: (1..=4)
+                .map(|sequence| ControlEvent {
+                    sequence,
+                    elapsed_us: sequence * 100,
+                    state: ControlState {
+                        requested_flags: sequence as u32,
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let window = trace.committed_window(150, 400, 3);
+        assert_eq!(window.iter().map(|event| event.sequence).collect::<Vec<_>>(), vec![2, 3]);
+        assert!(trace.committed_window(0, 500, 0).is_empty());
+        assert!(trace.committed_window(500, 600, 4).is_empty());
     }
 }
