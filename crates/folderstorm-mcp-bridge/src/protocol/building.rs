@@ -19,6 +19,7 @@ pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
+pub const SHAPE: &str = "build_object_shape";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
 pub const REZ_PRIMITIVE: &str = "build_rez_primitive";
@@ -254,6 +255,31 @@ fn transform_schema() -> Value {
     })
 }
 
+fn shape_schema() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["object_id","revision","changes"],
+        "properties":{
+            "object_id":id(OBJECT_ID), "revision":id(EDIT_REVISION),
+            "changes":{"type":"object","minProperties":1,"additionalProperties":false,
+                "properties":{
+                    "cut":vector(2,0.0,1.0,"Native cut begin/end."),
+                    "slice":vector(2,0.0,1.0,"Native advanced cut begin/end."),
+                    "hollow":vector(1,0.0,95.0,"Hollow percent."),
+                    "hole":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"integer","enum":[0,16,32,48]}},
+                    "twist":vector(2,-360.0,360.0,"Begin/end in degrees; linear shapes use ±180."),
+                    "top":vector(2,-1.0,1.0,"Native top size/hole size; valid range depends on the shape."),
+                    "shear":vector(2,-0.5,0.5,"Native top shear."),
+                    "taper":vector(2,-1.0,1.0,"Native taper."),
+                    "skew":vector(1,-0.95,0.95,"Native skew."),
+                    "radius":vector(1,-1.0,1.0,"Native radius offset."),
+                    "turns":vector(1,1.0,4.0,"Native revolutions.")
+                }
+            }
+        }
+    })
+}
+
 fn face() -> Value {
     json!({"type": "integer", "minimum": 0, "maximum": FACES_MAX - 1, "description": "The face number, from build_object_get."})
 }
@@ -405,6 +431,12 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
         transform_schema,
     ),
     change(
+        SHAPE,
+        "Edit native numeric shape controls on one standard non-flexible parametric prim with effective Modify permission. Read build_object_get with permissions=true first; geometry_controls shows the current native UI values. Face topology may change; reinspect after confirmation. Needs a client_request_id.",
+        Class::Build,
+        shape_schema,
+    ),
+    change(
         SURFACE,
         "Change one face of a rezzed prim you own and may modify, at its revision: color RGBA, glow, fullbright, uv_scale, uv_offset, uv_rotation, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
         Class::Build,
@@ -489,7 +521,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 15);
+        assert_eq!(BUILDING_TOOLS.len(), 16);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
@@ -543,6 +575,7 @@ mod tests {
             LINK,
             UNLINK,
             TRANSFORM,
+            SHAPE,
             SURFACE,
             MATERIAL,
             REZ_PRIMITIVE,

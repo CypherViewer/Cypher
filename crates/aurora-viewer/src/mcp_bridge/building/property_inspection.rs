@@ -371,6 +371,9 @@ fn shape_value(object: &crate::world::objects::Object, path: &str) -> Option<Val
             None => "parametric",
         }));
     }
+    if path == "geometry.native_controls" {
+        return super::shape::supported(object).then(|| crate::build::shape_edit::geometry(volume));
+    }
     if path == "geometry.sculpt_kind" {
         return volume.sculpt.map(|s| json!(s.kind()));
     }

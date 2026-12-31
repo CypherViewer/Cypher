@@ -98,7 +98,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 5),       // Versioned property catalogue and selective inspection.
+    (BUILDING, 6),       // Shared native primitive shape edits.
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
@@ -126,6 +126,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         building::LINK | building::UNLINK => 3,
         building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
         building::LINKSET_INSPECT => 5,
+        building::SHAPE => 6,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -321,7 +322,13 @@ mod tests {
     #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 5);
+        assert_eq!(current[BUILDING], 6);
+        let mut v5 = current.clone();
+        v5.insert(BUILDING.to_owned(), 5);
+        let shape = protocol::tool(building::SHAPE).expect("listed");
+        assert!(supports(&current, shape));
+        assert!(!supports(&v5, shape));
+        assert!(supports(&v5, protocol::tool(building::LINKSET_INSPECT).expect("listed")));
         let mut v4 = current.clone();
         v4.insert(BUILDING.to_owned(), 4);
         let page = protocol::tool(building::LINKSET_INSPECT).expect("listed");

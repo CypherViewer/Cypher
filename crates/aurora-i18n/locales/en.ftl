@@ -18879,6 +18879,7 @@ fs-mcp-test-step-delay = { $n }. Wait { $seconds } s
 fs-mcp-test-errors-allowed = Script errors do not fail this test.
 fs-mcp-ask-build-edit = Apply { $action } to the object “{ $object }”
 fs-mcp-ask-build-transform = Change the object “{ $object }”: { $change }
+fs-mcp-ask-build-shape = Change the primitive shape of “{ $object }”
 fs-mcp-build-move = move it to { $position }
 fs-mcp-build-turn = turn it
 fs-mcp-build-resize = resize it to { $scale } m

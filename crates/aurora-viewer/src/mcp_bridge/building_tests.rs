@@ -1777,3 +1777,71 @@ fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
     serve(&mut desk, &world, DEMO_AGENT, now);
     assert_eq!(code(answered(&answer)), ErrorCode::Stale);
 }
+
+#[test]
+fn primitive_shape_uses_native_packed_controls_and_requires_simulator_readback() {
+    use crate::build::shape_edit;
+    use folderstorm_mcp_bridge::protocol::building::SHAPE;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let original = crate::build::shapes::shapes()[0].raw().to_params();
+    object_mut(&mut world).volume = original;
+    let changes = json!({"cut":[0.15,0.9],"hollow":[25],"twist":[0,36],"slice":[0,0.75]});
+    let expected = shape_edit::reshape(&original, &changes).expect("native shape");
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["changes"] = changes;
+    args["client_request_id"] = json!("native-shape");
+    let (call, answer) = call(SHAPE, args);
+    desk.take(call, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    let BuildCmd::SetShape { ref local_ids, shape, .. } = command else {
+        panic!("native ObjectShape")
+    };
+    assert_eq!(local_ids, &[BOX_LOCAL]);
+    assert_eq!(shape, expected.to_raw());
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "no acknowledgement before a full report");
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    let reply = answered(&answer).expect("simulator confirmed shape");
+    assert_eq!(reply["done"], true);
+    assert_eq!(world.objects.get(index(&world)).expect("prim").volume.to_raw(), expected.to_raw());
+    let actual = read(&mut desk, &world, now).expect("shape readback");
+    assert_eq!(actual["geometry_controls"], reply["geometry_controls"]);
+    assert_eq!(actual["action_permissions"]["shape"]["eligible"], true);
+    assert_eq!(
+        reply["expected_geometry_face_count"],
+        json!(aurora_prim::volume::num_faces(&expected))
+    );
+
+    let mut invalid = link_read(&mut desk, &world, the_box(), now);
+    invalid["changes"] = json!({"cut":[0.9,0.2]});
+    assert_eq!(code(plan(&mut desk, &world, SHAPE, invalid, now)), ErrorCode::InvalidArguments);
+    let mut stale = link_read(&mut desk, &world, the_box(), now);
+    stale["changes"] = json!({"hollow":[40]});
+    object_mut(&mut world).volume = original;
+    assert_eq!(code(plan(&mut desk, &world, SHAPE, stale, now)), ErrorCode::Stale);
+
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["changes"] = json!({"hollow":[40]});
+    let flags = object_mut(&mut world).update_flags;
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
+    assert_eq!(code(plan(&mut desk, &world, SHAPE, denied, now)), ErrorCode::NotAllowed);
+    object_mut(&mut world).update_flags = flags;
+
+    object_mut(&mut world).volume.sculpt = Some(aurora_prim::params::SculptParams {
+        texture: Uuid::from_u128(0x123f),
+        sculpt_type: aurora_prim::params::LL_SCULPT_TYPE_MESH,
+    });
+    let mut mesh = link_read(&mut desk, &world, the_box(), now);
+    mesh["changes"] = json!({"hollow":[40]});
+    assert_eq!(code(plan(&mut desk, &world, SHAPE, mesh, now)), ErrorCode::NotAllowed);
+    let mesh_read = read(&mut desk, &world, now).expect("permitted mesh read");
+    assert!(mesh_read["geometry_controls"].is_null());
+    assert_eq!(mesh_read["action_permissions"]["shape"]["eligible"], false);
+    assert!(!mesh_read.to_string().contains(&Uuid::from_u128(0x123f).to_string()));
+}

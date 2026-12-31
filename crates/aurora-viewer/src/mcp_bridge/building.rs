@@ -27,6 +27,7 @@
 
 mod linksets;
 mod property_inspection;
+mod shape;
 
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};
@@ -42,7 +43,7 @@ use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, Textu
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
     EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
-    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPES, SURFACE, TRANSFORM, UNLINK,
+    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -279,6 +280,8 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
             v.iter().for_each(|c| c.to_bits().hash(&mut h));
         }
         o.rotation.to_array().iter().for_each(|c| c.to_bits().hash(&mut h));
+        o.volume.to_raw().hash(&mut h);
+        o.volume.sculpt.map(|s| (s.sculpt_type, s.texture)).hash(&mut h);
         o.update_flags.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
@@ -420,6 +423,7 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
         "may_copy": f & flags::OBJECT_COPY != 0,
         "linked_prims": linked(world, idx),
         "face_count": face_count(world, idx),
+        "geometry_controls": shape::supported(o).then(|| crate::build::shape_edit::geometry(&o.volume)),
         "faces": faces,
         "note": DATA_NOTE,
     })
@@ -455,6 +459,8 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "move":edit(move_native),
         "rotate":edit(move_native),
         "resize":edit(resize_native),
+        "shape":decision(editable && modify && world.objects.get(target.idx).is_some_and(shape::supported),
+            if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
         "surface":edit(modify),
         "material":edit(modify),
         "name":edit(modify),
@@ -543,6 +549,10 @@ enum Expect {
         position: Option<Vec3>,
         rotation: Option<Quat>,
         scale: Option<Vec3>,
+    },
+    Shape {
+        expected: aurora_prim::RawShape,
+        previous_serial: u64,
     },
     Face {
         face: u8,
@@ -1067,6 +1077,7 @@ impl Building {
             LINK => self.plan_edit(LINK, args, objects, cx, now, at_send),
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
+            SHAPE => self.plan_shape(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
             REZ_PRIMITIVE => self.plan_rez_primitive(args, cx),
@@ -1804,6 +1815,7 @@ impl Building {
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
+            Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
             Expect::Face { face, wanted } => {
                 o.te.as_deref()
                     .and_then(|te| te.faces.get(usize::from(*face)))

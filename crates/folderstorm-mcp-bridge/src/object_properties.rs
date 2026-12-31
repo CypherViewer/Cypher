@@ -66,6 +66,7 @@ pub enum ValueKind {
     Rights,
     EffectiveRights,
     ActionDecisions,
+    ShapeControls,
     Enum,
 }
 
@@ -370,6 +371,15 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Parametric, sculpt or mesh; no asset identity."
+    ),
+    field!(
+        "geometry.native_controls",
+        ShapeControls,
+        "native UI units",
+        ViewerState,
+        false,
+        Some("build_object_shape"),
+        "Native numeric controls for canonical non-flexible parametric primitives, including degrees and hollow percent."
     ),
     field!(
         "geometry.profile_curve",

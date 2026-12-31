@@ -44,7 +44,7 @@ This initial matrix is based on the native Build modules and existing MCP action
 | Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported, physical manipulation #54 |
 | Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases | Root, parent and loaded member UUIDs; complete linkset inspection #50 |
 | Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
-| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; no complete editing or inspection of native parameters | #50 inspection, #51 edit parity |
+| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; `build_object_shape` edits existing standard parametric prims | Numeric UI controls and normalized inspection; type conversion, flex and unusual primitives remain #51 |
 | Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
 | Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | No current MCP per-link physics read/edit | Mass, shape and density explicitly unsupported until sourced; #52. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
 | Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
@@ -87,3 +87,34 @@ not exact mesh bounds or physics hulls. Motion is the last stored report with
 no inferred timing or coordinate frame for ambiguous simulator fields.
 Protected asset identifiers remain absent. The collision shape/material
 inspection and full contents metadata remain tracked under #52 and #50.
+
+## Native numeric shape editing (Build capability v6)
+
+Read an exact prim with `build_object_get` and `permissions=true` to obtain
+a guarded revision and `geometry_controls` (also `geometry.native_controls` in selective inspection) expressed in the native Build UI's
+units. Standard non-flexible parametric box, cylinder, prism, sphere, torus,
+tube and ring shapes are eligible when the existing effective Modify,
+rezzed, region, RLVa and physical-state guards permit the edit. Use the
+`action_permissions.shape` result and the command-specific validation.
+
+```json
+{"object_id":"00000000-0000-0000-0000-000000000001","revision":"rev-example","changes":{"cut":[0.15,0.9],"hollow":[25],"twist":[0,36],"slice":[0,0.75]},"client_request_id":"shape-trial-1"}
+```
+
+`build_object_shape` accepts native `cut` and `slice` pairs, `hollow`
+percent, `hole` code (0, 16, 32 or 48), begin/end `twist` in degrees,
+`top`, `shear`, `taper`, `skew`, `radius`, and `turns`. The
+single-number controls use one-element arrays just as the browser's native
+numeric editor does. The UI conversion determines which of path/profile
+cut is shown as cut or slice and which shape-specific numeric limits apply.
+The separate `geometry.*` inspection values retain their normalized
+data units. The response describes the expected packed-then-decoded geometry
+and computed face count; confirmation requires a later full object update
+showing the packed shape.
+
+A changed shape invalidates older edit revisions, including for face
+operations. Reinspect the object and affected faces before editing textures
+or materials. Server face remapping is not inferred, and the offline
+simulator fixture verifies shape readback without emulating server texture
+remapping. Base-type conversion, flexible, sculpted, mesh and noncanonical
+shape editing remain outside this initial #51 delivery.
