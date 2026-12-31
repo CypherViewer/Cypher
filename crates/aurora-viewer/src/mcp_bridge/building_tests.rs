@@ -2607,6 +2607,37 @@ fn recording_script_diagnostics_capture_only_selected_owned_typed_events() {
     assert_eq!(last["events"][0]["script_diagnostic"]["sequence_nonmonotonic"], true);
     assert_eq!(last["events"][0]["script_diagnostic"]["source_clock_regressed"], true);
     assert_eq!(last["events"][0]["script_diagnostic"]["missing_source_sequences"], Value::Null);
+    let export_args = json!({"viewer_session":session,"recording_id":id,"track_id":"root","fields":["transform.position"],"start_us":0,"end_us":5_000_000,"format":"archive","include_events":true,"script_after_sequence":1});
+    let (export, answer) = call(recording::EXPORT, export_args.clone());
+    desk.take(export, &view, Instant::now());
+    let mut exported = None;
+    for _ in 0..200 {
+        desk.tick_reads(&world, Instant::now());
+        if let Ok(result) = answer.try_recv() {
+            exported = Some(result.expect("portable anonymous events"));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let exported = exported.expect("portable event worker completed");
+    let payload = exported["payload"].as_str().expect("archive payload");
+    assert!(!payload.contains(&the_box().to_string()));
+    assert!(!payload.contains("private"));
+    let archived: Value = serde_json::from_str(payload).expect("typed archive");
+    let events = &archived["manifest"]["context"]["events"];
+    assert_eq!(events["controls"]["events"].as_array().expect("controls").len(), 3);
+    assert_eq!(events["script_diagnostics"]["after_sequence"], 1);
+    assert_eq!(events["script_diagnostics"]["events"].as_array().expect("scripts").len(), 2);
+    assert_eq!(events["script_diagnostics"]["events"][0]["diagnostic"]["source_sequence"], 4);
+    let (open, answer) = call(
+        recording::ARCHIVE,
+        json!({"viewer_session":session,"action":"open","payload":payload,"sha256":exported["sha256"]}),
+    );
+    desk.take(open, &view, Instant::now());
+    let opened = answered(&answer).expect("reopened portable events");
+    assert_eq!(opened["archive"]["manifest"]["context"]["events"], *events);
+    let (revoked_export, refused) = call(recording::EXPORT, export_args);
+    desk.take(revoked_export, &view, Instant::now());
     let (request, answer) = call(recording::DELETE, args.clone());
     object_mut(&mut world).owner_id = STRANGER;
     let mut changed = ctx(&world);
@@ -2614,6 +2645,17 @@ fn recording_script_diagnostics_capture_only_selected_owned_typed_events() {
     let (query, denied) = call(recording::EVENTS, page_args);
     desk.take(query, &changed, Instant::now());
     assert_eq!(code(answered(&denied)), ErrorCode::NotAllowed);
+    let mut refusal = None;
+    for _ in 0..200 {
+        desk.tick_reads(&world, Instant::now());
+        if let Ok(result) = refused.try_recv() {
+            refusal = Some(code(result));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(refusal, Some(ErrorCode::NotAllowed | ErrorCode::PermissionDenied)));
+
     desk.take(request, &changed, Instant::now());
     answered(&answer).expect("delete owned local recording");
     desk.close();
