@@ -336,7 +336,7 @@ impl Recordings {
                 let revision = format!("{}-{}", id, timing.sequence);
                 let mut new_previous = None;
                 let mut unavailable = None;
-                let payload = match Building::recording_snapshot(objects, world, &track, &revision, unix) {
+                let payload = match Building::recording_snapshot(objects, world, &track, &revision, unix, now) {
                     Ok(snapshot) => {
                         run.unavailable.remove(&timing.track_id);
                         let before = run.previous.get(&timing.track_id);

@@ -397,6 +397,41 @@ fn shape_value(object: &crate::world::objects::Object, path: &str) -> Option<Val
     })
 }
 
+#[derive(Clone, Copy)]
+struct SampleMoment {
+    now: Instant,
+    unix_ms: u64,
+}
+
+fn motion_value(
+    world: &World,
+    object: &crate::world::objects::Object,
+    path: &str,
+    frame: Frame,
+    predicted: Option<(Vec3, Quat)>,
+) -> Option<(Value, Option<Frame>)> {
+    let vector = |v: Vec3, frame| v.is_finite().then(|| (vec3(v), frame));
+    let rotation = |q: Quat| q.is_finite().then(|| (quat(q), Some(frame)));
+    let number = |v: f32| v.is_finite().then(|| (json!(v), None));
+    match path {
+        "motion.velocity" => vector(object.velocity, None),
+        "motion.acceleration" => vector(object.acceleration, None),
+        "motion.angular_velocity" => vector(object.angular_velocity, None),
+        "motion.reported_position" => vector(object.position, Some(frame)),
+        "motion.reported_rotation" => rotation(object.rotation),
+        "motion.predicted_position" => vector(predicted?.0, Some(frame)),
+        "motion.predicted_rotation" => rotation(predicted?.1),
+        "motion.prediction_offset" => vector(predicted?.0 - object.position, Some(frame)),
+        "motion.speed" => number(object.velocity.length()),
+        "motion.angular_speed" => number(object.angular_velocity.length()),
+        "motion.full_update_serial" => Some((json!(object.full_update_serial), None)),
+        "motion.report_age" => object
+            .motion_report_age(world.objects.motion_time(object.key.region))
+            .map(|age| (json!(age), None)),
+        _ => None,
+    }
+}
+
 fn sample(
     world: &World,
     target: &Target,
@@ -404,7 +439,7 @@ fn sample(
     fields: &[String],
     selected_faces: &[u8],
     refreshed: bool,
-    now_ms: u64,
+    moment: SampleMoment,
 ) -> Result<Snapshot, ToolError> {
     let o = world
         .objects
@@ -429,6 +464,10 @@ fn sample(
         .then(|| crate::build::replace::region_transform(world, target.idx))
         .flatten()
         .filter(|(position, rotation)| position.is_finite() && rotation.is_finite());
+    let predicted = fields
+        .iter()
+        .any(|p| p.starts_with("motion.predicted_") || p == "motion.prediction_offset")
+        .then(|| world.objects.predicted(o, moment.now));
     let mut values = BTreeMap::new();
     let mut faces: BTreeMap<u8, BTreeMap<String, Observation>> = BTreeMap::new();
     let default_faces: Vec<u8> = legacy["faces"]
@@ -495,18 +534,10 @@ fn sample(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
                 ),
-                Some(spec) if path.starts_with("motion.") => {
-                    let value = match path.as_str() {
-                        "motion.velocity" => Some(o.velocity),
-                        "motion.acceleration" => Some(o.acceleration),
-                        "motion.angular_velocity" => Some(o.angular_velocity),
-                        _ => None,
-                    };
-                    value.filter(|v| v.is_finite()).map_or_else(
-                        || Observation::unavailable(Availability::Unknown),
-                        |value| Observation::available(vec3(value), spec.source, Freshness::Cached, None),
-                    )
-                }
+                Some(spec) if path.starts_with("motion.") => motion_value(world, o, path, frame, predicted).map_or_else(
+                    || Observation::unavailable(Availability::Unknown),
+                    |(value, frame)| Observation::available(value, spec.source, Freshness::Cached, frame),
+                ),
                 Some(_) if path.starts_with("bounds.") && !o.scale.is_finite() => Observation::unavailable(Availability::Unknown),
                 Some(spec) if path == "bounds.oriented_half_extents" => {
                     Observation::available(vec3(o.scale.abs() * 0.5), spec.source, Freshness::Cached, Some(Frame::PrimLocal))
@@ -578,7 +609,7 @@ fn sample(
         schema_version: VERSION,
         object_id: o.full_id.to_string(),
         region_handle: o.key.region,
-        sampled_at_unix_ms: now_ms,
+        sampled_at_unix_ms: moment.unix_ms,
         revision: legacy["revision"]
             .as_str()
             .ok_or_else(|| err(ErrorCode::Internal, "missing object revision"))?
@@ -603,6 +634,7 @@ impl Building {
         track: &folderstorm_mcp_bridge::recording::TrackConfig,
         revision: &str,
         sampled_at_ms: u64,
+        now: Instant,
     ) -> Result<Snapshot, Availability> {
         let object = Uuid::parse_str(&track.object_id).map_err(|_| Availability::Unknown)?;
         let scene = super::super::objects::Scene {
@@ -622,9 +654,21 @@ impl Building {
             &target,
             objects.permissions(target.object),
             revision,
-            track.fields.iter().any(|path| path.starts_with("face.")),
+            Some(&track.fields),
         );
-        sample(world, &target, &legacy, &track.fields, &track.faces, false, sampled_at_ms).map_err(|_| Availability::Unknown)
+        sample(
+            world,
+            &target,
+            &legacy,
+            &track.fields,
+            &track.faces,
+            false,
+            SampleMoment {
+                now,
+                unix_ms: sampled_at_ms,
+            },
+        )
+        .map_err(|_| Availability::Unknown)
     }
 }
 
@@ -775,7 +819,7 @@ impl Building {
                         &request.fields,
                         &selection.faces,
                         request.refresh,
-                        sampled_at,
+                        SampleMoment { now, unix_ms: sampled_at },
                     )
                 });
                 match result {

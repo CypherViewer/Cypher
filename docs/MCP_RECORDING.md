@@ -44,3 +44,42 @@ The initial limits are four recordings per viewer session, eight tracks per reco
 Field permission checks run at each sample. A lost or refused object produces an availability record without protected values, clears the track's keyframe baseline, and the next authorized observation starts a fresh keyframe. Subsequent query/export must reauthorize old data as well. Only safe schema fields are persisted, never protected asset identities or credentials.
 
 This is the initial object-property recording path. Camera and statistics tracks, distinct received/rendered timing sources, rolling retention, automatic cross-restart discovery and historical query permissions are subsequent integration work under #47 and #43. Capture cancellation is available through `recording_stop`; the viewport activity indicator integration is tracked by #39.
+
+## Motion observations for linked prims
+
+Use `build_linkset_inspect` to discover the permitted loaded root and child
+UUIDs, and select up to eight tracks. Configure each track with the shared
+property paths and an independent cadence. A root track can include
+`object.prim_ids` to observe changes to its loaded membership. A child track
+continues to use its UUID when the parent changes, provided it remains
+permitted and loaded.
+
+For example, record the root at 10 Hz and a selected child at 5 Hz:
+
+```json
+{"tracks":[{"track_id":"root","object_id":"00000000-0000-0000-0000-000000000001","fields":["object.prim_ids","transform.region_position","motion.velocity","motion.report_age"],"cadence":{"mode":"hz","hz":10}},{"track_id":"child","object_id":"00000000-0000-0000-0000-000000000002","fields":["object.root_id","object.parent_id","motion.reported_position","motion.predicted_position","motion.prediction_offset","motion.full_update_serial"],"cadence":{"mode":"hz","hz":5}}],"duration_ms":30000}
+```
+
+`motion.reported_position` and `motion.reported_rotation` are the stored base
+pose before native prediction and smoothing. The viewer separately tags
+`motion.predicted_position` and `motion.predicted_rotation` as predicted
+observations, sampled from its native draw-pose calculation on the same frame
+clock. These are not direct GPU frame captures. The prediction offset and
+linear/angular speed are calculated values.
+
+`motion.full_update_serial` counts full object updates. Terse updates do not
+increment it. `motion.report_age` measures elapsed time on the object's region
+simulation clock since its stamped motion report, and is unavailable without
+a valid clock stamp. It does not measure network latency, packet arrival wall
+time, or interpolation beyond the viewer implementation. Actual every-packet
+and rendered-frame sources remain future work.
+
+Stored and predicted local poses use the same explicit parent/region frame
+labels as the shared schema. A native unlink can change the frame from parent
+to region, and that frame transition is preserved in a recorded delta. A
+missing or refused track still produces explicit availability records. The
+recorder skips unnecessary face and linkset expansion when those properties
+were not requested.
+
+Automatic dynamic track expansion, source-specific packet timing, full
+trajectory derivatives and crossing validation remain open in #57/#58.

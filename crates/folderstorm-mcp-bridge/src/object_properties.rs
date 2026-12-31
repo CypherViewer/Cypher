@@ -500,6 +500,87 @@ pub const FIELDS: &[FieldSpec] = &[
         "Last stored simulator angular velocity."
     ),
     field!(
+        "motion.reported_position",
+        Vec3,
+        "m",
+        ViewerState,
+        false,
+        None,
+        "Stored base position before extrapolation or smoothing; local preview values may be present."
+    ),
+    field!(
+        "motion.reported_rotation",
+        QuatXyzw,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Stored base rotation before extrapolation or smoothing."
+    ),
+    field!(
+        "motion.predicted_position",
+        Vec3,
+        "m",
+        Predicted,
+        false,
+        None,
+        "Native viewer predicted draw position at this sample; not a GPU frame measurement."
+    ),
+    field!(
+        "motion.predicted_rotation",
+        QuatXyzw,
+        "",
+        Predicted,
+        false,
+        None,
+        "Native viewer predicted draw rotation at this sample."
+    ),
+    field!(
+        "motion.prediction_offset",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Predicted position minus stored base position, in the same coordinate frame."
+    ),
+    field!(
+        "motion.speed",
+        Number,
+        "m/s",
+        Calculated,
+        false,
+        None,
+        "Magnitude of the stored reported linear velocity vector."
+    ),
+    field!(
+        "motion.angular_speed",
+        Number,
+        "rad/s",
+        Calculated,
+        false,
+        None,
+        "Magnitude of the stored reported angular velocity vector."
+    ),
+    field!(
+        "motion.full_update_serial",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Viewer counter of full object updates; terse reports do not advance it."
+    ),
+    field!(
+        "motion.report_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Age since the last report on the object's region simulation clock; not network or wall latency."
+    ),
+    field!(
         "face.color",
         Rgba,
         "0..1",

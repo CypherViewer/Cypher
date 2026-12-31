@@ -612,6 +612,13 @@ impl Object {
         }
     }
 
+    /// Age of this object's last motion report on its region's simulation
+    /// clock, when that report has a usable clock stamp.
+    pub fn motion_report_age(&self, clock: f64) -> Option<f64> {
+        let age = clock - self.motion_time;
+        (age.is_finite() && age >= 0.0).then_some(age)
+    }
+
     /// Local position and rotation drawn at `now`, `motion_time` being the
     /// clock of its region (`ObjectStore::motion_time`): where its last
     /// report sends it (motion.rs), and what is left of the gap that report

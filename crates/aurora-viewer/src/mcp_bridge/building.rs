@@ -381,7 +381,9 @@ pub(crate) fn hosted_face_edit(world: &World, target: &Target, index: u8, count:
 }
 
 /// The answer of `build_object_get` for the root `idx`.
-fn describe(world: &World, idx: usize, name: &str, include_faces: bool) -> Value {
+fn describe(world: &World, idx: usize, name: &str, fields: Option<&[String]>) -> Value {
+    let include_faces = fields.is_none_or(|fields| fields.iter().any(|path| path.starts_with("face.")));
+    let include = |field: &str| fields.is_none_or(|fields| fields.iter().any(|path| path == field));
     let Some(o) = world.objects.get(idx) else { return json!({}) };
     let faces: Vec<Value> = if include_faces {
         o.te.as_deref()
@@ -410,7 +412,7 @@ fn describe(world: &World, idx: usize, name: &str, include_faces: bool) -> Value
         Vec::new()
     };
     let f = o.update_flags;
-    json!({
+    let mut answer = json!({
         "object_id": o.full_id,
         "name": shown(world, name),
         "position": vec3(o.position),
@@ -421,11 +423,16 @@ fn describe(world: &World, idx: usize, name: &str, include_faces: bool) -> Value
         "temporary": f & FLAGS_TEMPORARY_ON_REZ != 0,
         "may_move": f & flags::OBJECT_MOVE != 0,
         "may_copy": f & flags::OBJECT_COPY != 0,
-        "linked_prims": linked(world, idx),
-        "face_count": face_count(world, idx),
         "faces": faces,
         "note": DATA_NOTE,
-    })
+    });
+    if fields.is_none() {
+        answer["linked_prims"] = json!(linked(world, idx));
+    }
+    if include_faces || include("geometry.face_count") {
+        answer["face_count"] = json!(face_count(world, idx));
+    }
+    answer
 }
 
 /// Permission-level eligibility, recomputed from the same native guards at
@@ -484,16 +491,19 @@ fn describe_target(
     t: &Target,
     props: Option<&aurora_net::build::ObjectProps>,
     revision: &str,
-    include_faces: bool,
+    fields: Option<&[String]>,
 ) -> Value {
-    let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object), include_faces);
+    let include = |field: &str| fields.is_none_or(|fields| fields.iter().any(|path| path == field));
+    let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object), fields);
     answer["root_id"] = json!(t.root);
-    answer["prim_ids"] = json!(
-        crate::build::family(world, t.root_idx)
-            .iter()
-            .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
-            .collect::<Vec<_>>()
-    );
+    if include("object.prim_ids") {
+        answer["prim_ids"] = json!(
+            crate::build::family(world, t.root_idx)
+                .iter()
+                .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
+                .collect::<Vec<_>>()
+        );
+    }
     if let Some(root) = world.objects.get(t.root_idx)
         && root.is_attachment()
     {
@@ -511,7 +521,9 @@ fn describe_target(
         "copy":root_flags & flags::OBJECT_COPY != 0,
         "transfer":root_flags & flags::OBJECT_TRANSFER != 0
     });
-    answer["action_permissions"] = action_permissions(world, t, personal, props);
+    if include("permissions.actions") {
+        answer["action_permissions"] = action_permissions(world, t, personal, props);
+    }
     if let Some(p) = props {
         answer["name"] = json!(shown(world, &p.name));
         answer["description"] = json!(shown(world, &p.description));
@@ -958,7 +970,7 @@ impl Building {
             taken: now,
             edits: self.edits.get(&t.object).copied().unwrap_or(0),
         });
-        Ok(describe_target(objects, scene, world, t, props, &id, true))
+        Ok(describe_target(objects, scene, world, t, props, &id, None))
     }
 
     /// `inventory_permissions_get`.

@@ -1710,13 +1710,14 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let now = Instant::now();
     let mut world = plaza();
     object_mut(&mut world).owner_id = DEMO_AGENT;
+    object_mut(&mut world).velocity = Vec3::new(3.0, 4.0, 0.0);
     let mut desk = desk_with(allow_all());
     let session = format!("vs-{}", Uuid::new_v4().simple());
     desk.set_login(1, Some(session.clone()));
     let mut view = ctx(&world);
     view.viewer_session = Some(session.clone());
     let config = json!({"tracks":[
-        {"track_id":"fast","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":2}},
+        {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.full_update_serial","object.parent_id"],"cadence":{"mode":"hz","hz":2}},
         {"track_id":"slow","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":1}}
     ],"duration_ms":30000});
     let create_args = json!({"viewer_session":session,"client_request_id":"test-recording","config":config});
@@ -1771,6 +1772,30 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(
         last["storage"]["samples_written"],
         last["tracks"]["fast"]["queued"].as_u64().expect("queued") + last["tracks"]["slow"]["queued"].as_u64().expect("queued")
+    );
+    let root = crate::settings::config_dir().join("mcp-recordings").join(&session);
+    let window = folderstorm_mcp_bridge::recording_store::read_track_interval(
+        &root,
+        recording_id.as_str().expect("recording id"),
+        "fast",
+        0,
+        30_000_000,
+        128,
+    )
+    .expect("reconstruct stored motion track");
+    let snapshot = window.samples.iter().find_map(|s| s.snapshot.as_ref()).expect("recorded snapshot");
+    use folderstorm_mcp_bridge::object_properties::{Frame, Source};
+    assert_eq!(snapshot.fields["motion.predicted_position"].source, Some(Source::Predicted));
+    assert_eq!(snapshot.fields["motion.predicted_position"].frame, Some(Frame::Region));
+    assert_eq!(snapshot.fields["motion.reported_position"].source, Some(Source::ViewerState));
+    assert_eq!(snapshot.fields["motion.speed"].value, Some(json!(5.0)));
+    assert!(
+        snapshot.fields["motion.full_update_serial"]
+            .value
+            .as_ref()
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
     );
     let (stop, answer) = call(recording::STOP, args.clone());
     desk.take(stop, &view, end);
@@ -1853,6 +1878,29 @@ fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
         assert_eq!(row["snapshot"]["fields"]["object.parent_id"]["value"], json!(ids[0]));
     }
 
+    use folderstorm_mcp_bridge::object_properties::{Frame, Source};
+    use folderstorm_mcp_bridge::recording::{Cadence, Delta, TrackConfig};
+    let track = TrackConfig {
+        track_id: "child".into(),
+        object_id: ids[2].to_string(),
+        fields: [
+            "object.root_id",
+            "object.parent_id",
+            "motion.predicted_position",
+            "motion.reported_position",
+            "motion.prediction_offset",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        cadence: Cadence::Hz { hz: 10 },
+    };
+    let before =
+        building::Building::recording_snapshot(desk.objects(), &world, &track, "child-before", 1, now).expect("linked child capture");
+    assert_eq!(before.fields["motion.predicted_position"].frame, Some(Frame::Parent));
+    assert_eq!(before.fields["motion.predicted_position"].source, Some(Source::Predicted));
+    assert_eq!(before.fields["object.root_id"].value, Some(json!(ids[0])));
     let args = link_request(&mut desk, &world, &ids[2..], "page-unlink", now);
     let (change, answer) = call(UNLINK, args);
     desk.take(change, &ctx(&world), now);
@@ -1862,6 +1910,13 @@ fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
     }
     desk.tick_reads(&world, now);
     assert_eq!(answered(&answer).expect("unlinked")["done"], true);
+    let after =
+        building::Building::recording_snapshot(desk.objects(), &world, &track, "child-after", 2, now).expect("unlinked child capture");
+    assert_eq!(after.fields["motion.predicted_position"].frame, Some(Frame::Region));
+    assert_eq!(after.fields["object.root_id"].value, Some(json!(ids[2])));
+    let delta = Delta::between(&before, &after).expect("same object and region");
+    assert!(delta.changed());
+    assert_eq!(delta.apply(&before).fields, after.fields);
     let (inspect, answer) = call(LINKSET_INSPECT, next);
     desk.take(inspect, &ctx(&world), now);
     serve(&mut desk, &world, DEMO_AGENT, now);
