@@ -9,7 +9,7 @@ use glam::{Quat, Vec3};
 pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: &RecordingReplayDisplay) {
     let colors = [p.violet_light, p.teal, p.amber, p.axis_z];
     let painter = ctx
-        .layer_painter(LayerId::new(Order::Background, Id::new("mcp_recording_replay_ghosts")))
+        .layer_painter(LayerId::unique(Order::Background, Id::unique("mcp_recording_replay_ghosts")))
         .with_clip_rect(crate::ui::layout::work_area(ctx));
     let project = |position| {
         cam.project(position)
@@ -30,7 +30,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
         let stroke = Stroke::new(1.7, color);
         let mut points = [None; 8];
         for (corner, point) in points.iter_mut().enumerate() {
-            let sign = |bit| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
+            let sign = |bit: usize| if corner & (1usize << bit) == 0 { -1.0 } else { 1.0 };
             *point = project(center + rotation * (half * Vec3::new(sign(0), sign(1), sign(2))));
         }
         for index in 0..8 {
@@ -69,7 +69,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
         }
     }
     let area = crate::ui::layout::work_area(ctx);
-    egui::Area::new(Id::new("mcp_recording_replay_status"))
+    egui::Area::new(Id::unique("mcp_recording_replay_status"))
         .order(Order::Foreground)
         .interactable(false)
         .anchor(Align2::LEFT_TOP, Vec2::new(area.left() + 8.0, area.top() + 48.0))
