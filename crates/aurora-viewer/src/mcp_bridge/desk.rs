@@ -222,6 +222,7 @@ pub struct Desk {
     /// Folderstorm: the assistant's move or teleport under way (phase 3,
     /// part 4).
     nav: Navigator,
+    pub(super) held_input: super::held_input::Lease,
     /// Folderstorm: this login's content snapshots, reads and saves.
     content: Content,
     /// Folderstorm: this login's object snapshots, listings and watches.
@@ -363,6 +364,10 @@ impl Desk {
     /// A new call: a read is answered now; a change is checked, then asks
     /// the user or waits to run; `wait_for_bake` waits.
     pub fn take(&mut self, mut call: Pending, cx: &Ctx, now: Instant) {
+        if call.automation_cancelled() {
+            call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+            return;
+        }
         // Folderstorm: a call seen for the first time (not back from the
         // dialog's checks), for the content saves' checks and the object
         // tools' required id below
@@ -496,7 +501,10 @@ impl Desk {
         }
         if call.tool == nav_tools::STATUS {
             let ours = self.nav.moving_tool().is_some();
-            let result = navigation::status(cx, &self.nav, ours, now);
+            let result = navigation::status(cx, &self.nav, ours, now).map(|mut value| {
+                value["held_input"] = self.held_input.status(now);
+                value
+            });
             return call.answer(result);
         }
         if call.tool == "wait_for_bake" {
@@ -1017,6 +1025,10 @@ impl Desk {
     /// checks every call: pinned to another login, or needing a class now on
     /// Never, it is refused. Some: answer it now.
     pub fn admit(&self, call: Pending) -> Option<Pending> {
+        if call.automation_cancelled() {
+            call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+            return None;
+        }
         let Some(spec) = protocol::tool(&call.tool) else {
             call.answer(Err(ToolError::new(ErrorCode::UnknownTool, "unknown tool")));
             return None;
@@ -1082,6 +1094,9 @@ impl Desk {
     /// waiting (question, change not sent, bake wait) is refused with
     /// `session_changed`. Changes already sent wait for their answer.
     pub fn set_login(&mut self, generation: u64, session: Option<String>) {
+        if self.session != session {
+            self.held_input.clear();
+        }
         self.session = session;
         if generation == self.login {
             return;
@@ -1091,6 +1106,7 @@ impl Desk {
         self.refuse_waiting(&refusal);
         // Folderstorm: a move or teleport under way belonged to the old login
         self.nav.login_changed(Instant::now());
+        self.held_input.clear();
         // Folderstorm: the old login's receipts and plans go (Activity
         // lines stay)
         self.plans = Plans::default();
@@ -1134,12 +1150,30 @@ impl Desk {
     /// changes already sent answer that they may still land, and the desk
     /// starts empty.
     pub fn close(&mut self) {
+        self.end_activity(refused(ACCESS_OFF));
+    }
+
+    /// Stop the current activity while leaving the MCP listener and user
+    /// access settings intact. Committed server operations remain tracked.
+    pub fn cancel_activity(&mut self) {
+        self.end_activity(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation"));
+    }
+
+    pub fn automation_in_progress(&self) -> bool {
+        self.nav.automation_in_progress() || self.testing.automation_in_progress() || self.held_input.active(Instant::now())
+    }
+
+    fn end_activity(&mut self, refusal: ToolError) {
         let mut old = std::mem::take(self);
-        old.refuse_waiting(&refused(ACCESS_OFF));
+        old.refuse_waiting(&refusal);
         let now = Instant::now();
         // Folderstorm: a move stops, a teleport is followed no more; the
         // navigator keeps what the app must still do (stop the autopilot)
-        old.nav.close(now);
+        if refusal.code == ErrorCode::Cancelled {
+            old.nav.cancel_activity(now);
+        } else {
+            old.nav.close(now);
+        }
         self.nav = std::mem::take(&mut old.nav);
         for flight in old.sending.take().into_iter().chain(std::mem::take(&mut old.sent)) {
             old.listen_late(flight, now);
@@ -1150,30 +1184,37 @@ impl Desk {
         self.late = old.late;
         self.login = old.login;
         // Folderstorm: the content saves' outcomes stay too, the snapshots go
-        old.content.close(&refused(ACCESS_OFF));
+        old.content.close(&refusal);
         self.content = old.content;
         // Folderstorm: the object operations' facts stay, the snapshots go
-        old.objects.close(&refused(ACCESS_OFF));
+        old.objects.close(&refusal);
         self.objects = old.objects;
         // Folderstorm: the task script operations' facts stay, the snapshots go
-        old.task_scripts.close(&refused(ACCESS_OFF));
+        old.task_scripts.close(&refusal);
         self.task_scripts = old.task_scripts;
         // Folderstorm: a test run stops, its status stays
-        old.testing.close(now);
+        old.testing.close(now, &refusal.message);
         self.testing = old.testing;
         // Folderstorm: the building watches end, the revisions go
-        old.building.close(&refused(ACCESS_OFF));
+        old.building.close(&refusal);
         self.building = old.building;
         old.recordings.stop_all(now, "access_off");
         self.recordings = old.recordings;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay
-        old.gestures.clear(&refused(ACCESS_OFF));
+        old.gestures.clear(&refusal);
         self.gestures = old.gestures;
-        old.posing.clear(&refused(ACCESS_OFF), "access_off");
+        old.posing.clear(
+            &refusal,
+            if refusal.code == ErrorCode::Cancelled {
+                "user_cancelled"
+            } else {
+                "access_off"
+            },
+        );
         self.posing = old.posing;
         // Folderstorm: the plans go, an upload sends nothing more
-        old.uploads.clear(&refused(ACCESS_OFF));
+        old.uploads.clear(&refusal);
         self.uploads = old.uploads;
         super::script_feed::set_capturing(false);
     }
@@ -1582,6 +1623,11 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn held_input_frame(&mut self, allowed: bool, now: Instant) -> Vec<super::held_input::Key> {
+        let allowed = allowed && self.session.is_some() && decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse;
+        self.held_input.frame(allowed, now)
+    }
+
     pub fn navigate(&mut self, frame: &navigation::Frame, now: Instant) -> Vec<navigation::Act> {
         if let Some(tool) = self.nav.moving_tool()
             && decision(&self.permissions, tool) == Decision::Refuse

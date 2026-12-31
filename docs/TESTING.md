@@ -107,6 +107,42 @@ Contents: [Automated windows](#automated-test-windows-on-windows) ·
 [Forced settings and diagnostics](#forced-settings-and-diagnostics) ·
 [Profiling](#profiling) · [Fuzzing](#fuzzing)
 
+## Isolated MCP demo sessions
+
+Use the task worktree's matching viewer and sidecar binaries built with
+isolated-root support, or the corresponding `cypher-windows-pr-test` artifact. Start each offline demonstration with the
+isolated launcher:
+
+```powershell
+$demo = ./scripts/start-isolated-demo.ps1 -Name 'mcp-test' -ViewerExecutable './target/debug/aurora-viewer.exe' -SidecarExecutable './target/debug/cypher-mcp.exe'
+```
+
+The launcher creates a unique named profile, caps the instance at 30 FPS by
+default, and sets `AURORA_DEMO=1` and `CYPHER_TEST_ROOT` to a fresh directory in
+the current worktree's ignored `.scratch/demo-sessions`. It puts the discovery
+directory and process temporary directory under that same root. Pass
+`-FpsLimit` or a `-Scenario` hashtable when the test explicitly needs them.
+
+The viewer's isolated root separates settings, account data, cache, logs,
+crash artifacts, discovery, and Blender preview tokens from the ordinary
+installation. The offline demo does not access the real account, proxy, or
+cache credential store. Existing user-selected cache locations and deferred
+update-cache cleanup are ignored inside this mode. The root must be an existing
+absolute directory and is available only when running an offline demo.
+
+The launcher checks the exact viewer PID, the unique profile, the demo login
+and compatible MCP capabilities using the same sidecar as the build. It returns
+the verified `viewer_session`, the sidecar arguments and the retained root in
+`session.json`. Send MCP calls through that sidecar with those arguments and
+the confirmed login session. Call `viewer_shutdown` on that target when done.
+Leave the root available as evidence until the task is finished. Clean up
+only the inactive task's root after confirming the process has exited.
+
+This launch path supports separate concurrent desktop demo instances. Live-grid
+tests still use separate authorized accounts and verified profile isolation, or
+exclusive coordinated access to a designated test account. Hosted sessions and
+complete live isolation remain tracked in #43.
+
 ## Automated test windows on Windows
 
 For a test without human intervention, add
@@ -22183,3 +22219,10 @@ are outside this hyperlink menu's scope.
 `cargo run -p aurora-viewer -- --session-host --title "Test cypher-host"`.
 Verify both profiles connect, bring each to the front, then quit the desk and
 check the managed processes exit. Clear the demo variables before ordinary use.
+
+
+## MCP activity indicator
+
+For the MCP activity overlay, start an isolated demo with `--mcp-api`, issue an actual MCP request, and inspect the perimeter gradient and top banner during and shortly after the call. Test a queued change and click **Click here to cancel** before it is sent: the old request should return `cancelled` and the next explicitly submitted request should still work. Do not use the developer's ordinary viewer for cancellation tests.
+
+For a Windows PR dry-run, the `cypher-windows-pr-test` GitHub Actions artifact contains the matching viewer and MCP executable with its build commit and PR head recorded in `pr-build.json`. Extract it into the task worktree's scratch area; launch a named demo profile with independent logs and discovery, never install it over the developer's normal viewer. The artifact expires after three days.

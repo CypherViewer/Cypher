@@ -52,6 +52,7 @@ mod gap_tests; // Folderstorm: phase 3, part 2 (inventory gaps)
 #[cfg(test)]
 mod gesture_tests;
 pub mod gestures; // Folderstorm: gestures and own posing (mcp-gestures.md)
+pub mod held_input;
 pub mod inventory_edits;
 pub mod inventory_reads;
 mod item_flags; // the flags of inventory_item (coalesced, rez overrides)
@@ -263,6 +264,9 @@ pub fn set_session(settings: Option<LocalAssistant>) {
 /// folderstorm/plans/mcp-routing.md, section 1). The pid in the file's name
 /// keeps them apart.
 pub fn discovery_dir() -> std::path::PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("discovery");
+    }
     folderstorm_mcp_bridge::discovery::default_dir().unwrap_or_else(crate::settings::config_dir)
 }
 
@@ -537,6 +541,10 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         let mut lifecycle = Vec::new();
         for _ in 0..PER_FRAME {
             let Ok(call) = running.calls.try_recv() else { break };
+            if call.automation_cancelled() {
+                call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+                continue;
+            }
             if matches!(
                 call.tool.as_str(),
                 "viewer_shutdown"
@@ -964,6 +972,33 @@ pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
 /// one is under way).
 pub fn teleport_wait() -> Option<std::time::Duration> {
     with(|rt| rt.desk.teleport_wait(Instant::now()))
+}
+
+/// Replace the current login's automation-owned movement lease.
+pub fn held_input_set(request: held_input::Request) {
+    with(|rt| rt.desk.held_input.replace(request, Instant::now()));
+}
+
+pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
+    with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
+}
+
+/// The viewport highlights accepted calls, including their asynchronous
+/// continuation after an early MCP response. Idle health probes do not count.
+pub fn automation_active() -> bool {
+    with(|rt| rt.running.as_ref().is_some_and(|running| running.bridge.automation_active()) || rt.desk.automation_in_progress())
+}
+
+/// The viewport's Cancel control. Old queued requests are invalidated while
+/// the current listener remains connected; committed grid actions may settle.
+pub fn cancel_activity() {
+    with(|rt| {
+        let had_active = rt.running.as_ref().is_some_and(|running| running.bridge.cancel_automation());
+        if had_active || rt.desk.automation_in_progress() {
+            rt.desk.cancel_activity();
+            rt.studio.cancel_activity();
+        }
+    });
 }
 
 /// Folderstorm: Preferences' Stop: the operation is cancelled if it was not

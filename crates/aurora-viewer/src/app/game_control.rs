@@ -97,6 +97,11 @@ struct CursorHide {
 }
 
 impl App {
+    /// Native controller input takes precedence over automation ownership.
+    pub(super) fn game_control_has_movement(&self) -> bool {
+        self.game_control.actions.is_some_and(|a| a.control_flags != 0)
+    }
+
     /// Each frame, before the movement keys: read the controllers, send
     /// GameControlData when due, work out the controller's actions.
     pub(super) fn game_control_frame(&mut self, dt: f32) {

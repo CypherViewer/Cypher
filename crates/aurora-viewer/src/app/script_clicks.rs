@@ -66,9 +66,30 @@ pub(super) fn gun_acts_on(action: Action) -> bool {
 pub(super) struct ScriptClicks {
     up: Option<u32>,
     assistant_release: Option<(uuid::Uuid, std::time::Instant)>,
+    held_by_mcp: Option<uuid::Uuid>,
 }
 
 impl App {
+    /// Only release a press created by the automation lease. Physical input
+    /// revokes the lease before running its ordinary mouse handlers.
+    pub(super) fn assistant_held_mouse(&mut self, want: bool) {
+        if let Some(agent) = self.script_clicks.held_by_mcp {
+            if agent != self.world.agent_id || !self.in_world() {
+                self.script_clicks = ScriptClicks::default();
+            } else if !want {
+                self.script_clicks.held_by_mcp = None;
+                self.on_left_release();
+            }
+        } else if want && !self.left_down && self.script_clicks.up.is_none() && !self.clicks.waiting() {
+            self.mouselook_press();
+            self.script_clicks.held_by_mcp = Some(self.world.agent_id);
+        }
+    }
+
+    pub(super) fn assistant_mouse_available(&self) -> bool {
+        self.script_clicks.held_by_mcp.is_some() || (!self.left_down && self.script_clicks.up.is_none() && !self.clicks.waiting())
+    }
+
     /// A single captured click. The network session ORs one-shot bits until
     /// its next AgentUpdate, so never submit down and up in the same frame.
     pub(super) fn assistant_fire(&mut self) -> bool {
@@ -118,6 +139,7 @@ impl App {
     /// The left button released: the release of a press scripts heard.
     pub(super) fn script_click_up(&mut self) {
         self.script_clicks.assistant_release = None;
+        self.script_clicks.held_by_mcp = None;
         if let Some(up) = self.script_clicks.up.take() {
             self.send(NetCommand::OneShotControl(up));
         }

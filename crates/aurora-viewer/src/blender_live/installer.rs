@@ -391,6 +391,9 @@ fn remembered() -> Vec<PathBuf> {
 }
 
 fn remembered_paths() -> Option<PathBuf> {
+    if let Some(root) = crate::test_root::get() {
+        return Some(root.join("config").join("blender-installations.json"));
+    }
     folderstorm_brand::project_dirs().map(|d| d.config_dir().join("blender-installations.json"))
 }
 

@@ -1513,6 +1513,28 @@ fn delegated_group_link_requires_matching_confirmed_group_principals() {
 }
 
 #[test]
+fn viewport_cancel_refuses_a_queued_transform_without_a_grid_mutation() {
+    let world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let rev = revision(&mut desk, &world, now);
+    let target = position(&world) + Vec3::Z * 0.2;
+    let (pending, answer) = call(
+        TRANSFORM,
+        json!({"object_id":the_box(),"revision":rev,"position":target.to_array(),"client_request_id":"cancel-viewport"}),
+    );
+    desk.take(pending, &ctx(&world), now);
+    assert!(answer.try_recv().is_err(), "queued but unsent");
+    desk.cancel_activity();
+    assert_eq!(code(answered(&answer)), ErrorCode::Cancelled);
+    assert!(run(&mut desk, &world, now).is_none());
+    // A newly authorised call after cancellation remains possible.
+    desk.set_permissions(allow_all());
+    let row = read(&mut desk, &world, now).expect("fresh read");
+    assert_eq!(row["position"], json!(position(&world).to_array()));
+}
+
+#[test]
 fn object_property_catalogue_and_selective_snapshots_preserve_unknowns_and_deltas() {
     use folderstorm_mcp_bridge::object_properties::{Snapshot, VERSION};
     let mut world = plaza();

@@ -85,6 +85,10 @@ impl App {
     /// Once per frame: the bridge's calls, then the changes due now.
     pub(super) fn local_assistant_frame(&mut self) {
         self.assistant_release_due();
+        if !self.in_world() {
+            mcp_bridge::held_input_frame(false);
+            self.assistant_held_mouse(false);
+        }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
         // the assistant saved (their new asset held on the inventory)
         if self.demo
@@ -745,6 +749,38 @@ impl App {
                     self.toggle_mouselook();
                 }
                 return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
+            }
+            Control::Held(request) => {
+                if !request.keys.is_empty()
+                    && (!self.mcp_held_input_allowed()
+                        || self.autopilot.is_some()
+                        || (request.keys.contains(&mcp_bridge::held_input::Key::Brake) && self.world.agent.is_sitting()))
+                {
+                    return Err(denied());
+                }
+                if request.keys.contains(&mcp_bridge::held_input::Key::MouseLeft)
+                    && (!self.camera.mouselook()
+                        || self.alt_cursor.free()
+                        || !self.assistant_mouse_available()
+                        || mcp_bridge::camera::rlva_locked(&self.world.rlva))
+                {
+                    return Err(denied());
+                }
+                mcp_bridge::held_input_set(request);
+                return Ok(());
+            }
+            Control::Aim(dx, dy) => {
+                if !self.mcp_held_input_allowed()
+                    || !self.camera.mouselook()
+                    || mcp_bridge::camera::rlva_locked(&self.world.rlva)
+                    || self.alt_cursor.free()
+                    || self.clicks.waiting()
+                {
+                    return Err(denied());
+                }
+                let dy = if self.settings.invert_mouse { -dy } else { dy };
+                self.camera_mouse_delta(dx, dy, false);
+                return Ok(());
             }
             Control::Fire => return self.assistant_fire().then_some(()).ok_or_else(denied),
             Control::Message(None, message) => NetCommand::Chat {
