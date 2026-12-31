@@ -6,6 +6,27 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+// Internally tagged journal events buffer nested maps through Serde's value
+// deserializer, so JSON object keys no longer use serde_json's integer-key
+// conversion. Decode the serialized decimal face keys explicitly.
+pub(crate) fn deserialize_face_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<u8, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    let entries = BTreeMap::<String, V>::deserialize(deserializer)?;
+    entries
+        .into_iter()
+        .map(|(key, value)| {
+            let index = key.parse::<u8>().map_err(serde::de::Error::custom)?;
+            if index.to_string() != key {
+                return Err(serde::de::Error::custom("invalid face index"));
+            }
+            Ok((index, value))
+        })
+        .collect()
+}
+
 pub const VERSION: u32 = 1;
 pub const MAX_TARGETS: usize = 16;
 pub const MAX_FIELDS: usize = 64;
@@ -1408,6 +1429,7 @@ pub struct Snapshot {
     pub fields: BTreeMap<String, Observation>,
     /// Face index is zero-based for the specified prim, not a linkset-wide
     /// number. Stable identity is the prim UUID plus this index.
+    #[serde(deserialize_with = "deserialize_face_map")]
     pub faces: BTreeMap<u8, BTreeMap<String, Observation>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
