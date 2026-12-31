@@ -165,6 +165,102 @@ struct Runtime {
 
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
 
+// World events and the native local-assistant frame run on the same thread.
+// Only the selected UUIDs and bounded drop counts are kept here; never raw
+// packets, asset data or an unfiltered world-object history.
+thread_local! {
+    static RECEIVED_TARGETS: std::cell::RefCell<std::collections::BTreeSet<Uuid>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    static RECEIVED_LOCK_DROPS: std::cell::RefCell<std::collections::BTreeMap<Uuid, u64>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ReceivedMotion {
+    position: glam::Vec3,
+    rotation: glam::Quat,
+    velocity: glam::Vec3,
+    acceleration: glam::Vec3,
+    angular_velocity: glam::Vec3,
+}
+impl ReceivedMotion {
+    pub(crate) fn full(update: &aurora_net::objects::ObjectUpdate) -> Self {
+        Self {
+            position: update.position,
+            rotation: update.rotation,
+            velocity: update.velocity,
+            acceleration: update.acceleration,
+            angular_velocity: update.angular_velocity,
+        }
+    }
+    pub(crate) fn terse(update: &aurora_net::objects::TerseUpdate) -> Self {
+        Self {
+            position: update.position,
+            rotation: update.rotation,
+            velocity: update.velocity,
+            acceleration: update.acceleration,
+            angular_velocity: update.angular_velocity,
+        }
+    }
+    pub(crate) fn apply_to_snapshot(self, snapshot: &mut folderstorm_mcp_bridge::object_properties::Snapshot, predicted: glam::Vec3) {
+        use folderstorm_mcp_bridge::object_properties::{Availability, Observation, field_spec};
+        let vector = |value: glam::Vec3| value.is_finite().then(|| serde_json::json!(value.to_array()));
+        let number = |value: f32| value.is_finite().then(|| serde_json::json!(value));
+        for (path, raw) in [
+            ("motion.reported_position", vector(self.position)),
+            (
+                "motion.reported_rotation",
+                self.rotation.is_finite().then(|| serde_json::json!(self.rotation.to_array())),
+            ),
+            ("motion.velocity", vector(self.velocity)),
+            ("motion.acceleration", vector(self.acceleration)),
+            ("motion.angular_velocity", vector(self.angular_velocity)),
+            ("motion.speed", number(self.velocity.length())),
+            ("motion.angular_speed", number(self.angular_velocity.length())),
+            ("motion.prediction_offset", vector(predicted - self.position)),
+        ] {
+            if let Some(field) = snapshot.fields.get_mut(path)
+                && field.availability == Availability::Available
+            {
+                if let Some(raw) = raw {
+                    field.value = Some(raw);
+                } else if let Some(spec) = field_spec(path) {
+                    *field = Observation::unavailable(Availability::Unknown).with_spec(spec);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn received_target(object: Uuid) -> bool {
+    RECEIVED_TARGETS.with(|targets| targets.borrow().contains(&object))
+}
+
+fn set_received_targets(targets: Vec<Uuid>) {
+    RECEIVED_TARGETS.with(|selected| selected.replace(targets.into_iter().collect()));
+    if RECEIVED_TARGETS.with(|selected| selected.borrow().is_empty()) {
+        RECEIVED_LOCK_DROPS.with(|drops| drops.borrow_mut().clear());
+    }
+}
+
+/// Called at the accepted native update site. Never wait on another
+/// assistant operation while applying simulator reports.
+pub(crate) fn received_object(world: &crate::world::World, object: Uuid, report: ReceivedMotion) {
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        RECEIVED_LOCK_DROPS.with(|drops| {
+            let mut drops = drops.borrow_mut();
+            let count = drops.entry(object).or_default();
+            *count = count.saturating_add(1);
+        });
+        return;
+    };
+    let Some(rt) = guard.as_mut() else { return };
+    if rt.logins.observe(world.login.as_ref()) != rt.desk.login() {
+        return;
+    }
+    rt.desk.record_received(world, object, report);
+}
+
 impl Runtime {
     /// The login in force now, told to the bridge: its generation and
     /// `viewer_session`. None: the bridge is not running.
@@ -492,6 +588,8 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
             rt.desk.close();
             RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            set_received_targets(Vec::new());
+            RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.close();
             return Vec::new();
         }
@@ -530,6 +628,11 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         let session = running.bridge.viewer_session();
         rt.desk.set_login(generation, session.clone());
         rt.desk.set_permissions(wanted.permissions);
+        RECEIVED_LOCK_DROPS.with(|drops| {
+            for (object, count) in std::mem::take(&mut *drops.borrow_mut()) {
+                rt.desk.record_received_lock_drops(object, count);
+            }
+        });
         rt.desk.uploads().budget = rt.budget.clone();
         rt.desk.uploads().set_account(view.uploads.clone()); // Folderstorm: mcp-uploads.md
         let now = Instant::now();
@@ -961,6 +1064,8 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);
         }
         lifecycle.extend(rt.desk.tick(&view.bake(), now));
+        set_received_targets(rt.desk.recording_received_targets());
+        RECORD_RENDERED_INTEREST.store(rt.desk.recording_rendered_enabled(), std::sync::atomic::Ordering::Relaxed);
         lifecycle
     })
 }
@@ -1019,6 +1124,42 @@ pub(crate) use recording::replay::Display as RecordingReplayDisplay;
 pub(crate) fn recording_replay_display() -> Option<RecordingReplayDisplay> {
     with(|rt| rt.desk.replay_display())
 }
+pub(crate) use recording::rendered::PreparedFrame as PreparedRenderedFrame;
+static RECORD_RENDERED_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn rendered_frame_capture_enabled() -> bool {
+    RECORD_RENDERED_INTEREST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn prepare_rendered_frame(
+    world: &crate::world::World,
+    scene: &crate::scene::Scene,
+    renderer: &aurora_render::Renderer,
+    world_drawn: bool,
+) -> PreparedRenderedFrame {
+    with(|rt| {
+        if rt.logins.observe(world.login.as_ref()) == rt.desk.login() {
+            rt.desk.prepare_rendered_frame(world, scene, renderer, world_drawn)
+        } else {
+            Default::default()
+        }
+    })
+}
+
+pub(crate) fn rendered_frame_results(
+    world: &crate::world::World,
+    window: winit::window::WindowId,
+    prepared: PreparedRenderedFrame,
+    submissions: aurora_render::PrimaryFrameSubmissions,
+    results: aurora_render::PrimaryFrameBatch,
+) {
+    with(|rt| {
+        if rt.logins.observe(world.login.as_ref()) == rt.desk.login() {
+            rt.desk.rendered_frame_results(world, window, prepared, submissions, results);
+        }
+    });
+}
+
 pub(crate) use recording::camera_track::Capture as RecordingCameraCapture;
 static RECORD_CAMERA_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1064,6 +1205,8 @@ pub fn cancel_activity() {
             rt.desk.cancel_activity();
             RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            set_received_targets(Vec::new());
+            RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.cancel_activity();
         }
     });
@@ -1420,6 +1563,8 @@ pub fn shutdown() {
         rt.desk.close();
         RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
         RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+        set_received_targets(Vec::new());
+        RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
         rt.studio = studio::Studio::default();
         rt.running = None;
     });

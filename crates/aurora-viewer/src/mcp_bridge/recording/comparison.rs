@@ -190,7 +190,9 @@ impl Recordings {
                     )
                     .ok_or_else(|| std::io::Error::other("invalid comparison alignment"))?;
                     result["baseline_context"] = baseline.context;
+                    result["baseline_context"]["retained_start_us"] = json!(baseline_window.retained_start_us);
                     result["candidate_context"] = candidate.context;
+                    result["candidate_context"]["retained_start_us"] = json!(candidate_window.retained_start_us);
                     Ok(result)
                 })();
                 let _ = sender.send(result);

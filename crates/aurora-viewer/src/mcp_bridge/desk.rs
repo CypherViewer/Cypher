@@ -600,6 +600,9 @@ impl Desk {
             let result = self.testing.stop(&call.arguments, now);
             return call.answer(result);
         }
+        if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
+            self.recordings.prune_rolling();
+        }
         if matches!(
             call.tool.as_str(),
             folderstorm_mcp_bridge::protocol::recording::QUERY | folderstorm_mcp_bridge::protocol::recording::EXPORT
@@ -1312,6 +1315,56 @@ impl Desk {
 
     pub(crate) fn replay_display(&self) -> Option<super::recording::replay::Display> {
         self.recordings.replay_display()
+    }
+
+    pub fn recording_rendered_enabled(&self) -> bool {
+        self.permissions.check(Class::Read).is_ok() && self.recordings.rendered_enabled()
+    }
+
+    pub fn prepare_rendered_frame(
+        &mut self,
+        world: &crate::world::World,
+        scene: &crate::scene::Scene,
+        renderer: &aurora_render::Renderer,
+        world_drawn: bool,
+    ) -> super::recording::rendered::PreparedFrame {
+        if !self.recording_rendered_enabled() {
+            return Default::default();
+        }
+        self.recordings
+            .prepare_rendered(&mut self.objects, world, scene, renderer, world_drawn)
+    }
+
+    pub fn rendered_frame_results(
+        &mut self,
+        world: &crate::world::World,
+        window: winit::window::WindowId,
+        prepared: super::recording::rendered::PreparedFrame,
+        submissions: aurora_render::PrimaryFrameSubmissions,
+        results: aurora_render::PrimaryFrameBatch,
+    ) {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings
+                .rendered_results(&mut self.objects, world, window, prepared, submissions, results);
+        }
+    }
+
+    pub fn recording_received_targets(&self) -> Vec<Uuid> {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings.received_targets()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn record_received(&mut self, world: &crate::world::World, object: Uuid, raw: super::ReceivedMotion) {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings.capture_received(&mut self.objects, world, object, raw);
+        }
+    }
+
+    pub fn record_received_lock_drops(&mut self, object: Uuid, count: u64) {
+        self.recordings.received_lock_drops(object, count);
     }
 
     pub fn recording_controls_enabled(&self) -> bool {

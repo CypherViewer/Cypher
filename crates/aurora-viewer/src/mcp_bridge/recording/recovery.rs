@@ -20,13 +20,14 @@ pub(crate) fn session_root(world: &World, session: &str) -> PathBuf {
     account_root(world).join(session)
 }
 
-type DiscoveryResult = io::Result<(Vec<recording_store::RecoveredRecording>, bool)>;
+type DiscoveryResult = io::Result<(Vec<(recording_store::RecoveredRecording, Option<u64>)>, bool)>;
 
 #[derive(Default)]
 pub(super) struct Recovery {
     requested: bool,
     worker: Option<mpsc::Receiver<DiscoveryResult>>,
     entries: BTreeMap<String, recording_store::RecoveredRecording>,
+    retained_cutoffs: BTreeMap<String, u64>,
     deleting: BTreeMap<String, mpsc::Receiver<bool>>,
     deletion_failed: BTreeSet<String>,
     deleted: BTreeSet<String>,
@@ -45,7 +46,23 @@ impl Recovery {
         std::thread::Builder::new()
             .name("cypher-recording-recovery".into())
             .spawn(move || {
-                let _ = tx.send(recording_store::recover_prior_sessions(&root, &active));
+                let result = recording_store::recover_prior_sessions(&root, &active).map(|(records, mut truncated)| {
+                    let records = records
+                        .into_iter()
+                        .filter_map(|entry| {
+                            let id = &entry.stored.manifest.recording_id;
+                            match recording_store::retained_start_us(&entry.root, id) {
+                                Ok(cutoff) => Some((entry, cutoff)),
+                                Err(_) => {
+                                    truncated = true;
+                                    None
+                                }
+                            }
+                        })
+                        .collect();
+                    (records, truncated)
+                });
+                let _ = tx.send(result);
             })
             .map_err(|_| err(ErrorCode::Internal, "could not start recording recovery"))?;
         self.worker = Some(rx);
@@ -59,13 +76,17 @@ impl Recovery {
                 Ok(Ok((recordings, truncated))) => {
                     self.truncated = truncated;
                     let mut ambiguous = BTreeSet::new();
-                    for record in recordings {
+                    for (record, cutoff) in recordings {
                         let id = record.stored.manifest.recording_id.clone();
                         if ambiguous.contains(&id) {
                             continue;
                         }
+                        if let Some(cutoff) = cutoff {
+                            self.retained_cutoffs.insert(id.clone(), cutoff);
+                        }
                         if self.entries.insert(id.clone(), record).is_some() {
                             self.entries.remove(&id);
+                            self.retained_cutoffs.remove(&id);
                             ambiguous.insert(id);
                             self.truncated = true;
                         }
@@ -91,6 +112,7 @@ impl Recovery {
             self.deleting.remove(&id);
             if success {
                 self.entries.remove(&id);
+                self.retained_cutoffs.remove(&id);
                 self.deleted.insert(id);
             } else {
                 self.deletion_failed.insert(id);
@@ -104,7 +126,7 @@ impl Recovery {
         Some(
             json!({"recording_id":id,"viewer_session":current_session,"recovered":true,"created_at_unix_ms":stored.manifest.created_at_unix_ms,
             "phase":if stored.interrupted {"interrupted"} else {"stopped"},"interrupted":stored.interrupted,
-            "terminal":stored.terminal,"track_ids":stored.manifest.config.tracks.iter().map(|track| &track.track_id).collect::<Vec<_>>(),
+            "terminal":stored.terminal,"retained_start_us":self.retained_cutoffs.get(id),"track_ids":stored.manifest.config.tracks.iter().map(|track| &track.track_id).collect::<Vec<_>>(),
             "deleting":self.deleting.contains_key(id),"delete_failed":self.deletion_failed.contains(id)}),
         )
     }

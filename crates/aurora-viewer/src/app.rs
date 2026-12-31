@@ -16959,6 +16959,11 @@ impl App {
         gfx.renderer.second_view = self.second_camera_job;
         // HUD and UI demand are now known. A skipped frame leaves the
         // reductions in the streamer for a fresh eligibility check.
+        let rendered_capture = crate::mcp_bridge::rendered_frame_capture_enabled();
+        gfx.renderer.set_primary_frame_capture(rendered_capture);
+        let prepared_rendered = rendered_capture.then(|| {
+            crate::mcp_bridge::prepare_rendered_frame(&self.world, &self.scene, &gfx.renderer, self.in_world() && !fp.scene_paused)
+        });
         let textures = &mut self.scene.textures;
         let mut reduce_textures = |renderer: &mut Renderer| {
             if let Some(frame) = texture_frame {
@@ -16985,6 +16990,11 @@ impl App {
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
         if let Some(host) = &mut self.hosted {
             self.host_video.finish(&mut gfx.renderer, host, remote_still);
+        }
+        if let Some(prepared) = prepared_rendered {
+            let submissions = gfx.renderer.take_primary_frame_submissions();
+            let results = gfx.renderer.take_primary_frame_acks();
+            crate::mcp_bridge::rendered_frame_results(&self.world, gfx.window.id(), prepared, submissions, results);
         }
         self.window_hidden.presented(stats.presented);
         self.window_hidden.unshown(stats.unshown);

@@ -25,6 +25,7 @@ struct Header {
     context: Context,
     start_us: u64,
     end_us: u64,
+    retained_start_us: Option<u64>,
     after_sequence: Option<u64>,
     last_sequence: Option<u64>,
     truncated: bool,
@@ -161,6 +162,7 @@ struct Row {
     scheduled_us: Option<u64>,
     configuration_revision: Option<u64>,
     missed_intervals: Option<u64>,
+    source_event: Option<recording::SourceEvent>,
     unavailable: Option<Availability>,
     fields: Map<String, Value>,
     faces: BTreeMap<String, Map<String, Value>>,
@@ -185,12 +187,13 @@ fn validated(payload: &str, sha256: &str) -> Result<Value, ToolError> {
         || h.privacy != "typed_values_only"
         || h.start_us > h.end_us
         || h.end_us > MAX_DURATION_MS * 1000
+        || h.retained_start_us.is_some_and(|cutoff| cutoff > MAX_DURATION_MS * 1000)
         || archive.samples.len() > MAX_ROWS
         || c.fields.is_empty()
         || c.fields.len() > recording::MAX_FIELDS
         || c.faces.len() > recording::MAX_FACES
         || c.markers.len() > recording::MAX_MARKERS
-        || c.cadence.interval_us().is_err()
+        || c.cadence.period_us().is_err()
         || c.viewer_version.len() > 128
         || !c.viewer_version.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))
     {
@@ -207,15 +210,16 @@ fn validated(payload: &str, sha256: &str) -> Result<Value, ToolError> {
     if c.markers.iter().any(|m| {
         m.sequence == 0
             || !marker_sequences.insert(m.sequence)
-            || m.elapsed_us < h.start_us
+            || m.elapsed_us < h.start_us.max(h.retained_start_us.unwrap_or(0))
             || m.elapsed_us > h.end_us
             || m.submitted_us < m.elapsed_us
             || m.submitted_us > MAX_DURATION_MS * 1000
     }) {
         return Err(invalid("invalid anonymous marker timing"));
     }
+    let retained_start = h.start_us.max(h.retained_start_us.unwrap_or(0));
     let mut previous_sequence = h.after_sequence.unwrap_or(0);
-    let mut previous_time = h.start_us;
+    let mut previous_time = retained_start;
     let mut samples = Vec::new();
     for row in archive.samples {
         if row.sequence <= previous_sequence
@@ -225,6 +229,34 @@ fn validated(payload: &str, sha256: &str) -> Result<Value, ToolError> {
             || row.configuration_revision == Some(0)
         {
             return Err(invalid("invalid archive sample timing or sequence"));
+        }
+        let invalid_event = match &row.source_event {
+            None => false,
+            Some(recording::SourceEvent::ReceivedUpdate {
+                received_offset_us,
+                applied_us,
+                report_serial,
+                ..
+            }) => {
+                *applied_us != row.elapsed_us
+                    || *report_serial == 0
+                    || *received_offset_us > i64::try_from(*applied_us).unwrap_or(i64::MAX)
+                    || row.scheduled_us != Some((*received_offset_us).max(0) as u64)
+            }
+            Some(recording::SourceEvent::RenderedFrame {
+                submitted_us,
+                acknowledged_us,
+                received_us,
+                ..
+            }) => {
+                *submitted_us != row.elapsed_us
+                    || row.scheduled_us != Some(*submitted_us)
+                    || acknowledged_us < submitted_us
+                    || received_us < acknowledged_us
+            }
+        };
+        if invalid_event || row.source_event.is_some() && row.unavailable.is_some() {
+            return Err(invalid("invalid native event provenance"));
         }
         let validate_fields = |fields: &Map<String, Value>, face: bool| -> Result<Map<String, Value>, ToolError> {
             let mut checked = Map::new();
@@ -256,21 +288,28 @@ fn validated(payload: &str, sha256: &str) -> Result<Value, ToolError> {
         }
         previous_sequence = row.sequence;
         previous_time = row.elapsed_us;
-        samples.push(json!({"sequence":row.sequence,"elapsed_us":row.elapsed_us,"scheduled_us":row.scheduled_us,"configuration_revision":row.configuration_revision,"missed_intervals":row.missed_intervals,"unavailable":row.unavailable,"fields":fields,"faces":faces}));
+        let mut sample = json!({"sequence":row.sequence,"elapsed_us":row.elapsed_us,"scheduled_us":row.scheduled_us,"configuration_revision":row.configuration_revision,"missed_intervals":row.missed_intervals,"unavailable":row.unavailable,"fields":fields,"faces":faces});
+        if let Some(event) = row.source_event {
+            sample["source_event"] = json!(event);
+        }
+        samples.push(sample);
     }
     if !samples.is_empty() && h.last_sequence != Some(previous_sequence) {
         return Err(invalid("archive page cursor mismatch"));
     }
     if let Some(camera) = &c.camera {
-        camera.validate(h.start_us, h.end_us)?;
+        camera.validate(retained_start, h.end_us)?;
     }
     if let Some(events) = &c.events {
-        events.validate(h.start_us, h.end_us)?;
+        events.validate(retained_start, h.end_us)?;
     }
     let markers:Vec<_>=c.markers.iter().map(|m|json!({"sequence":m.sequence,"elapsed_us":m.elapsed_us,"submitted_us":m.submitted_us,"has_exclusion":m.has_exclusion,"severity":m.severity})).collect();
     let mut result = json!({"manifest":{"schema_version":1,"format":"cypher_recording_page","context":{"cadence":c.cadence,"faces":c.faces,"fields":c.fields,"markers":markers,"viewer_version":c.viewer_version},"start_us":h.start_us,"end_us":h.end_us,"after_sequence":h.after_sequence,"last_sequence":h.last_sequence,"truncated":h.truncated,"privacy":"typed_values_only"},"samples":samples,"sha256":digest});
     if let Some(camera) = &c.camera {
         result["manifest"]["context"]["camera"] = json!(camera);
+    }
+    if let Some(cutoff) = h.retained_start_us {
+        result["manifest"]["retained_start_us"] = json!(cutoff);
     }
     if let Some(events) = &c.events {
         result["manifest"]["context"]["events"] = json!(events);
