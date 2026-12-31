@@ -486,6 +486,168 @@ pub const FIELDS: &[FieldSpec] = &[
         "Sculpt kind code; no mesh or sculpt asset UUID."
     ),
     field!(
+        "feature.light.enabled",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native light presence."
+    ),
+    field!(
+        "feature.light.color",
+        Rgba,
+        "0..1",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Linear RGB and intensity alpha."
+    ),
+    field!(
+        "feature.light.radius",
+        Number,
+        "m",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Light radius."
+    ),
+    field!(
+        "feature.light.falloff",
+        Number,
+        "ratio",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Light falloff."
+    ),
+    field!(
+        "feature.flexible.enabled",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Received flexible path and parameter presence."
+    ),
+    field!(
+        "feature.flexible.softness",
+        Integer,
+        "level",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native flex softness."
+    ),
+    field!(
+        "feature.flexible.gravity",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured flex gravity."
+    ),
+    field!(
+        "feature.flexible.tension",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured flex tension."
+    ),
+    field!(
+        "feature.flexible.air_friction",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured flex air friction."
+    ),
+    field!(
+        "feature.flexible.wind_sensitivity",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured flex wind sensitivity."
+    ),
+    field!(
+        "feature.flexible.user_force",
+        Vec3,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured local flex force, not measured force."
+    ),
+    field!(
+        "feature.projector.enabled",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native projector parameter presence."
+    ),
+    field!(
+        "feature.projector.parameters",
+        Vec3,
+        "native",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Projector FOV, focus and ambiance; excludes texture identity."
+    ),
+    field!(
+        "feature.reflection_probe.enabled",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native reflection probe parameter presence."
+    ),
+    field!(
+        "feature.reflection_probe.ambiance",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured probe ambiance."
+    ),
+    field!(
+        "feature.reflection_probe.clip_distance",
+        Number,
+        "m",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Configured probe coverage."
+    ),
+    field!(
+        "feature.reflection_probe.flags",
+        Integer,
+        "flags",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native probe shape and update flags."
+    ),
+    field!(
+        "feature.animated_mesh.enabled",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Received animated mesh flag on this prim."
+    ),
+    field!(
         "motion.velocity",
         Vec3,
         "m/s",

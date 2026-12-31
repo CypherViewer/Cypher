@@ -70,6 +70,7 @@ pub const BUILDING: &str = "building";
 /// Guarded per-link physics writes.
 pub const PHYSICS: &str = "physics";
 pub const BUILD_BATCH: &str = "build_batch";
+pub const BUILD_FEATURES: &str = "build_features";
 /// Folderstorm: gestures (mcp-gestures.md): the `gesture_*` tools and the
 /// `gestures` class.
 pub const GESTURES: &str = "gestures";
@@ -109,6 +110,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_TRIGGERS, 1),
+    (BUILD_FEATURES, 1),
     (BUILDING, 7), // Face masks and PBR override patches.
     (PHYSICS, 1),
     (BUILD_BATCH, 1),
@@ -553,6 +555,7 @@ mod tests {
                 RECORDING_ARCHIVE,
                 RECORDING_ARCHIVE_CAMERA,
                 RECORDING_TRIGGERS,
+                BUILD_FEATURES,
                 BUILDING,
                 PHYSICS,
                 BUILD_BATCH,

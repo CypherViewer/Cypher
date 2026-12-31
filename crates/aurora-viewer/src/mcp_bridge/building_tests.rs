@@ -3305,3 +3305,60 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
     assert_eq!(below["probes"][4]["classification"], "below_observed_surface");
     near(&below["probes"][4]["signed_clearance_m"], -2.4);
 }
+
+#[test]
+fn native_feature_patch_preserves_unselected_channels_and_waits_for_full_readback() {
+    use crate::build::edits::{LIGHT_DEFAULT, LIGHT_IMAGE_DEFAULT};
+    use aurora_prim::extra;
+    use folderstorm_mcp_bridge::protocol::building::{FEATURE, OBJECT_INSPECT};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let mut light = LIGHT_DEFAULT;
+    light.color = [0.4, 0.2, 0.8, 0.75];
+    light.radius = 8.0;
+    let mut projector = LIGHT_IMAGE_DEFAULT;
+    projector.texture = Uuid::from_u128(0xabc123);
+    object_mut(&mut world).extra.light = Some(light);
+    object_mut(&mut world).extra.light_image = Some(projector);
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("light");
+    args["changes"] = json!({"radius":12.0});
+    args["client_request_id"] = json!("feature-radius");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    let BuildCmd::SetExtraParam {
+        param_type, in_use, data, ..
+    } = command
+    else {
+        panic!("native light parameter block")
+    };
+    assert_eq!(param_type, extra::PARAMS_LIGHT);
+    assert!(in_use);
+    light.radius = 12.0;
+    assert_eq!(data, extra::pack_light(&light));
+    object_mut(&mut world).extra.light = Some(light);
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "local values alone are not readback");
+    object_mut(&mut world).full_update_serial += 1;
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("full feature report")["done"], true);
+    assert_eq!(object_mut(&mut world).extra.light_image, Some(projector));
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box()}],"fields":["feature.light.radius","feature.light.color","feature.projector.enabled","feature.projector.parameters"]}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let report = answered(&answer).expect("typed features");
+    let fields = &report["targets"][0]["snapshot"]["fields"];
+    assert_eq!(fields["feature.light.radius"]["value"], 12.0);
+    assert_eq!(fields["feature.projector.enabled"]["value"], true);
+    assert!(!report.to_string().contains(&projector.texture.to_string()));
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["kind"] = json!("light");
+    denied["changes"] = json!({"radius":100.0});
+    denied["client_request_id"] = json!("feature-invalid");
+    assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::InvalidArguments);
+}

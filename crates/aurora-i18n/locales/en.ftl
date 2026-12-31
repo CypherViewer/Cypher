@@ -19587,3 +19587,5 @@ fs-mcp-replay-camera-frame = Recorded camera { $track } · { $seconds } s
 
 fs-mcp-replay-velocity = Velocity vector · 0.25 s scale
 fs-mcp-replay-acceleration = Acceleration vector · 0.25 s² scale
+
+fs-mcp-ask-build-feature = Change { $feature } on { $object }.
