@@ -11,11 +11,52 @@ const MAX_GHOSTS: usize = 4;
 const MAX_SAMPLES: usize = 512;
 const MAX_DURATION_US: u64 = 120_000_000;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Stream {
     Stored,
     Predicted,
+    Received,
+    Rendered,
+}
+
+impl Stream {
+    fn pose_fields(self) -> [&'static str; 2] {
+        match self {
+            Self::Stored => ["transform.region_position", "transform.region_rotation"],
+            Self::Predicted => ["motion.predicted_position", "motion.predicted_rotation"],
+            Self::Received => ["motion.reported_position", "motion.reported_rotation"],
+            Self::Rendered => ["motion.rendered_position", "motion.rendered_rotation"],
+        }
+    }
+
+    fn scale_field(self) -> &'static str {
+        match self {
+            Self::Rendered => "motion.rendered_scale",
+            _ => "transform.scale",
+        }
+    }
+
+    fn accepts(self, event: Option<&recording::SourceEvent>, observation: &Observation) -> bool {
+        match self {
+            Self::Stored | Self::Predicted => true,
+            Self::Received => {
+                matches!(event, Some(recording::SourceEvent::ReceivedUpdate { .. }))
+                    && matches!(observation.source, Some(Source::Received | Source::ViewerState))
+            }
+            Self::Rendered => {
+                matches!(
+                    event,
+                    Some(recording::SourceEvent::RenderedFrame {
+                        presented: true,
+                        unshown: false,
+                        window_refused: false,
+                        ..
+                    })
+                ) && observation.source == Some(Source::Rendered)
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -310,18 +351,18 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
     if snapshot.object_id != object_id {
         return None;
     }
-    let (pos, rot) = match stream {
-        Stream::Stored => ("transform.region_position", "transform.region_rotation"),
-        Stream::Predicted => ("motion.predicted_position", "motion.predicted_rotation"),
-    };
-    let pos = observation(sample, pos).filter(|obs| obs.frame == Some(Frame::Region))?;
+    let [pos, rot] = stream.pose_fields();
+    let event = sample.timing.source_event.as_ref();
+    let region_pose = |obs: &&Observation| obs.frame == Some(Frame::Region) && stream.accepts(event, obs);
+    let pos = observation(sample, pos).filter(region_pose)?;
     let rotation = observation(sample, rot)
-        .filter(|obs| obs.frame == Some(Frame::Region))
+        .filter(region_pose)
         .and_then(numeric_vector::<4>)
         .map(Quat::from_array)
         .filter(|q| q.is_normalized())?;
     let position = numeric_vector::<3>(pos)?;
-    let scale = observation(sample, "transform.scale")
+    let scale = observation(sample, stream.scale_field())
+        .filter(|obs| stream != Stream::Rendered || stream.accepts(event, obs))
         .and_then(numeric_vector::<3>)
         .filter(|v| v.iter().all(|v| *v > 0.0 && *v <= 64.0));
     let parent = observation(sample, "object.parent_id");
@@ -332,7 +373,11 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
         rotation: rotation.to_array(),
         scale: scale.unwrap_or([0.25; 3]),
         bounds_known: scale.is_some(),
-        source: pos.source?,
+        source: if stream == Stream::Received {
+            Source::Received
+        } else {
+            pos.source?
+        },
         elapsed_us: sample.timing.elapsed_us,
         parent_known: parent.is_some() || root == Some(object_id),
         velocity: observation(sample, "motion.velocity")
@@ -415,10 +460,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
     if start < first || end > last || !(first..=last).contains(&anchor) {
         return Err(invalid("archive replay must stay inside its validated page"));
     }
-    let (pos, rot) = match stream {
-        Stream::Stored => ("transform.region_position", "transform.region_rotation"),
-        Stream::Predicted => ("motion.predicted_position", "motion.predicted_rotation"),
-    };
+    let [pos, rot] = stream.pose_fields();
     let fields: Vec<String> = serde_json::from_value(context["fields"].clone()).map_err(|_| invalid("archive fields unavailable"))?;
     if !fields.iter().any(|field| field == pos) || !fields.iter().any(|field| field == rot) {
         return Err(invalid("archive lacks required pose stream"));
@@ -434,14 +476,17 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                 .ok()
                 .filter(|obs| obs.availability == Availability::Available)
         };
+        let event = serde_json::from_value::<recording::SourceEvent>(row["source_event"].clone()).ok();
+        let region_pose = |obs: &Observation| obs.frame == Some(Frame::Region) && stream.accepts(event.as_ref(), obs);
         let pose = (|| {
-            let position = observation(pos).filter(|obs| obs.frame == Some(Frame::Region))?;
+            let position = observation(pos).filter(region_pose)?;
             let rotation = observation(rot)
-                .filter(|obs| obs.frame == Some(Frame::Region))
+                .filter(region_pose)
                 .and_then(|obs| numeric_vector::<4>(&obs))
                 .map(Quat::from_array)
                 .filter(|q| q.is_normalized())?;
-            let scale = observation("transform.scale")
+            let scale = observation(stream.scale_field())
+                .filter(|obs| stream != Stream::Rendered || stream.accepts(event.as_ref(), obs))
                 .and_then(|obs| numeric_vector::<3>(&obs))
                 .filter(|v| v.iter().all(|v| *v > 0.0 && *v <= 64.0));
             Some(Ghost {
@@ -450,7 +495,11 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                 rotation: rotation.to_array(),
                 scale: scale.unwrap_or([0.25; 3]),
                 bounds_known: scale.is_some(),
-                source: position.source?,
+                source: if stream == Stream::Received {
+                    Source::Received
+                } else {
+                    position.source?
+                },
                 elapsed_us: time,
                 parent_known: false,
                 velocity: observation("motion.velocity")
@@ -951,15 +1000,13 @@ impl Recordings {
                         .track(&selector.track_id)
                         .cloned()
                         .ok_or_else(|| err(ErrorCode::NotFound, "replay track not found"))?;
-                    let required = match stream {
-                        Stream::Stored => ["transform.region_position", "transform.region_rotation"],
-                        Stream::Predicted => ["motion.predicted_position", "motion.predicted_rotation"],
-                    };
+                    let required = stream.pose_fields();
                     if required.iter().any(|path| !track.fields.iter().any(|v| v == path)) {
                         return Err(invalid("required replay pose stream was not recorded"));
                     }
                     track.fields.retain(|field| {
                         required.contains(&field.as_str())
+                            || field == stream.scale_field()
                             || matches!(
                                 field.as_str(),
                                 "transform.scale"
@@ -968,6 +1015,7 @@ impl Recordings {
                                     | "motion.velocity"
                                     | "motion.acceleration"
                                     | "spatial.terrain_probes"
+                                    | "spatial.configured_probes"
                             )
                     });
                     track.object_id = Uuid::parse_str(&track.object_id)
@@ -1194,6 +1242,108 @@ mod tests {
         assert!(!ghost.parent_known);
         assert!(track.trail(500_000, 200_000, ghost).is_empty());
         assert!(track.select(1_000_000, 200_000).is_none());
+    }
+
+    #[test]
+    fn native_replay_preserves_stream_provenance_and_missing_frames() {
+        use folderstorm_mcp_bridge::object_properties::Freshness;
+        let fixture = |stream: Stream, source: Source, event: Value| {
+            let [pos, rot] = stream.pose_fields();
+            let pose = |x: f32, frame: Frame| {
+                let mut fields = serde_json::Map::new();
+                fields.insert(
+                    pos.into(),
+                    json!(Observation::available(
+                        json!([x, 20.0, 30.0]),
+                        source,
+                        Freshness::Cached,
+                        Some(frame)
+                    )),
+                );
+                fields.insert(
+                    rot.into(),
+                    json!(Observation::available(
+                        json!([0.0, 0.0, 0.0, 1.0]),
+                        source,
+                        Freshness::Cached,
+                        Some(frame)
+                    )),
+                );
+                fields.insert(
+                    stream.scale_field().into(),
+                    json!(Observation::available(
+                        json!([2.0, 3.0, 4.0]),
+                        source,
+                        Freshness::Cached,
+                        Some(Frame::PrimLocal)
+                    )),
+                );
+                fields
+            };
+            let page = json!({
+                "manifest":{"start_us":0,"end_us":400_000,"context":{
+                    "fields":[pos,rot,stream.scale_field()],"cadence":{"mode":"hz","hz":10}}},
+                "samples":[
+                    {"elapsed_us":0,"fields":pose(10.0, Frame::Region),"source_event":event},
+                    {"elapsed_us":100_000,"fields":pose(12.0, Frame::Region),"source_event":event},
+                    {"elapsed_us":200_000,"fields":pose(13.0, Frame::Region)},
+                    {"elapsed_us":300_000,"fields":pose(15.0, Frame::Parent),"source_event":event},
+                    {"elapsed_us":400_000,"fields":{}}
+                ]
+            });
+            archive_track(
+                &page,
+                ArchiveSelector {
+                    archive_id: "arc-native".into(),
+                    anchor_us: Some(0),
+                    marker_sequence: None,
+                },
+                ArchivePlacement {
+                    region: 99,
+                    origin: Vec3::new(100.0, 100.0, 40.0),
+                    start_offset: 0,
+                    duration: 400_000,
+                    max_gap: 100_000,
+                    stream,
+                },
+            )
+            .expect("native archive")
+        };
+        let received = fixture(
+            Stream::Received,
+            Source::ViewerState,
+            json!({
+                "kind":"received_update","received_offset_us":0,"applied_us":0,"report_serial":1,"full":true
+            }),
+        );
+        let rendered = fixture(
+            Stream::Rendered,
+            Source::Rendered,
+            json!({
+                "kind":"rendered_frame","frame_index":1,"submitted_us":0,"acknowledged_us":1,
+                "received_us":2,"presented":true,"unshown":false,"window_refused":false
+            }),
+        );
+        for (track, source) in [(received, Source::Received), (rendered, Source::Rendered)] {
+            let ghost = track.select(100_000, 100_000).expect("native pose");
+            assert_eq!(ghost.source, source);
+            assert_eq!(ghost.position, [102.0, 100.0, 40.0]);
+            assert_eq!(ghost.scale, [2.0, 3.0, 4.0]);
+            assert!(track.select(200_000, 100_000).is_none());
+            assert!(track.select(300_000, 100_000).is_none());
+        }
+        let obs = Observation::available(json!([1.0, 2.0, 3.0]), Source::Rendered, Freshness::Cached, Some(Frame::Region));
+        let unshown = recording::SourceEvent::RenderedFrame {
+            frame_index: 2,
+            submitted_us: 0,
+            acknowledged_us: 1,
+            received_us: 2,
+            presented: false,
+            unshown: true,
+            window_refused: false,
+        };
+        assert!(!Stream::Rendered.accepts(Some(&unshown), &obs));
+        assert!(!Stream::Rendered.accepts(None, &obs));
     }
 
     #[test]
