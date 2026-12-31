@@ -2050,6 +2050,11 @@ fn flexible_toggle_uses_all_native_messages_and_waits_for_complete_readback() {
     let (change, answer) = call(FEATURE, args);
     desk.take(change, &ctx(&world), now);
     let send = sent(run(&mut desk, &world, now));
+    assert!(matches!(send.command, BuildCmd::SetExtraParam { in_use: false, .. }));
+    assert!(matches!(
+        send.followups.as_slice(),
+        [BuildCmd::SetShape { .. }, BuildCmd::SetFlags { phantom: false, .. }]
+    ));
     for command in std::iter::once(&send.command).chain(&send.followups) {
         for event in sim.reply(&world, command) {
             let _ = world.apply(event);
