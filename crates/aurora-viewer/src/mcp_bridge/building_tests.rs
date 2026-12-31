@@ -1965,7 +1965,15 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
         NetEvent::Estate(EstateEvent::Stats {
             handle: region,
             stats: Arc::new(SimStats {
-                values: vec![(sim_stat::FPS, 44.0), (sim_stat::TIME_DILATION, 0.75)],
+                values: vec![
+                    (sim_stat::FPS, 44.0),
+                    (sim_stat::TIME_DILATION, 0.75),
+                    (sim_stat::NUMAGENTCHILD, 3.0),
+                    (sim_stat::NUMTASKS, 1250.0),
+                    (sim_stat::NUMTASKSACTIVE, 120.0),
+                    (sim_stat::NUMSCRIPTSACTIVE, 45.0),
+                    (sim_stat::SIMSPARETIME, 2.5),
+                ],
                 object_capacity: 0,
             }),
         }),
@@ -1983,6 +1991,11 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
             "timing.sim_fps",
             "timing.time_dilation",
             "timing.physics_fps",
+            "timing.child_agents",
+            "timing.total_objects",
+            "timing.active_objects",
+            "timing.active_scripts",
+            "timing.sim_spare_time",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -2003,11 +2016,45 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
     assert_eq!(fresh.fields["timing.sim_fps"].value, Some(json!(44.0)));
     assert_eq!(fresh.fields["timing.sim_fps"].source, Some(Source::Received));
     assert_eq!(fresh.fields["timing.physics_fps"].availability, Availability::Unknown);
+    let load_fields = [
+        ("timing.child_agents", 3.0),
+        ("timing.total_objects", 1250.0),
+        ("timing.active_objects", 120.0),
+        ("timing.active_scripts", 45.0),
+        ("timing.sim_spare_time", 2.5),
+    ];
+    for (field, expected) in load_fields {
+        assert_eq!(fresh.fields[field].value, Some(json!(expected)));
+        assert_eq!(fresh.fields[field].source, Some(Source::Received));
+    }
     let stale = sample(&mut desk, &world, now + Duration::from_secs(4));
     assert_eq!(stale.fields["timing.sim_fps"].availability, Availability::Stale);
+    for (field, _) in load_fields {
+        assert_eq!(stale.fields[field].availability, Availability::Stale);
+    }
     assert_eq!(stale.fields["timing.update_age"].value, Some(json!(4.2)));
-    world.estate.stats = Some((region.wrapping_add(1), Arc::new(SimStats::default())));
+
+    // A real report from the wrong region must never supply its valid values.
+    let (_, stats) = world.estate.stats.take().expect("statistics report");
+    world.estate.stats = Some((region.wrapping_add(1), stats));
     let mismatch = sample(&mut desk, &world, now);
     assert_eq!(mismatch.fields["timing.sim_stats_age"].availability, Availability::Unknown);
     assert_eq!(mismatch.fields["timing.sim_fps"].availability, Availability::Unknown);
+    for (field, _) in load_fields {
+        assert_eq!(mismatch.fields[field].availability, Availability::Unknown);
+    }
+
+    // A fresh matching report can omit fields or carry non-finite values.
+    world.estate.stats = Some((
+        region,
+        Arc::new(SimStats {
+            values: vec![(sim_stat::NUMSCRIPTSACTIVE, f32::NAN)],
+            object_capacity: 0,
+        }),
+    ));
+    let incomplete = sample(&mut desk, &world, now);
+    assert_eq!(incomplete.fields["timing.sim_stats_age"].availability, Availability::Available);
+    for (field, _) in load_fields {
+        assert_eq!(incomplete.fields[field].availability, Availability::Unknown);
+    }
 }

@@ -479,6 +479,11 @@ fn timing_observation(world: &World, object: &crate::world::objects::Object, spe
                     "timing.script_time" => sim_stat::SCRIPTMS,
                     "timing.physics_time" => sim_stat::SIMPHYSICSMS,
                     "timing.main_agents" => sim_stat::NUMAGENTMAIN,
+                    "timing.child_agents" => sim_stat::NUMAGENTCHILD,
+                    "timing.total_objects" => sim_stat::NUMTASKS,
+                    "timing.active_objects" => sim_stat::NUMTASKSACTIVE,
+                    "timing.active_scripts" => sim_stat::NUMSCRIPTSACTIVE,
+                    "timing.sim_spare_time" => sim_stat::SIMSPARETIME,
                     _ => return unknown(),
                 };
                 stats.get(id).map(|value| json!(value))
