@@ -799,7 +799,7 @@ pub fn delete(root: &Path, id: &str) -> io::Result<()> {
     let folder = root.join(id);
     let metadata = match fs::symlink_metadata(&folder) {
         Ok(metadata) => metadata,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return rolling::remove_deleted_lease(&folder),
         Err(err) => return Err(err),
     };
     if !metadata.file_type().is_dir() || folder.canonicalize()?.parent() != Some(root.as_path()) {
@@ -808,18 +808,10 @@ pub fn delete(root: &Path, id: &str) -> io::Result<()> {
     if folder.join("writer.lock").exists() && !writer_quiescent(&folder) {
         return Err(io::Error::new(io::ErrorKind::WouldBlock, "recording writer is still active"));
     }
-    if let Some(lease) = rolling::delete_lease(&folder)? {
-        // Make the recording undiscoverable while holding its membership
-        // lease, then close the Windows file handle before removing the tree.
-        let deleted = root.join(format!(".deleting-{id}"));
-        match fs::symlink_metadata(&deleted) {
-            Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "recording deletion pending")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        fs::rename(&folder, &deleted)?;
+    if let Some((lease, path)) = rolling::delete_lease(&folder)? {
+        fs::remove_dir_all(&folder)?;
         drop(lease);
-        fs::remove_dir_all(deleted)
+        rolling::remove_lease_file(&path)
     } else {
         fs::remove_dir_all(folder)
     }
@@ -1349,6 +1341,8 @@ mod tests {
         assert_eq!(recover(root.path()).expect("manifest")[0].manifest.recording_id, id);
         delete(root.path(), id).expect("delete rolling recording");
         assert!(!folder.exists());
+        assert!(!root.path().join(".rolling-leases").join(format!("{id}.lock")).exists());
+        delete(root.path(), id).expect("already removed");
     }
 
     #[test]
