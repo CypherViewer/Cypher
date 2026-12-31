@@ -379,3 +379,20 @@ vectors and `spatial.terrain_probes` to display the received terrain observation
 signed clearance and normals. Missing ground observations display the probe
 origin only. Child velocity without known region frame is not drawn as a world
 vector. Paths retain the region and hierarchy discontinuities.
+
+
+### Offline fixture evaluation and vehicle metrics
+
+`recording_scenario` with `action: fixture_report` evaluates a version 1
+fixture made of sorted elapsed-time samples (position and velocity arrays,
+explicit null for missing values), named marker times, normalized horizontal
+heading, maximum sample gap, stopping speed threshold and assertions. It does
+not start a live trial or issue controls. The result distinguishes pass,
+fail and inconclusive, including missing or gapped observations. Vehicle
+metrics include path distance, lateral drift, peak speed, impact speed at an
+explicit `impact` marker, subsequent rebound height, observed stopping distance
+from `brake`, and elapsed recovery from `impact` to `recovery`. These are
+observed or explicitly annotated events; they do not infer collision forces.
+The live runner uses bounded observed native pose samples and the same metric
+logic. Place event markers in the appropriate trial steps; preserve the recording
+for original sample comparison and timing evidence.

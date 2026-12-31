@@ -9,7 +9,7 @@ use super::{
 use folderstorm_mcp_bridge::{
     ErrorCode, ToolError, binding,
     protocol::recording as tools,
-    scenario::{Metric, Mode, Outcome, Plan, Step},
+    scenario::{Fixture, MAX_FIXTURE_SAMPLES, Metric, Mode, ObservedMarker, ObservedSample, Outcome, Plan, Step},
 };
 use glam::{Quat, Vec3};
 use serde_json::{Value, json};
@@ -41,6 +41,7 @@ struct Run {
     trial_since: Option<Instant>,
     initial: Option<Pose>,
     last: Option<Pose>,
+    trace: Option<Fixture>,
     peak_speed: Option<f64>,
     recording_id: Option<String>,
     reports: Vec<Value>,
@@ -134,6 +135,9 @@ impl Run {
             Metric::Travel => f64::from(pose.position.distance(initial.position)),
             Metric::LateralDrift => f64::from((pose.position - initial.position).dot(initial.rotation * Vec3::Y).abs()),
             Metric::PeakSpeed => self.peak_speed?,
+            Metric::PathDistance | Metric::ImpactSpeed | Metric::ReboundHeight | Metric::StoppingDistance | Metric::RecoverySeconds => {
+                self.trace.as_ref()?.metric(metric)?
+            }
         })
     }
     fn finish_trial(&mut self, recordings: &mut Recordings, lease: &mut held_input::Lease, cx: &Ctx, now: Instant) {
@@ -165,7 +169,7 @@ impl Run {
         } else {
             Outcome::Pass
         };
-        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":if self.setup_batch.is_some(){"pending"}else{"no_build_changes_applied"}}}));
+        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"metric_source":"viewer_observed_native_state","trace_samples":self.trace.as_ref().map(|trace|trace.samples.len()),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":if self.setup_batch.is_some(){"pending"}else{"no_build_changes_applied"}}}));
         if let Some(source) = self.setup_batch.take() {
             self.cleanup = Some(Cleanup {
                 source,
@@ -176,6 +180,7 @@ impl Run {
         self.setup_complete = false;
         self.initial = None;
         self.last = None;
+        self.trace = None;
         self.peak_speed = None;
         self.trial_since = None;
         self.step_since = None;
@@ -221,6 +226,10 @@ impl Runner {
         } = admission;
         let session = check_session(cx, args)?;
         let action = args["action"].as_str().ok_or_else(|| invalid("action required"))?;
+        if action == "fixture_report" {
+            let fixture: Fixture = serde_json::from_value(args["fixture"].clone()).map_err(|_| invalid("invalid offline fixture"))?;
+            return fixture.report().map_err(invalid);
+        }
         if matches!(action, "validate" | "dry_run" | "start") {
             let plan: Plan = serde_json::from_value(args["plan"].clone()).map_err(|_| invalid("invalid scenario plan"))?;
             plan.validate().map_err(invalid)?;
@@ -281,6 +290,7 @@ impl Runner {
                 trial_since: None,
                 initial: None,
                 last: None,
+                trace: None,
                 peak_speed: None,
                 recording_id: None,
                 reports: Vec::new(),
@@ -474,6 +484,24 @@ impl Runner {
                         .call(tools::START, &json!({"viewer_session":run.session,"recording_id":id}), cx, now)
                         .is_ok()
                     {
+                        let forward = pose.rotation * Vec3::X;
+                        let heading = glam::DVec2::new(f64::from(forward.x), f64::from(forward.y))
+                            .try_normalize()
+                            .unwrap_or(glam::DVec2::X);
+                        run.trace = Some(Fixture {
+                            version: 1,
+                            fixture_id: run.plan.fixture_id.clone(),
+                            samples: vec![ObservedSample {
+                                elapsed_us: 0,
+                                position: Some(pose.position.to_array().map(f64::from)),
+                                velocity: Some(pose.velocity.to_array().map(f64::from)),
+                            }],
+                            markers: Vec::new(),
+                            heading: heading.to_array(),
+                            max_gap_us: 250_000,
+                            stop_speed_mps: 0.1,
+                            assertions: Vec::new(),
+                        });
                         run.initial = Some(pose);
                         run.trial_since = Some(now);
                         return;
@@ -490,6 +518,22 @@ impl Runner {
             return;
         }
         run.peak_speed = Some(run.peak_speed.unwrap_or(0.0).max(f64::from(pose.velocity.length())));
+        let trial_time = run
+            .trial_since
+            .map_or(0, |start| now.saturating_duration_since(start).as_micros() as u64);
+        if let Some(trace) = &mut run.trace
+            && trace.samples.len() < MAX_FIXTURE_SAMPLES
+            && trace
+                .samples
+                .last()
+                .is_none_or(|previous| trial_time.saturating_sub(previous.elapsed_us) >= 50_000)
+        {
+            trace.samples.push(ObservedSample {
+                elapsed_us: trial_time,
+                position: Some(pose.position.to_array().map(f64::from)),
+                velocity: Some(pose.velocity.to_array().map(f64::from)),
+            });
+        }
         run.last = Some(pose);
         let Some(step) = run.plan.trials[run.trial].steps.get(run.step).cloned() else {
             run.finish_trial(recordings, lease, cx, now);
@@ -522,6 +566,12 @@ impl Runner {
                 hit
             }
             Step::Mark { label } => {
+                if let Some(trace) = &mut run.trace {
+                    trace.markers.push(ObservedMarker {
+                        label: label.clone(),
+                        elapsed_us: trial_time,
+                    });
+                }
                 if recordings.call(tools::MARK,&json!({"viewer_session":run.session,"recording_id":run.recording_id,"client_request_id":format!("step-{}",run.step),"text":label,"tags":["scenario"]}),cx,now).is_err(){run.fail("marker_failed");}
                 true
             }

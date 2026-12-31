@@ -179,7 +179,7 @@ pub const TOOLS: &[ToolSpec] = &[
     spec(
         SCENARIO,
         "Validate, dry run, start, inspect, cancel or report a versioned experiment with an explicitly isolated viewer, bounded trials, matched initial pose, native control leases, markers, capture and observable assertions. Starting requires Navigation and Read Allow.",
-        || json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{"viewer_session":session(),"action":{"enum":["validate","dry_run","start","status","cancel","report"]},"plan":{"type":"object","description":"Scenario version 1; fixture_id, mode demo/live, target UUID, expected_region, initial pose/seat and settle tolerance, recording capture config, trials with repetitions, steps and assertions."}}}),
+        || json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{"viewer_session":session(),"action":{"enum":["validate","dry_run","start","status","cancel","report","fixture_report"]},"plan":{"type":"object","description":"Scenario version 1; fixture_id, mode demo/live, target UUID, expected_region, initial pose/seat and settle tolerance, recording capture config, trials with repetitions, steps and assertions."},"fixture":{"type":"object","description":"Offline fixture version 1 with explicitly supplied timestamped position/velocity samples, marker times, normalized horizontal heading, gap and stopping tolerances, assertions. No inputs or world edits."}}}),
     ),
     spec(
         REPLAY,
