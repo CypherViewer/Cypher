@@ -119,6 +119,7 @@ pub mod map_tiles;
 pub mod marketplace;
 pub mod marketplace_listings;
 pub mod mcp_activity;
+pub mod mcp_replay;
 pub mod media;
 pub mod media_filter;
 pub mod media_pack;

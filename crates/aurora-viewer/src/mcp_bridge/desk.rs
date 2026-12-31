@@ -609,6 +609,16 @@ impl Desk {
             self.recordings.start_comparison(call, &mut self.objects, cx, now);
             return;
         }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::REPLAY {
+            let result = self.recordings.replay_call(
+                &call.arguments,
+                &mut self.objects,
+                cx,
+                now,
+                self.permissions.check(Class::Camera).is_ok(),
+            );
+            return call.answer(result);
+        }
         if call.tool == folderstorm_mcp_bridge::protocol::recording::CAMERA_FRAMES {
             if self.permissions.check(Class::Camera).is_err() {
                 return call.answer(Err(ToolError::new(ErrorCode::PermissionDenied, "camera permission is required")));
@@ -1199,6 +1209,10 @@ impl Desk {
 
     pub fn recording_camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
         self.recordings.camera_drawn(tag, pixels);
+    }
+
+    pub(crate) fn replay_display(&self) -> Option<super::recording::replay::Display> {
+        self.recordings.replay_display()
     }
 
     pub fn recording_controls_enabled(&self) -> bool {

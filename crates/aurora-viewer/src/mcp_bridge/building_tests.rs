@@ -1739,7 +1739,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let mut view = ctx(&world);
     view.viewer_session = Some(session.clone());
     let config = json!({"tracks":[
-        {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.full_update_serial","object.parent_id"],"cadence":{"mode":"hz","hz":2}},
+        {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.full_update_serial","object.parent_id","object.root_id","transform.region_position","transform.region_rotation","transform.scale"],"cadence":{"mode":"hz","hz":2}},
         {"track_id":"slow","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":1}}
     ],"duration_ms":30000,"capture_controls":true});
     let create_args = json!({"viewer_session":session,"client_request_id":"test-recording","config":config});
@@ -2051,6 +2051,40 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(code(refusal.expect("reauthorized reply")), ErrorCode::PermissionDenied);
+    let (open, answer) = call(
+        recording::REPLAY,
+        json!({"viewer_session":session,"action":"open",
+        "tracks":[{"recording_id":recording_id,"track_id":"fast","marker_sequence":1}],
+        "start_offset_us":0,"duration_us":1_000_000,"max_gap_us":600_000,"stream":"stored"}),
+    );
+    desk.take(open, &view, end);
+    assert_eq!(answered(&answer).expect("open replay")["phase"], "loading");
+    let mut status = json!(null);
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        let (request, answer) = call(recording::REPLAY, json!({"viewer_session":session,"action":"status"}));
+        desk.take(request, &view, end);
+        status = answered(&answer).expect("replay status");
+        if status["phase"] != "loading" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["phase"], "paused");
+    let (seek, answer) = call(
+        recording::REPLAY,
+        json!({"viewer_session":session,"action":"seek","offset_us":500_000}),
+    );
+    desk.take(seek, &view, end);
+    let seek = answered(&answer).expect("seek replay");
+    assert_eq!(seek["cursor_us"], 500_000);
+    assert_eq!(seek["tracks"][0]["available"], true);
+    let (step, answer) = call(recording::REPLAY, json!({"viewer_session":session,"action":"step","reverse":true}));
+    desk.take(step, &view, end);
+    assert!(answered(&answer).expect("step replay")["cursor_us"].as_u64().expect("cursor") < 500_000);
+    let (close, answer) = call(recording::REPLAY, json!({"viewer_session":session,"action":"close"}));
+    desk.take(close, &view, end);
+    assert_eq!(answered(&answer).expect("close replay")["phase"], "closed");
     let (stop, answer) = call(recording::STOP, args.clone());
     desk.take(stop, &view, end);
     assert_eq!(answered(&answer).expect("repeat stop")["stop_reason"], "duration_complete");

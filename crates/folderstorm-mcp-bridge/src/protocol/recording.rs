@@ -17,6 +17,7 @@ pub const QUERY: &str = "recording_query";
 pub const COMPARE: &str = "recording_compare";
 pub const EXPORT: &str = "recording_export";
 pub const CAMERA_FRAMES: &str = "recording_camera_frames";
+pub const REPLAY: &str = "recording_replay";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -55,6 +56,15 @@ fn cadence() -> Value {
         {"type":"object","properties":{"mode":{"const":"on_change"},"min_interval_ms":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","min_interval_ms"],"additionalProperties":false}
     ]})
 }
+fn replay_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{
+        "viewer_session":session(),"action":{"enum":["open","status","play","pause","seek","step","speed","loop","close"]},
+        "tracks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["recording_id","track_id"],"properties":{"recording_id":id(),"track_id":{"type":"string"},"anchor_us":{"type":"integer","minimum":0},"marker_sequence":{"type":"integer","minimum":1}}}},
+        "start_offset_us":{"type":"integer"},"duration_us":{"type":"integer","minimum":1,"maximum":120000000},"max_gap_us":{"type":"integer","minimum":50000,"maximum":5000000},"stream":{"enum":["stored","predicted"]},
+        "offset_us":{"type":"integer","minimum":0},"reverse":{"type":"boolean"},"multiplier":{"type":"number","minimum":-4,"maximum":4},"enabled":{"type":"boolean"}
+    }})
+}
+
 fn camera_schema() -> Value {
     let vector = json!({"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}});
     json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
@@ -161,6 +171,11 @@ fn events_schema() -> Value {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    spec(
+        REPLAY,
+        "Open up to four authorized finalized recording tracks as historical local-only pose overlays, aligned by elapsed time or marker. Play, pause, seek, step, set speed, reverse, loop and close. No simulator edits. Choose recorded stored or predicted region poses.",
+        replay_schema,
+    ),
     spec(
         CAMERA_FRAMES,
         "List committed synchronized camera frame metadata, or retrieve one frame by sequence with its JPEG. Requires current Camera and Read access and target authorization.",

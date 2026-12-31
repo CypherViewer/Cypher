@@ -19573,4 +19573,9 @@ folderstorm-controller-ask-note = Closing this window refuses. You can change wh
 
 # MCP viewport automation activity
 fs-mcp-automation-active = MCP automation active
+fs-mcp-replay-history = Historical replay
+fs-mcp-replay-time = { $seconds } s / { $duration } s
+fs-mcp-replay-tracks = { $count } of { $total } tracks visible
+fs-mcp-replay-ghost = Recorded track { $track }
+fs-mcp-replay-placeholder = Recorded track { $track } (bounds unknown)
 fs-mcp-automation-cancel = Click here to cancel

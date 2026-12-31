@@ -987,6 +987,10 @@ pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
     with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
 }
 
+pub(crate) use recording::replay::Display as RecordingReplayDisplay;
+pub(crate) fn recording_replay_display() -> Option<RecordingReplayDisplay> {
+    with(|rt| rt.desk.replay_display())
+}
 pub(crate) use recording::camera_track::Capture as RecordingCameraCapture;
 static RECORD_CAMERA_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

@@ -22226,3 +22226,19 @@ check the managed processes exit. Clear the demo variables before ordinary use.
 For the MCP activity overlay, start an isolated demo with `--mcp-api`, issue an actual MCP request, and inspect the perimeter gradient and top banner during and shortly after the call. Test a queued change and click **Click here to cancel** before it is sent: the old request should return `cancelled` and the next explicitly submitted request should still work. Do not use the developer's ordinary viewer for cancellation tests.
 
 For a Windows PR dry-run, the `cypher-windows-pr-test` GitHub Actions artifact contains the matching viewer and MCP executable with its build commit and PR head recorded in `pr-build.json`. Extract it into the task worktree's scratch area; launch a named demo profile with independent logs and discovery, never install it over the developer's normal viewer. The artifact expires after three days.
+
+
+### MCP historical recording replay (#64)
+
+In an isolated demo, record `transform.region_position`, `transform.region_rotation`,
+`transform.scale` and `object.root_id` on an owned object and commit a marker.
+Stop the recording, then call `recording_replay` with `action: open`, one or more
+recording/track selectors with the marker sequence, an offset, duration and maximum
+sample gap, and `stream: stored`. Poll status until paused. Seek, step forward and
+back, change speed, enable looping, and play. Compare the reported ghost pose and
+elapsed time with the original sample; check that the current world object and camera
+remain unchanged. Gaps or missing poses hide the ghost, and trails end at a region
+or parent transition. A predicted stream requires recorded region-frame predictions.
+Camera frame references are available when authorized; retrieve the referenced image
+through `recording_camera_frames`. Close the replay or cancel MCP activity to remove
+its local overlays. Replay supports four tracks, 512 samples per track, and 120 seconds.

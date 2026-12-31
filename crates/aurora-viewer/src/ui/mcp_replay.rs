@@ -1,0 +1,94 @@
+//! Local recording diagnostics projected through the current free-inspection camera.
+use crate::build::geom::Cam;
+use crate::mcp_bridge::RecordingReplayDisplay;
+use crate::theme::Palette;
+use crate::world::World;
+use egui::{Align2, FontId, Id, LayerId, Order, Stroke, Vec2};
+use glam::{Quat, Vec3};
+
+pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: &RecordingReplayDisplay) {
+    let colors = [p.violet_light, p.teal, p.amber, p.axis_z];
+    let painter = ctx
+        .layer_painter(LayerId::new(Order::Background, Id::new("mcp_recording_replay_ghosts")))
+        .with_clip_rect(crate::ui::layout::work_area(ctx));
+    let project = |position| {
+        cam.project(position)
+            .filter(|point| point.x.is_finite() && point.y.is_finite() && point.x.abs() < 1e6 && point.y.abs() < 1e6)
+    };
+    let mut visible = 0;
+    for (index, track) in replay.tracks.iter().enumerate() {
+        let Some(ghost) = &track.ghost else {
+            continue;
+        };
+        let Some(offset) = world.region_offset(ghost.region_handle) else {
+            continue;
+        };
+        let center = Vec3::from_array(ghost.position) + offset;
+        let rotation = Quat::from_array(ghost.rotation);
+        let half = Vec3::from_array(ghost.scale) * 0.5;
+        let color = colors[index % colors.len()];
+        let stroke = Stroke::new(1.7, color);
+        let mut points = [None; 8];
+        for (corner, point) in points.iter_mut().enumerate() {
+            let sign = |bit| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
+            *point = project(center + rotation * (half * Vec3::new(sign(0), sign(1), sign(2))));
+        }
+        for index in 0..8 {
+            for bit in [1, 2, 4] {
+                if index & bit == 0
+                    && let (Some(a), Some(b)) = (points[index], points[index | bit])
+                {
+                    painter.line_segment([a, b], stroke);
+                }
+            }
+        }
+        let axis_length = half.max_element().clamp(0.25, 2.0);
+        for (axis, color) in [(Vec3::X, p.danger), (Vec3::Y, p.success), (Vec3::Z, p.axis_z)] {
+            if let (Some(a), Some(b)) = (project(center), project(center + rotation * axis * axis_length)) {
+                painter.line_segment([a, b], Stroke::new(2.0, color));
+            }
+        }
+        for pair in track.path.windows(2) {
+            if let (Some(a), Some(b)) = (
+                project(Vec3::from_array(pair[0]) + offset),
+                project(Vec3::from_array(pair[1]) + offset),
+            ) {
+                painter.line_segment([a, b], Stroke::new(1.0, color.gamma_multiply(0.7)));
+            }
+        }
+        if let Some(screen) = project(center + Vec3::Z * (half.z + 0.15)) {
+            let label = if ghost.bounds_known {
+                aurora_i18n::tr!("fs-mcp-replay-ghost", track = (index + 1).to_string())
+            } else {
+                aurora_i18n::tr!("fs-mcp-replay-placeholder", track = (index + 1).to_string())
+            };
+            painter.text(screen, Align2::CENTER_BOTTOM, label, FontId::proportional(12.0), color);
+            if painter.clip_rect().contains(screen) {
+                visible += 1;
+            }
+        }
+    }
+    let area = crate::ui::layout::work_area(ctx);
+    egui::Area::new(Id::new("mcp_recording_replay_status"))
+        .order(Order::Foreground)
+        .interactable(false)
+        .anchor(Align2::LEFT_TOP, Vec2::new(area.left() + 8.0, area.top() + 48.0))
+        .show(ctx, |ui| {
+            crate::ui::widgets::overlay(ui, p, egui::Margin::symmetric(10, 6), |ui| {
+                ui.label(egui::RichText::new(aurora_i18n::tr!("fs-mcp-replay-history")).strong().color(p.ink));
+                ui.label(aurora_i18n::tr!(
+                    "fs-mcp-replay-time",
+                    seconds = format!("{:.2}", replay.offset_us as f64 / 1e6),
+                    duration = format!("{:.2}", replay.duration_us as f64 / 1e6)
+                ));
+                ui.label(aurora_i18n::tr!(
+                    "fs-mcp-replay-tracks",
+                    count = visible.to_string(),
+                    total = replay.tracks.len().to_string()
+                ));
+            });
+        });
+    if replay.playing {
+        ctx.request_repaint_after(std::time::Duration::from_millis(40));
+    }
+}

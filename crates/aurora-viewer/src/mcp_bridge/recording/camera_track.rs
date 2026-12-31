@@ -45,7 +45,7 @@ fn allowed(world: &World) -> bool {
         && !world.rlva.has("shownametags")
 }
 
-fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
+pub(super) fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
     if !allowed(world) {
         return Err(err(ErrorCode::PermissionDenied, "camera capture is restricted"));
     }
@@ -255,6 +255,16 @@ impl Track {
             Err(reason) => pending.frame.dropped_reason = Some(reason.into()),
         }
         self.commit(pending.frame, writer);
+    }
+
+    pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64) -> Option<Value> {
+        let frame = self
+            .frames
+            .iter()
+            .take(committed as usize)
+            .filter(|frame| frame.jpeg_base64.is_some())
+            .min_by_key(|frame| frame.requested_us.abs_diff(time))?;
+        (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
     }
 
     pub(super) fn status(&self) -> Value {

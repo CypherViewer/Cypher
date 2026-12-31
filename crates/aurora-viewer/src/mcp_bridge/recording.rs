@@ -6,6 +6,7 @@ mod controls;
 mod export;
 mod markers;
 mod query;
+pub(crate) mod replay;
 
 use super::{
     building::Building,
@@ -189,6 +190,7 @@ pub(crate) struct Recordings {
     deleted: VecDeque<(String, String)>,
     round_robin: usize,
     query: Option<query::QueryWait>,
+    replay: Option<replay::Replay>,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -334,6 +336,9 @@ impl Recordings {
                 if name == tool::DELETE && self.deleted.iter().any(|(id, _)| id == &request.recording_id) {
                     return Ok(json!({"recording_id":request.recording_id,"deleted":true}));
                 }
+                if name == tool::DELETE && self.replay.as_ref().is_some_and(|replay| replay.references(&request.recording_id)) {
+                    return Err(err(ErrorCode::Busy, "close replay before deleting its recording"));
+                }
                 let run = self
                     .runs
                     .get_mut(&request.recording_id)
@@ -400,6 +405,9 @@ impl Recordings {
 
     pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
         self.poll_query(objects, world, allow_read, now);
+        if let Some(replay) = &mut self.replay {
+            replay.poll(objects, world, allow_read, now);
+        }
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {
             return;
@@ -530,11 +538,16 @@ impl Recordings {
         }
     }
 
+    pub(crate) fn replay_display(&self) -> Option<replay::Display> {
+        self.replay.as_ref()?.display()
+    }
+
     pub fn automation_in_progress(&self) -> bool {
         self.runs
             .values()
             .any(|run| matches!(run.timeline.phase, Phase::Scheduled | Phase::Running))
             || self.query.as_ref().is_some_and(|query| query.call.is_some())
+            || self.replay.as_ref().is_some_and(replay::Replay::active)
     }
 
     pub fn refuse_query(&mut self, refusal: &ToolError) {
@@ -546,6 +559,7 @@ impl Recordings {
     }
 
     pub fn cancel_activity(&mut self, now: Instant) {
+        self.replay = None;
         let Some(clock) = &self.clock else { return };
         let elapsed = clock.elapsed(now);
         for run in self.runs.values_mut() {
@@ -556,6 +570,7 @@ impl Recordings {
     }
 
     pub fn stop_all(&mut self, now: Instant, reason: &str) {
+        self.replay = None;
         let Some(clock) = &self.clock else { return };
         let elapsed = clock.elapsed(now);
         for run in self.runs.values_mut() {
