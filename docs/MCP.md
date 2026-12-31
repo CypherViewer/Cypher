@@ -257,7 +257,7 @@ Select **Click here to cancel** to cancel the current automation generation. Que
 
 ### Held movement and mouselook input
 
-Navigation capability version 4 adds bounded in-world control. A
+Navigation capability version 5 adds ordinary viewport pointer and LSL button capture to bounded in-world control. A
 `navigation_control` action of `held_input` replaces the complete set of
 automation-owned controls for 100 to 5000 milliseconds. Supply a new
 `client_request_id` when renewing or replacing a lease.
@@ -268,14 +268,25 @@ automation-owned controls for 100 to 5000 milliseconds. Supply a new
 
 Keys are `forward`, `back`, `turn_left`, `turn_right`, `strafe_left`,
 `strafe_right`, `up`, `down`, `brake` and `mouse_left`. An empty list
-releases the automation controls. Use `navigation_status.held_input` to
+releases the automation controls. For ordered inputs, use `input_sequence` with a
+`steps` array of up to 32 `{ "keys": [...], "duration_ms": ... }` holds (30 s total).
+Empty steps are timed release intervals; missed steps expire rather than being
+replayed after a delayed frame. Cancellation releases the entire sequence.
+Use `navigation_status.held_input` to
 inspect the active lease and remaining milliseconds.
 
 Controls follow the viewer's movement paths, including seated control
 capture and native permissions. Brake is available where the ordinary
 avatar brake is supported. Vehicle braking depends on the vehicle's
-own captured controls. Mouse left requires mouselook and uses the
-native script-captured or world-touch path. `mouse_delta` applies a
+own captured controls. Mouse left works in ordinary viewport and mouselook
+mode. In ordinary mode, `pointer_move` sets framebuffer pixel coordinates from
+the upper-left corner; `navigation_status.pointer` reports the current pixel,
+viewport dimensions and whether viewer UI covers the pointer. Viewer panels
+retain priority. A held left click follows normal HUD/world picking, or sends
+`CONTROL_LBUTTON` when a script captures it exclusively. Mouselook uses the
+native `CONTROL_ML_LBUTTON` capture or world-touch path. `fire` taps the
+currently captured script button once, in either mode. `navigation_status.script_buttons`
+reports script capture and exclusive ownership for both modes. `mouse_delta` applies a
 relative mouselook motion of up to 500 pixels in either axis. Positive
 dx moves right, positive dy moves down, with the viewer's sensitivity.
 

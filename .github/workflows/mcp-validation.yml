@@ -44,6 +44,8 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
       - name: MCP activity overlay tests
         run: cargo test --profile ci --locked -p aurora-viewer 'ui::mcp_activity::'
+      - name: Native navigation transition tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::navigation_tests::'
       - name: MCP held input lease tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::held_input::'
       - name: MCP recording budget tests

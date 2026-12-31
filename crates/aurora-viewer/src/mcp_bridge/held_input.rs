@@ -2,6 +2,7 @@
 use crate::agent::MoveInput;
 use folderstorm_mcp_bridge::{ErrorCode, ToolError};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,40 +103,93 @@ impl Request {
     }
 }
 
+/// A finite sequence shares the same native, frame-owned lease as a single hold.
+pub fn parse_sequence(args: &Value) -> Result<Vec<Request>, ToolError> {
+    let invalid = || ToolError::new(ErrorCode::InvalidArguments, "expected 1 to 32 input steps, at most 30000 ms total");
+    let steps = args["steps"]
+        .as_array()
+        .filter(|steps| (1..=32).contains(&steps.len()))
+        .ok_or_else(invalid)?;
+    let mut requests = Vec::with_capacity(steps.len());
+    for step in steps {
+        if step
+            .as_object()
+            .is_none_or(|step| step.len() != 2 || !step.contains_key("keys") || !step.contains_key("duration_ms"))
+        {
+            return Err(invalid());
+        }
+        requests.push(Request::parse(step)?);
+    }
+    if requests.iter().map(|request| request.duration).sum::<Duration>() > Duration::from_secs(30) {
+        return Err(invalid());
+    }
+    Ok(requests)
+}
+
+struct TimedStep {
+    keys: Vec<Key>,
+    deadline: Instant,
+    index: usize,
+}
+
 #[derive(Default)]
 pub struct Lease {
-    keys: Vec<Key>,
-    deadline: Option<Instant>,
+    steps: VecDeque<TimedStep>,
 }
 
 impl Lease {
     pub fn replace(&mut self, request: Request, now: Instant) {
-        self.keys = request.keys;
-        self.deadline = (!self.keys.is_empty()).then_some(now + request.duration);
+        self.clear();
+        if !request.keys.is_empty() {
+            self.steps.push_back(TimedStep {
+                keys: request.keys,
+                deadline: now + request.duration,
+                index: 0,
+            });
+        }
+    }
+
+    pub fn replace_sequence(&mut self, mut requests: Vec<Request>, now: Instant) {
+        if requests.len() == 1
+            && let Some(request) = requests.pop()
+        {
+            self.replace(request, now);
+            return;
+        }
+        self.clear();
+        let mut deadline = now;
+        for (index, request) in requests.into_iter().enumerate() {
+            deadline += request.duration;
+            self.steps.push_back(TimedStep {
+                keys: request.keys,
+                deadline,
+                index,
+            });
+        }
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.steps.clear();
     }
 
     pub fn active(&self, now: Instant) -> bool {
-        self.deadline.is_some_and(|end| now < end)
+        self.steps.back().is_some_and(|step| now < step.deadline)
     }
 
     pub fn frame(&mut self, allowed: bool, now: Instant) -> Vec<Key> {
-        if !allowed || !self.active(now) {
+        if !allowed {
             self.clear();
         }
-        self.keys.clone()
+        while self.steps.front().is_some_and(|step| step.deadline <= now) {
+            self.steps.pop_front();
+        }
+        self.steps.front().map_or_else(Vec::new, |step| step.keys.clone())
     }
 
     pub fn status(&self, now: Instant) -> Value {
-        let keys: Vec<_> = if self.active(now) {
-            self.keys.iter().map(|key| key.name()).collect()
-        } else {
-            Vec::new()
-        };
-        json!({"keys": keys, "remaining_ms": self.deadline.map_or(0, |end| end.saturating_duration_since(now).as_millis() as u64)})
+        let current = self.steps.iter().find(|step| now < step.deadline);
+        let keys: Vec<_> = current.map_or_else(Vec::new, |step| step.keys.iter().map(|key| key.name()).collect());
+        json!({"keys":keys,"remaining_ms":current.map_or(0, |step| step.deadline.saturating_duration_since(now).as_millis() as u64),"step_index":current.map(|step|step.index),"sequence_remaining_ms":self.steps.back().map_or(0, |step|step.deadline.saturating_duration_since(now).as_millis() as u64)})
     }
 }
 
@@ -175,6 +229,30 @@ mod tests {
         lease.replace(Request::parse(&json!({"keys":[], "duration_ms":100})).unwrap(), now);
         assert!(!lease.active(now));
         assert_eq!(lease.status(now)["remaining_ms"], 0);
+    }
+
+    #[test]
+    fn sequence_preserves_release_intervals_skips_expired_steps_and_cancels() {
+        let start = Instant::now();
+        let steps = json!({"steps":[{"keys":["forward","mouse_left"],"duration_ms":200},{"keys":[],"duration_ms":300},{"keys":["back"],"duration_ms":400}]});
+        let mut lease = Lease::default();
+        lease.replace_sequence(parse_sequence(&steps).unwrap(), start);
+        assert_eq!(lease.frame(true, start), vec![Key::Forward, Key::MouseLeft]);
+        let pause = start + Duration::from_millis(250);
+        assert!(lease.active(pause));
+        assert!(lease.frame(true, pause).is_empty());
+        assert_eq!(lease.status(pause)["step_index"], 1);
+        let reverse = start + Duration::from_millis(600);
+        assert_eq!(lease.frame(true, reverse), vec![Key::Back]);
+        assert_eq!(lease.status(reverse)["sequence_remaining_ms"], 300);
+        assert!(lease.frame(false, reverse).is_empty());
+        assert!(!lease.active(reverse));
+        lease.replace_sequence(parse_sequence(&steps).unwrap(), start);
+        assert_eq!(lease.frame(true, reverse), vec![Key::Back]);
+        assert!(lease.frame(true, start + Duration::from_millis(900)).is_empty());
+        assert!(!lease.active(start + Duration::from_millis(900)));
+        assert!(parse_sequence(&json!({"steps":vec![json!({"keys":["up"],"duration_ms":5000});7]})).is_err());
+        assert!(parse_sequence(&json!({"steps":[{"keys":[],"duration_ms":100,"extra":true}]})).is_err());
     }
 
     #[test]

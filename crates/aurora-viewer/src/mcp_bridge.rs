@@ -993,8 +993,8 @@ pub fn teleport_wait() -> Option<std::time::Duration> {
 }
 
 /// Replace the current login's automation-owned movement lease.
-pub fn held_input_set(request: held_input::Request) {
-    with(|rt| rt.desk.held_input.replace(request, Instant::now()));
+pub fn held_input_set(requests: Vec<held_input::Request>) {
+    with(|rt| rt.desk.held_input.replace_sequence(requests, Instant::now()));
 }
 
 pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {

@@ -189,6 +189,7 @@ fn sitting_flying_and_the_viewer_s_own_walks() {
         pilot: false,
         blocks_walk: true,
         mouselook: false,
+        ..Native::default()
     };
     assert_eq!(
         super::changes::plan(MOVE_TO, &walk, &c).expect_err("held").code,
@@ -1221,4 +1222,32 @@ fn seat_outcomes_wait_for_parent_transition_and_cancel_without_resending() {
     assert!(nav.stop("", false, now + Duration::from_secs(15)).is_some());
     assert_eq!(answered(&answer).expect_err("observation cancelled").code, ErrorCode::Timeout);
     assert!(!nav.seat_busy());
+}
+
+#[test]
+fn ordinary_pointer_and_lsl_left_button_capture_are_supported() {
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, _) = plaza();
+    assert!(plan(&world, CONTROL, json!({"action":"pointer_move","x":250.0,"y":300.0})).is_ok());
+    assert_eq!(
+        refused(&world, CONTROL, json!({"action":"pointer_move","x":-1,"y":300})),
+        ErrorCode::InvalidArguments
+    );
+    assert_eq!(refused(&world, CONTROL, json!({"action":"fire"})), ErrorCode::NotAllowed);
+    world
+        .script_controls
+        .apply(true, aurora_net::control::LBUTTON_DOWN | aurora_net::control::LBUTTON_UP, false);
+    assert!(plan(&world, CONTROL, json!({"action":"fire"})).is_ok());
+    assert!(
+        plan(
+            &world,
+            CONTROL,
+            json!({"action":"held_input","keys":["mouse_left"],"duration_ms":500})
+        )
+        .is_ok()
+    );
+    let status = seat_status(&world);
+    assert_eq!(status["script_buttons"]["left"]["captured"], true);
+    assert_eq!(status["script_buttons"]["left"]["exclusive"], true);
+    assert_eq!(status["script_buttons"]["mouselook_left"]["captured"], false);
 }

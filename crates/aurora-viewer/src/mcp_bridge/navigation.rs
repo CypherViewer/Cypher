@@ -52,6 +52,15 @@ pub struct Native {
     /// The viewer holds the avatar where it is (a seat or the movelock's
     /// anchor, `movelock::blocks_walk`).
     pub blocks_walk: bool,
+    pub focused: bool,
+    pub pointer: Option<Pointer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pointer {
+    pub pixels: [i32; 2],
+    pub viewport: [u32; 2],
+    pub over_ui: bool,
 }
 
 /// What the navigation rules read, gathered by the app each frame.
@@ -1141,6 +1150,17 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
     out["observed_ms"] = json!(millis(std::time::SystemTime::now()));
     out["health"] = json!(world.health);
     out["mouselook"] = json!(cx.nav.native.mouselook);
+    out["focused"] = json!(cx.nav.native.focused);
+    out["pointer"] = json!(
+        cx.nav
+            .native
+            .pointer
+            .map(|pointer| json!({"pixels":pointer.pixels,"viewport":pointer.viewport,"over_ui":pointer.over_ui}))
+    );
+    out["script_buttons"] = json!({
+        "left":{"captured":world.script_controls.left_button_grabbed(false),"exclusive":world.script_controls.is_grabbed(aurora_net::control::LBUTTON_DOWN)},
+        "mouselook_left":{"captured":world.script_controls.left_button_grabbed(true),"exclusive":world.script_controls.is_grabbed(aurora_net::control::ML_LBUTTON_DOWN)}
+    });
     out["yaw_degrees"] = json!(world.agent.yaw.to_degrees());
     out["pitch_degrees"] = json!(world.agent.pitch.to_degrees());
     out["flying"] = json!(world.agent.flying);
@@ -1239,8 +1259,9 @@ pub enum Control {
     Face(f32, Option<f32>),
     Mouselook(bool),
     Fire,
-    Held(super::held_input::Request),
+    Held(Vec<super::held_input::Request>),
     Aim(f32, f32),
+    Pointer(f32, f32),
     Message(Option<Uuid>, String),
     Permission {
         id: u64,
@@ -1367,7 +1388,25 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             }
             Some("held_input") => {
                 known(args, &["action", "keys", "duration_ms"])?;
-                Control::Held(super::held_input::Request::parse(args)?)
+                Control::Held(vec![super::held_input::Request::parse(args)?])
+            }
+            Some("input_sequence") => {
+                known(args, &["action", "steps"])?;
+                Control::Held(super::held_input::parse_sequence(args)?)
+            }
+            Some("pointer_move") => {
+                known(args, &["action", "x", "y"])?;
+                let coordinate = |key: &str| {
+                    args[key]
+                        .as_f64()
+                        .filter(|value| (0.0..=32768.0).contains(value))
+                        .map(|value| value as f32)
+                        .ok_or_else(|| invalid(format!("invalid pixel coordinate {key}")))
+                };
+                if cx.nav.native.mouselook {
+                    return Err(not_allowed("viewport pointer requires ordinary camera mode"));
+                }
+                Control::Pointer(coordinate("x")?, coordinate("y")?)
             }
             Some("mouse_delta") => {
                 known(args, &["action", "dx", "dy"])?;
@@ -1385,16 +1424,18 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             }
             Some("fire") => {
                 known(args, &["action"])?;
-                if !cx.nav.native.mouselook || !world.script_controls.left_button_grabbed(true) {
-                    return Err(not_allowed("requires a script capturing the mouselook button"));
+                if !world.script_controls.left_button_grabbed(cx.nav.native.mouselook) {
+                    return Err(not_allowed("requires a script capturing the active left button"));
                 }
                 Control::Fire
             }
             _ => return Err(invalid("unknown navigation action")),
         },
     };
-    if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire | Control::Aim(..))
-        && super::camera::rlva_locked(&world.rlva)
+    if matches!(
+        action,
+        Control::Face(..) | Control::Mouselook(_) | Control::Fire | Control::Aim(..) | Control::Pointer(..)
+    ) && super::camera::rlva_locked(&world.rlva)
     {
         return Err(not_allowed("camera restricted"));
     }
