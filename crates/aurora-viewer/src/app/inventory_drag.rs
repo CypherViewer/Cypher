@@ -1624,6 +1624,7 @@ mod tests {
                 info: None,
                 heightmap: crate::world::terrain::Heightmap::new(256, 256),
                 wind: Default::default(),
+                wind_received: None,
                 dirty_chunks: HashSet::new(),
                 terrain_revision: 0,
                 terrain_surface: Default::default(),

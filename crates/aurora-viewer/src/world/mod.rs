@@ -324,6 +324,8 @@ pub struct Region {
     pub info: Option<Arc<RegionInfo>>,
     pub heightmap: Heightmap,
     pub wind: aurora_net::terrain::WindGrid,
+    /// Local receipt time of the last real Wind layer; defaults are not observations.
+    pub wind_received: Option<Instant>,
     pub dirty_chunks: HashSet<u32>,
     /// Terrain patches received so far: what the grass standing on it was
     /// placed for (scene/plants.rs).
@@ -3224,6 +3226,7 @@ impl World {
             info: None,
             heightmap: Heightmap::new(size.0.max(256), size.1.max(256)),
             wind: Default::default(),
+            wind_received: None,
             dirty_chunks: HashSet::new(),
             terrain_revision: 0,
             terrain_surface: Default::default(),
@@ -4364,7 +4367,10 @@ impl World {
                 None
             }
             NetEvent::Wind { handle, grid } => {
-                self.ensure_region(handle, (256, 256)).wind = *grid;
+                let received = self.received;
+                let region = self.ensure_region(handle, (256, 256));
+                region.wind = *grid;
+                region.wind_received = received;
                 None
             }
             NetEvent::Chat(c) => {

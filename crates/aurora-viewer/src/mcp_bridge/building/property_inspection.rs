@@ -489,6 +489,64 @@ fn timing_observation(world: &World, object: &crate::world::objects::Object, spe
     value.map_or_else(unknown, |value| Observation::available(value, spec.source, Freshness::Cached, None))
 }
 
+fn environment_observation(world: &World, region_handle: u64, position: Option<glam::Vec3>, spec: &FieldSpec, now: Instant) -> Observation {
+    if world.rlva.has("showloc") {
+        return Observation::unavailable(Availability::PermissionDenied);
+    }
+    let unknown = || Observation::unavailable(Availability::Unknown);
+    let Some(region) = world.regions.get(&region_handle) else {
+        return unknown();
+    };
+    let in_region = position.filter(|p| {
+        p.is_finite() && p.x >= 0.0 && p.y >= 0.0 && p.x < region.heightmap.size_x as f32 && p.y < region.heightmap.size_y as f32
+    });
+    let (value, frame) = match spec.path {
+        "environment.wind_age" => {
+            let Some(received) = region.wind_received else { return unknown() };
+            (json!(now.saturating_duration_since(received).as_secs_f64()), None)
+        }
+        "environment.wind_velocity" => {
+            let Some(position) = in_region.filter(|_| region.wind_received.is_some()) else {
+                return unknown();
+            };
+            let velocity = region.wind.velocity(position, region.heightmap.size_x as f32);
+            if !velocity.is_finite() {
+                return unknown();
+            }
+            (json!(velocity.to_array()), Some(Frame::Region))
+        }
+        "environment.parcel_local_id" | "environment.parcel_flags" => {
+            let Some(parcel) = in_region.and_then(|position| world.known_parcel_at(region_handle, position, None)) else {
+                return unknown();
+            };
+            (
+                if spec.path == "environment.parcel_local_id" {
+                    json!(parcel.local_id)
+                } else {
+                    json!(parcel.flags)
+                },
+                None,
+            )
+        }
+        "environment.viewer_sun_direction" | "environment.viewer_moon_direction" => {
+            if world.main_region != Some(region_handle) || world.eep.shown_source().is_none() {
+                return unknown();
+            }
+            let direction = if spec.path == "environment.viewer_sun_direction" {
+                world.sky_directions.0
+            } else {
+                world.sky_directions.1
+            };
+            if !direction.is_finite() || direction.length_squared() < 0.5 {
+                return unknown();
+            }
+            (json!(direction.to_array()), Some(Frame::Region))
+        }
+        _ => return unknown(),
+    };
+    Observation::available(value, spec.source, Freshness::Cached, frame)
+}
+
 fn sample(
     world: &World,
     target: &Target,
@@ -521,6 +579,7 @@ fn sample(
             path.starts_with("transform.region_")
                 || path == "transform.global_position"
                 || path.starts_with("bounds.region_")
+                || path.starts_with("environment.")
                 || path == "spatial.terrain_probes"
         })
         .then(|| crate::build::replace::region_transform(world, target.idx))
@@ -598,6 +657,9 @@ fn sample(
                 ),
                 Some(_) if path == "spatial.terrain_probes" => super::terrain_probes::sample(world, target, region_pose),
                 Some(_) if path == "spatial.configured_probes" => Observation::unavailable(Availability::Unsupported),
+                Some(spec) if path.starts_with("environment.") => {
+                    environment_observation(world, o.key.region, region_pose.map(|pose| pose.0), spec, moment.now)
+                }
                 Some(spec) if path.starts_with("timing.") => timing_observation(world, o, spec, moment.now),
                 Some(spec) if path.starts_with("motion.") => motion_value(world, o, path, frame, predicted).map_or_else(
                     || Observation::unavailable(Availability::Unknown),
