@@ -225,6 +225,7 @@ pub(super) fn plan(
             tool: PHYSICS,
             object: target.object,
             command,
+            followups: Vec::new(),
             expect,
         },
         summary.to_string(),
