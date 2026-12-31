@@ -206,3 +206,9 @@ and repeated run timings. Repeat with more tracks and compare achieved
 rates, missed intervals, work duration, queue peaks and frame timing.
 Camera/encoder overhead, GPU-specific timing, process memory and adaptive
 image degradation remain future work in #59/#65.
+
+The `spatial.terrain_probes` recording field captures signed terrain clearances at
+five rotated scale-box bottom points, including the world-space origins and
+available terrain normals. Missing terrain remains unknown. Sampling reuses
+received heightmap data without issuing simulator requests; it is subject to the
+same frame and recording budgets as other fields.

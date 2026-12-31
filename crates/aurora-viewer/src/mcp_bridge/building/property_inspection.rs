@@ -517,7 +517,12 @@ fn sample(
         .flatten();
     let region_pose = fields
         .iter()
-        .any(|path| path.starts_with("transform.region_") || path == "transform.global_position" || path.starts_with("bounds.region_"))
+        .any(|path| {
+            path.starts_with("transform.region_")
+                || path == "transform.global_position"
+                || path.starts_with("bounds.region_")
+                || path == "spatial.terrain_probes"
+        })
         .then(|| crate::build::replace::region_transform(world, target.idx))
         .flatten()
         .filter(|(position, rotation)| position.is_finite() && rotation.is_finite());
@@ -591,6 +596,7 @@ fn sample(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
                 ),
+                Some(_) if path == "spatial.terrain_probes" => super::terrain_probes::sample(world, target, region_pose),
                 Some(spec) if path.starts_with("timing.") => timing_observation(world, o, spec, moment.now),
                 Some(spec) if path.starts_with("motion.") => motion_value(world, o, path, frame, predicted).map_or_else(
                     || Observation::unavailable(Availability::Unknown),

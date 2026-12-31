@@ -2214,3 +2214,64 @@ fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing
     }
     panic!("cancelled recording deletion did not complete");
 }
+
+#[test]
+fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() {
+    use folderstorm_mcp_bridge::recording::{Cadence, TrackConfig};
+    let now = Instant::now();
+    let mut world = plaza();
+    let region = world.main_region.expect("demo region");
+    let heightmap = &mut world.regions.get_mut(&region).expect("region").heightmap;
+    *heightmap = crate::world::terrain::Heightmap::new(256, 256);
+    let data: Vec<_> = (0..256).map(|i| 10.0 + 0.1 * (i % 16) as f32 + 0.2 * (i / 16) as f32).collect();
+    heightmap.apply_patch(0, 0, 16, &data);
+    let object = object_mut(&mut world);
+    object.position = Vec3::new(8.0, 8.0, 20.0);
+    object.scale = Vec3::new(2.0, 4.0, 2.0);
+    object.rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    world.agent.position = Vec3::new(8.0, 8.0, 20.0);
+    let mut desk = desk_with(allow_all());
+    let track = TrackConfig {
+        track_id: "terrain".into(),
+        object_id: the_box().to_string(),
+        fields: vec!["spatial.terrain_probes".into()],
+        faces: vec![],
+        cadence: Cadence::Hz { hz: 10 },
+    };
+    let (inspect, answer) = call(OBJECT_INSPECT, json!({"targets":[{"object_id":the_box()}],"fields":track.fields}));
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let reply = answered(&answer).expect("terrain inspection");
+    let field = &reply["targets"][0]["snapshot"]["fields"]["spatial.terrain_probes"]["value"];
+    let probes = field["probes"].as_array().expect("five probes");
+    assert_eq!(probes.len(), 5);
+    assert!(probes.iter().all(|probe| probe["availability"] == "available"));
+    let (ox, oy) = aurora_net::handle_to_origin(region);
+    let near = |actual: &Value, expected: f64| assert!((actual.as_f64().expect("numeric value") - expected).abs() < 0.001);
+    near(&probes[0]["origin_global_m"][0], f64::from(ox) + 6.0);
+    near(&probes[0]["origin_global_m"][1], f64::from(oy) + 9.0);
+    near(&probes[4]["terrain_global_m"][2], 12.4);
+    near(&probes[4]["signed_clearance_m"], 6.6);
+    let normal = Vec3::new(-0.1, -0.2, 1.0).normalize();
+    near(&probes[4]["terrain_normal_global"][0], f64::from(normal.x));
+    near(&probes[4]["terrain_normal_global"][1], f64::from(normal.y));
+    near(&probes[4]["terrain_normal_global"][2], f64::from(normal.z));
+    let sample = |desk: &mut Desk, world: &World| {
+        building::Building::recording_snapshot(desk.objects(), world, &track, "terrain", 1, now)
+            .expect("recorded terrain")
+            .fields["spatial.terrain_probes"]
+            .value
+            .clone()
+            .expect("terrain value")
+    };
+    assert_eq!(&sample(&mut desk, &world), field);
+    object_mut(&mut world).position.x = 15.8;
+    let partial = sample(&mut desk, &world);
+    assert_eq!(partial["probes"][4]["availability"], "unknown");
+    assert_eq!(partial["probes"][4]["reason"], "terrain_patch_or_border_incomplete");
+    assert!(partial["probes"][4].get("terrain_global_m").is_none());
+    object_mut(&mut world).position = Vec3::new(8.0, 8.0, 11.0);
+    let below = sample(&mut desk, &world);
+    assert_eq!(below["probes"][4]["classification"], "below_observed_surface");
+    near(&below["probes"][4]["signed_clearance_m"], -2.4);
+}
