@@ -40,4 +40,4 @@ jobs:
       - name: MCP sidecar binding tests
         run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
       - name: Viewer Build MCP integration tests
-        run: cargo test --profile ci --locked -p aurora-viewer mcp_bridge::building_tests::
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
