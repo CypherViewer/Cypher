@@ -334,10 +334,8 @@ impl Runner {
                 && cx.objects.world.is_some_and(|world| {
                     world.main_region == Some(run.plan.expected_region) && !world.teleporting && !world.rlva.has("showloc")
                 });
-            if !may_build {
-                if let Some(restore) = &cleanup.restore {
-                    let _ = batches.cancel(restore);
-                }
+            if !may_build && let Some(restore) = &cleanup.restore {
+                let _ = batches.cancel(restore);
             }
             let source = batches.status(&cleanup.source);
             let result = match source {
@@ -360,11 +358,11 @@ impl Runner {
                     } else {
                         match batches.restore(building, objects, cx, &json!({"plan_id":cleanup.source}), now) {
                             Ok(preview) => {
-                                if let Some(id) = preview["plan_id"].as_str() {
-                                    if batches.start(id, now).is_ok() {
-                                        cleanup.restore = Some(id.into());
-                                        return;
-                                    }
+                                if let Some(id) = preview["plan_id"].as_str()
+                                    && batches.start(id, now).is_ok()
+                                {
+                                    cleanup.restore = Some(id.into());
+                                    return;
                                 }
                                 json!({"state":"restore_start_failed","setup":status})
                             }
@@ -446,11 +444,11 @@ impl Runner {
             } else {
                 match batches.scenario_preview(building, objects, cx, patches, now) {
                     Ok(preview) => {
-                        if let Some(id) = preview["plan_id"].as_str() {
-                            if batches.start(id, now).is_ok() {
-                                run.setup_batch = Some(id.into());
-                                return;
-                            }
+                        if let Some(id) = preview["plan_id"].as_str()
+                            && batches.start(id, now).is_ok()
+                        {
+                            run.setup_batch = Some(id.into());
+                            return;
                         }
                         run.fail("scenario_setup_start_failed");
                     }
