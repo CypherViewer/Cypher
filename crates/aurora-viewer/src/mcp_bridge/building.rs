@@ -100,10 +100,11 @@ fn stale(message: &str) -> ToolError {
 }
 
 fn known<'a>(args: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, ToolError> {
-    match args.as_object() {
-        Some(a) if a.keys().all(|k| keys.contains(&k.as_str())) => Ok(a),
-        _ => Err(invalid("unknown argument")),
+    let args = args.as_object().ok_or_else(|| invalid("expected an argument object"))?;
+    if let Some(key) = args.keys().find(|key| !keys.contains(&key.as_str())) {
+        return Err(invalid(format!("unknown argument `{key}`; expected {}", keys.join(", "))));
     }
+    Ok(args)
 }
 
 fn uuid(args: &Map<String, Value>, key: &str) -> Result<Uuid, ToolError> {

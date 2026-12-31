@@ -726,33 +726,6 @@ impl Desk {
             let result = self.uploads.status(&call.arguments, cx, decision);
             return call.answer(result);
         }
-        if !spec.changes() {
-            let result = tools::answer(&call.tool, &call.arguments, cx);
-            call.answer(result);
-            return;
-        }
-        // Folderstorm: a content save is checked against its snapshot and
-        // frozen, once
-        if fresh && content::is_save(&call.tool) {
-            match self.content.freeze(&call.tool, &call.arguments, cx, now) {
-                Ok(frozen) => call.arguments = frozen,
-                Err(e) => return call.answer(Err(e)),
-            }
-        }
-        // Folderstorm: a task script save is checked and frozen, once
-        if fresh && call.tool == task_tool::SAVE {
-            match self.task_scripts.freeze(&call.arguments, &self.objects, cx, now) {
-                Ok(frozen) => call.arguments = frozen,
-                Err(e) => return call.answer(Err(e)),
-            }
-        }
-        // Folderstorm: a script testing change is checked and frozen, once
-        if fresh && script_testing::is_change(&call.tool) {
-            match self.testing.freeze(&call.tool, &call.arguments, &self.objects, cx, now) {
-                Ok(frozen) => call.arguments = frozen,
-                Err(e) => return call.answer(Err(e)),
-            }
-        }
         // Reversible Build batch commands retain their own plan lifecycle, while
         // every actual world change enters the ordinary receipt and permission path.
         if matches!(
@@ -805,6 +778,33 @@ impl Desk {
                 }
             };
             return call.answer(result);
+        }
+        if !spec.changes() {
+            let result = tools::answer(&call.tool, &call.arguments, cx);
+            call.answer(result);
+            return;
+        }
+        // Folderstorm: a content save is checked against its snapshot and
+        // frozen, once
+        if fresh && content::is_save(&call.tool) {
+            match self.content.freeze(&call.tool, &call.arguments, cx, now) {
+                Ok(frozen) => call.arguments = frozen,
+                Err(e) => return call.answer(Err(e)),
+            }
+        }
+        // Folderstorm: a task script save is checked and frozen, once
+        if fresh && call.tool == task_tool::SAVE {
+            match self.task_scripts.freeze(&call.arguments, &self.objects, cx, now) {
+                Ok(frozen) => call.arguments = frozen,
+                Err(e) => return call.answer(Err(e)),
+            }
+        }
+        // Folderstorm: a script testing change is checked and frozen, once
+        if fresh && script_testing::is_change(&call.tool) {
+            match self.testing.freeze(&call.tool, &call.arguments, &self.objects, cx, now) {
+                Ok(frozen) => call.arguments = frozen,
+                Err(e) => return call.answer(Err(e)),
+            }
         }
         // Folderstorm: an object change is planned against its snapshot
         let planned = if objects::handles(&call.tool) {
