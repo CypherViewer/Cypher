@@ -46,6 +46,8 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'ui::mcp_activity::'
       - name: MCP held input lease tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::held_input::'
+      - name: MCP owner-only script feed tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::script_feed::tests::'
       - name: MCP recording budget tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::tests::'
       - name: Isolated demo state root tests

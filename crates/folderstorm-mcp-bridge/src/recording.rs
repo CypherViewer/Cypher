@@ -20,6 +20,8 @@ pub const KEYFRAME_INTERVAL: u64 = 30;
 pub const MAX_MARKERS: usize = 256;
 pub const MAX_MARKER_TEXT: usize = 512;
 pub const MAX_CONTROL_EVENTS: usize = 8192;
+pub const MAX_SCRIPT_DIAGNOSTICS: usize = 4096;
+pub const MAX_SCRIPT_DIAGNOSTIC_BYTES: usize = 512;
 
 /// Semantic local movement and the control flags prepared for AgentUpdate.
 /// No raw keyboard events, text fields, chat or avatar identities.
@@ -55,6 +57,104 @@ pub struct ControlEvent {
     pub sequence: u64,
     pub elapsed_us: u64,
     pub state: ControlState,
+}
+
+/// The script reports one fixed metric per owner-only diagnostic message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptMetric {
+    TickInterval,
+    RayCount,
+    SuspensionTravel,
+    WheelLoad,
+    Throttle,
+    Brake,
+    Steering,
+    ForceCommand,
+    ModeCode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptUnit {
+    Microseconds,
+    Count,
+    Metres,
+    Newtons,
+    Normalized,
+    Code,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScriptValue {
+    Scalar(f64),
+    Vector([f64; 3]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptDiagnostic {
+    pub version: u8,
+    pub link_number: u16,
+    pub source_sequence: u64,
+    pub source_clock_us: u64,
+    pub metric: ScriptMetric,
+    pub unit: ScriptUnit,
+    pub value: ScriptValue,
+}
+
+impl ScriptDiagnostic {
+    pub const PREFIX: &str = "CYPHER_DIAG_V1 ";
+
+    pub fn parse(message: &str) -> Option<Self> {
+        if message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES || message.chars().any(char::is_control) {
+            return None;
+        }
+        let reported: Self = serde_json::from_str(message.strip_prefix(Self::PREFIX)?).ok()?;
+        (reported.valid()).then_some(reported)
+    }
+
+    fn valid(self) -> bool {
+        use ScriptMetric as Metric;
+        use ScriptUnit as Unit;
+        use ScriptValue as Value;
+        const MAX_EXACT_JSON_INTEGER: u64 = (1 << 53) - 1;
+        if self.version != 1
+            || self.link_number > 256
+            || !(1..=MAX_EXACT_JSON_INTEGER).contains(&self.source_sequence)
+            || self.source_clock_us > MAX_EXACT_JSON_INTEGER
+        {
+            return false;
+        }
+        let bounded = |v: f64| v.is_finite() && v.abs() <= 1e12;
+        match (self.metric, self.unit, self.value) {
+            (Metric::TickInterval, Unit::Microseconds, Value::Scalar(v)) => bounded(v) && v > 0.0,
+            (Metric::RayCount, Unit::Count, Value::Scalar(v)) | (Metric::ModeCode, Unit::Code, Value::Scalar(v)) => {
+                bounded(v) && v >= 0.0 && v.fract() == 0.0
+            }
+            (Metric::SuspensionTravel, Unit::Metres, Value::Scalar(v)) => bounded(v),
+            (Metric::WheelLoad, Unit::Newtons, Value::Scalar(v)) => bounded(v) && v >= 0.0,
+            (Metric::Throttle | Metric::Brake, Unit::Normalized, Value::Scalar(v)) => (0.0..=1.0).contains(&v),
+            (Metric::Steering, Unit::Normalized, Value::Scalar(v)) => (-1.0..=1.0).contains(&v),
+            (Metric::ForceCommand, Unit::Newtons, Value::Vector(v)) => v.into_iter().all(bounded),
+            _ => false,
+        }
+    }
+}
+
+/// The elapsed time is the viewer's monotonic receipt time relative to
+/// recording start. Source sequence, link and clock are script claims.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScriptDiagnosticEvent {
+    pub sequence: u64,
+    pub elapsed_us: u64,
+    pub object_id: String,
+    pub diagnostic: ScriptDiagnostic,
+    pub missing_source_sequences: Option<u64>,
+    pub sequence_nonmonotonic: bool,
+    pub source_clock_regressed: bool,
+    pub feed_lines_lost_before: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +231,8 @@ pub struct Config {
     pub start_delay_ms: u64,
     #[serde(default)]
     pub capture_controls: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub script_diagnostics: Vec<String>,
 }
 
 impl Config {
@@ -140,6 +242,15 @@ impl Config {
         }
         if self.duration_ms == 0 || self.duration_ms > MAX_DURATION_MS || self.start_delay_ms > MAX_DELAY_MS {
             return Err("duration or scheduled delay is outside the recording limits");
+        }
+        if self.script_diagnostics.len() > MAX_TRACKS
+            || self.script_diagnostics.iter().collect::<BTreeSet<_>>().len() != self.script_diagnostics.len()
+            || self
+                .script_diagnostics
+                .iter()
+                .any(|id| !self.tracks.iter().any(|track| &track.object_id == id))
+        {
+            return Err("script diagnostic selectors must be distinct recorded object IDs");
         }
         let mut ids = BTreeSet::new();
         let mut rate = 0;
@@ -544,6 +655,36 @@ mod tests {
     use crate::object_properties::{Frame, Freshness, Source};
     use serde_json::json;
 
+    #[test]
+    fn typed_script_diagnostics_require_fixed_metrics_units_and_values() {
+        let message = |metric, unit, value| {
+            format!(
+                "{}{{\"version\":1,\"link_number\":1,\"source_sequence\":1,\"source_clock_us\":1200,\"metric\":{metric},\"unit\":{unit},\"value\":{value}}}",
+                ScriptDiagnostic::PREFIX
+            )
+        };
+        let scalar = message("\"tick_interval\"", "\"microseconds\"", "20");
+        let tick = ScriptDiagnostic::parse(&scalar).expect("typed tick");
+        assert_eq!(tick.value, ScriptValue::Scalar(20.0));
+        let vector = message("\"force_command\"", "\"newtons\"", "[1,2,3]");
+        assert_eq!(
+            ScriptDiagnostic::parse(&vector).expect("force").value,
+            ScriptValue::Vector([1.0, 2.0, 3.0])
+        );
+        for invalid in [
+            message("\"private text\"", "\"count\"", "123"),
+            message("\"brake\"", "\"count\"", "1"),
+            message("\"brake\"", "\"normalized\"", "2"),
+            message("\"force_command\"", "\"newtons\"", "\"secret\""),
+            message("\"wheel_load\"", "\"newtons\"", "null"),
+            scalar.replace("\"value\":20", "\"value\":20,\"text\":\"secret\""),
+            scalar.replace("\"source_sequence\":1", "\"source_sequence\":0"),
+            format!("{scalar}\n"),
+        ] {
+            assert!(ScriptDiagnostic::parse(&invalid).is_none());
+        }
+    }
+
     fn track(id: &str, cadence: Cadence) -> TrackConfig {
         TrackConfig {
             track_id: id.into(),
@@ -561,6 +702,7 @@ mod tests {
             duration_ms: 30_000,
             start_delay_ms: 500,
             capture_controls: false,
+            script_diagnostics: Vec::new(),
         })
         .expect("config");
         recorder.start(1_000_000).expect("start");
@@ -586,6 +728,7 @@ mod tests {
             duration_ms: 3000,
             start_delay_ms: 0,
             capture_controls: false,
+            script_diagnostics: Vec::new(),
         })
         .expect("config");
         delayed.start(0).expect("start");
@@ -600,6 +743,7 @@ mod tests {
             duration_ms: 2000,
             start_delay_ms: 0,
             capture_controls: false,
+            script_diagnostics: Vec::new(),
         })
         .expect("config");
         recorder.start(0).expect("start");
@@ -645,6 +789,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                script_diagnostics: Vec::new(),
             })
             .is_err()
         );
@@ -656,6 +801,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                script_diagnostics: Vec::new(),
             })
             .is_err()
         );
