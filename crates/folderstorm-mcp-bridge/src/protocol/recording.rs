@@ -115,6 +115,9 @@ fn export_schema() -> Value {
     schema["properties"]["format"] = json!({"enum":["archive","jsonl","csv"]});
     schema["properties"]["include_camera"] = json!({"enum":["metadata","images"]});
     schema["properties"]["camera_after_sequence"] = json!({"type":"integer","minimum":0});
+    schema["properties"]["include_events"] = json!({"type":"boolean","default":false,"description":"Include bounded anonymous committed local control and selected-track script diagnostic events in an archive."});
+    schema["properties"]["control_after_sequence"] = json!({"type":"integer","minimum":0,"default":0});
+    schema["properties"]["script_after_sequence"] = json!({"type":"integer","minimum":0,"default":0});
     schema["required"] = json!([
         "viewer_session",
         "recording_id",

@@ -83,6 +83,7 @@ pub const UPLOADS: &str = "uploads";
 pub const RECORDING: &str = "recording";
 pub const RECORDING_ARCHIVE: &str = "recording_archive";
 pub const RECORDING_ARCHIVE_CAMERA: &str = "recording_archive_camera";
+pub const RECORDING_ARCHIVE_EVENTS: &str = "recording_archive_events";
 pub const RECORDING_TRIGGERS: &str = "recording_triggers";
 pub const RECORDING_SCRIPT_DIAGNOSTICS: &str = "recording_script_diagnostics";
 
@@ -106,6 +107,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING, 6),
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
+    (RECORDING_ARCHIVE_EVENTS, 1),
     (RECORDING_TRIGGERS, 2),
     (RECORDING_SCRIPT_DIAGNOSTICS, 1),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
@@ -228,6 +230,17 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         return Err(ToolError::new(
             ErrorCode::Unsupported,
             "Update the viewer for typed recording script diagnostics",
+        ));
+    }
+    if spec.name == crate::protocol::recording::EXPORT
+        && ["include_events", "control_after_sequence", "script_after_sequence"]
+            .iter()
+            .any(|key| arguments.get(*key).is_some())
+        && viewer.get(RECORDING_ARCHIVE_EVENTS).is_none_or(|version| *version < 1)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for anonymous portable recording events",
         ));
     }
     // Never let an older viewer treat a targeted stand as unconditional,
@@ -508,6 +521,20 @@ mod tests {
     }
 
     #[test]
+    fn portable_events_are_independently_negotiated() {
+        let mut older = capabilities();
+        older.remove(RECORDING_ARCHIVE_EVENTS);
+        let spec = protocol::tool(crate::protocol::recording::EXPORT).expect("export");
+        let args = serde_json::json!({"format":"archive","include_events":true});
+        assert_eq!(
+            check_arguments(&older, spec, &args).expect_err("older viewer").code,
+            ErrorCode::Unsupported
+        );
+        assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        assert!(check_arguments(&older, spec, &serde_json::json!({"format":"archive"})).is_ok());
+    }
+
+    #[test]
     fn this_build_supports_its_own_catalogue() {
         let mine = capabilities();
         assert!(protocol::all().all(|t| supports(&mine, t)), "every tool has a group of this build");
@@ -547,6 +574,7 @@ mod tests {
                 RECORDING,
                 RECORDING_ARCHIVE,
                 RECORDING_ARCHIVE_CAMERA,
+                RECORDING_ARCHIVE_EVENTS,
                 RECORDING_TRIGGERS,
                 RECORDING_SCRIPT_DIAGNOSTICS,
                 BUILDING,

@@ -8,7 +8,7 @@ use serde_json::Map;
 use sha2::{Digest, Sha256};
 
 const MAX_ARCHIVES: usize = 4;
-const MAX_PAYLOAD_BYTES: usize = 512 * 1024;
+pub(super) const MAX_PAYLOAD_BYTES: usize = 512 * 1024;
 const MAX_ROWS: usize = 16;
 
 #[derive(Deserialize)]
@@ -38,6 +38,7 @@ struct Context {
     fields: Vec<String>,
     markers: Vec<Marker>,
     viewer_version: String,
+    events: Option<super::portable_events::PortableEvents>,
     camera: Option<PortableCameraPage>,
 }
 #[derive(Deserialize, Serialize)]
@@ -258,10 +259,16 @@ fn validated(payload: &str, sha256: &str) -> Result<Value, ToolError> {
     if let Some(camera) = &c.camera {
         camera.validate(h.start_us, h.end_us)?;
     }
+    if let Some(events) = &c.events {
+        events.validate(h.start_us, h.end_us)?;
+    }
     let markers:Vec<_>=c.markers.iter().map(|m|json!({"sequence":m.sequence,"elapsed_us":m.elapsed_us,"submitted_us":m.submitted_us,"has_exclusion":m.has_exclusion,"severity":m.severity})).collect();
     let mut result = json!({"manifest":{"schema_version":1,"format":"cypher_recording_page","context":{"cadence":c.cadence,"faces":c.faces,"fields":c.fields,"markers":markers,"viewer_version":c.viewer_version},"start_us":h.start_us,"end_us":h.end_us,"after_sequence":h.after_sequence,"last_sequence":h.last_sequence,"truncated":h.truncated,"privacy":"typed_values_only"},"samples":samples,"sha256":digest});
     if let Some(camera) = &c.camera {
         result["manifest"]["context"]["camera"] = json!(camera);
+    }
+    if let Some(events) = &c.events {
+        result["manifest"]["context"]["events"] = json!(events);
     }
     Ok(result)
 }
@@ -362,6 +369,65 @@ mod tests {
             archive["manifest"]["context"]["markers"]
         );
         assert!(validated(&payload, &"0".repeat(64)).is_err());
+        use super::super::portable_events::{Diagnostic, EventPage, PortableEvents, Source};
+        use folderstorm_mcp_bridge::recording::{ControlEvent, ControlState, ScriptDiagnostic, ScriptDiagnosticEvent};
+        let diagnostic = ScriptDiagnostic::parse(r#"CYPHER_DIAG_V1 {"version":1,"link_number":1,"source_sequence":5,"source_clock_us":1200,"metric":"tick_interval","unit":"microseconds","value":100}"#).expect("typed source");
+        let event = ScriptDiagnosticEvent {
+            sequence: 2,
+            elapsed_us: 1000,
+            object_id: "secret-object-uuid".into(),
+            diagnostic,
+            missing_source_sequences: Some(1),
+            sequence_nonmonotonic: false,
+            source_clock_regressed: false,
+            feed_lines_lost_before: 0,
+        };
+        archive["manifest"]["context"]["events"] = json!(PortableEvents {
+            controls: EventPage::collect(
+                Source::PreparedAgentUpdate,
+                true,
+                0,
+                (1..=17).map(|sequence| ControlEvent {
+                    sequence,
+                    elapsed_us: sequence * 1000,
+                    state: ControlState::default()
+                }),
+                |event| event.sequence
+            ),
+            script_diagnostics: EventPage::collect(
+                Source::ScriptReported,
+                true,
+                0,
+                std::iter::once(Diagnostic::from_event(&event)),
+                Diagnostic::sequence
+            ),
+        });
+        let (payload, sha) = encode(&archive);
+        assert!(!payload.contains("secret-object-uuid"));
+        let imported = validated(&payload, &sha).expect("anonymous portable events");
+        let events = &imported["manifest"]["context"]["events"];
+        assert_eq!(events["controls"]["events"].as_array().expect("control rows").len(), 16);
+        assert_eq!(events["controls"]["next_after_sequence"], 16);
+        assert_eq!(events["script_diagnostics"]["events"][0]["diagnostic"]["source_sequence"], 5);
+        assert_eq!(events["script_diagnostics"]["events"][0]["missing_source_sequences"], 1);
+        assert_eq!(events, &archive["manifest"]["context"]["events"]);
+        let mut forged = archive.clone();
+        forged["manifest"]["context"]["events"]["script_diagnostics"]["events"][0]["object_id"] = json!("private");
+        let (payload, sha) = encode(&forged);
+        assert!(validated(&payload, &sha).is_err());
+        let mut forged = archive.clone();
+        forged["manifest"]["context"]["events"]["controls"]["events"][0]["state"]["raw_text"] = json!("private");
+        let (payload, sha) = encode(&forged);
+        assert!(validated(&payload, &sha).is_err());
+        let mut forged = archive.clone();
+        forged["manifest"]["context"]["events"]["controls"]["events"][1]["sequence"] = json!(1);
+        let (payload, sha) = encode(&forged);
+        assert!(validated(&payload, &sha).is_err());
+        let mut forged = archive.clone();
+        forged["manifest"]["context"]["events"]["script_diagnostics"]["events"][0]["diagnostic"]["unit"] = json!("newtons");
+        let (payload, sha) = encode(&forged);
+        assert!(validated(&payload, &sha).is_err());
+
         archive["samples"][0]["fields"]["motion.speed"]["value"] = json!({"private":"opaque"});
         let (payload, sha) = encode(&archive);
         assert!(validated(&payload, &sha).is_err());
