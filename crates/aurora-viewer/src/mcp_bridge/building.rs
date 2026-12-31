@@ -5,7 +5,7 @@
 //!
 //! - **Which objects**: the object tools' rules (`Objects::prim`: owned,
 //!   never group-deeded, modifiable, same region, RLVa), then require a rezzed
-//!   movable nonphysical root for a change.
+//!   native edit permissions, including direct physical-root movement.
 //! - **Revisions**: a read gives a revision (120 s) holding a fingerprint
 //!   of what it showed; a change names it and is `stale` when the object
 //!   differs now or the assistant changed it since.
@@ -434,7 +434,9 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
 fn action_permissions(world: &World, target: &Target, personal: bool, props: Option<&aurora_net::build::ObjectProps>) -> Value {
     let root_flags = world.objects.get(target.root_idx).map_or(0, |root| root.update_flags);
     let rezzed = crate::build::contents_drop::linkset(world, target.idx).is_some_and(|(_, worn)| !worn);
-    let editable = rezzed && root_flags & FLAGS_USE_PHYSICS == 0;
+    let physical = root_flags & FLAGS_USE_PHYSICS != 0;
+    let editable = rezzed && !physical;
+    let movement = rezzed && (!physical || target.idx == target.root_idx);
     let modify = crate::build::can_modify(world, target.idx);
     let root_move = root_flags & flags::OBJECT_MOVE != 0;
     let move_native = crate::build::can_transform(world, target.idx, target.idx != target.root_idx, crate::build::EditMode::Move);
@@ -456,8 +458,8 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         },
     );
     json!({
-        "move":edit(move_native),
-        "rotate":edit(move_native),
+        "move":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
+        "rotate":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
         "resize":edit(resize_native),
         "shape":decision(editable && modify && world.objects.get(target.idx).is_some_and(shape::supported),
             if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
@@ -1013,7 +1015,7 @@ impl Building {
     }
 
     /// The prim an edit names, as a change may touch it: the object tools'
-    /// rules, movable nonphysical root, and a fresh revision.
+    /// rules, native edit permissions, and a fresh revision.
     fn editable(
         &self,
         objects: &Objects,
@@ -1062,8 +1064,10 @@ impl Building {
             }
             _ => {}
         }
-        if root.update_flags & FLAGS_USE_PHYSICS != 0 {
-            return Err(not_allowed("this object is physical: an assistant does not edit it"));
+        if root.update_flags & FLAGS_USE_PHYSICS != 0
+            && !(matches!(authority, EditAuthority::Transform) && t.idx == t.root_idx && !args.contains_key("scale"))
+        {
+            return Err(not_allowed("physical objects support direct root movement and rotation only"));
         }
         self.check_revision(text(args, "revision")?, &t, world, now, !at_send)?;
         Ok(t)
@@ -1327,6 +1331,13 @@ impl Building {
             change = changes.join(", ")
         );
         let mut reply = json!({"object_id": t.object});
+        if world
+            .objects
+            .get(t.root_idx)
+            .is_some_and(|root| root.update_flags & FLAGS_USE_PHYSICS != 0)
+        {
+            reply["physical_motion"] = json!({"method":"native_transform","momentum":"unknown","seat":"unchanged_by_request"});
+        }
         if let Some(p) = position {
             reply["position"] = vec3(p);
         }
