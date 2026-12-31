@@ -11309,6 +11309,18 @@ impl App {
         self.alt_codes.key_pressed(code, ke.repeat)
     }
 
+    fn mcp_held_input_allowed(&self) -> bool {
+        self.in_world()
+            && !self.exit_prompt.open
+            && self.focused
+            && !self.avatar_studio.active
+            && !self.studio_transition.busy()
+            && !self.joystick.active
+            && !self.game_control.flycam
+            && self.camera.free().is_none()
+            && self.camera.flycam.is_none()
+    }
+
     fn update_move_input(&mut self, typing: bool, dt: f32) {
         let blocked = (self.avatar_studio.active && !self.viewfinder_on()) || self.studio_transition.busy();
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -11332,6 +11344,8 @@ impl App {
             axes
         };
         if blocked {
+            crate::mcp_bridge::held_input_frame(false);
+            self.assistant_held_mouse(false);
             self.input = MoveInput::default();
             return;
         }
@@ -11408,6 +11422,35 @@ impl App {
             i.turn_right |= turn < 0;
             i.up |= up > 0;
             i.down |= up < 0;
+        }
+        let manual_input = crate::mcp_bridge::navigation::manual_input(&i, self.mouse_mode == MouseMode::Steer)
+            || !self.controls_held.is_empty()
+            || self.controls_pad_yaw != 0.0
+            || self.joystick.motion.player_movement_input()
+            || self.game_control.actions.is_some_and(|a| a.control_flags != 0);
+        let mut held =
+            crate::mcp_bridge::held_input_frame(self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none());
+        // Route through the same captured/seated movement path as the keyboard.
+        use crate::mcp_bridge::held_input::Key;
+        let held_mouse = held.contains(&Key::MouseLeft)
+            && self.camera.mouselook()
+            && !crate::mcp_bridge::camera::rlva_locked(&self.world.rlva)
+            && !self.alt_cursor.free();
+        if (held.contains(&Key::MouseLeft) && !held_mouse) || (held.contains(&Key::Brake) && self.world.agent.is_sitting()) {
+            held = crate::mcp_bridge::held_input_frame(false);
+        }
+        self.assistant_held_mouse(held_mouse && !held.is_empty());
+        // A held automation key must never toggle the user's latched crouch.
+        let hold_crouch = held.contains(&Key::Down)
+            && self.settings.crouch_toggle
+            && !self.world.agent.is_sitting()
+            && !self.world.agent.flying
+            && !self.movement_runtime.state.swimming();
+        for key in held {
+            if key == Key::Down && hold_crouch {
+                continue;
+            }
+            key.apply(&mut i);
         }
         // Route only the keyboard. Controls, the joystick and mouse steering
         // still send their own movement, even when they share a held direction.
@@ -11493,6 +11536,7 @@ impl App {
             i.down,
             i.up || joystick_up,
         );
+        i.down |= hold_crouch;
         self.joystick_avatar(&mut i);
         self.game_control_keyboard(&i);
         self.game_control_avatar(&mut i);
@@ -29823,6 +29867,8 @@ impl ApplicationHandler for App {
                 self.numeric_drag.cancel();
                 self.build.reset_selection_wheel();
                 self.focused = false;
+                crate::mcp_bridge::held_input_frame(false);
+                self.assistant_held_mouse(false);
                 self.down.clear();
                 // (the release of a button held when the focus goes never comes)
                 self.alt_cursor.left_button(false);
@@ -30322,6 +30368,10 @@ impl ApplicationHandler for App {
             // indra/newview/llviewerwindow.cpp).
             if !self.focused {
                 return;
+            }
+            if self.camera.mouselook() && delta != (0.0, 0.0) {
+                crate::mcp_bridge::held_input_frame(false);
+                self.assistant_held_mouse(false);
             }
             let dy = if self.settings.invert_mouse { -delta.1 } else { delta.1 };
             self.camera_mouse_delta(delta.0 as f32, dy as f32, absolute);

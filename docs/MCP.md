@@ -244,3 +244,38 @@ For versioned property discovery, selective batch reads and changes since a revi
 Accepted automation draws a green perimeter gradient and a top-centre **MCP automation active** banner. Idle connections, viewer status and routine diagnostic polls do not keep the indicator visible. Long-running calls and script tests remain visible, including after an early operation receipt.
 
 Select **Click here to cancel** to cancel the current automation generation. Queued requests from that generation are invalidated before they can reach the viewer. Assistant-owned movement and script runs stop, camera work and other waiting calls are refused, and the viewer attempts the native cancellation of an in-flight teleport. Previously committed grid changes may still settle and their receipts remain available. The MCP listener stays connected; a genuinely new operation can be submitted after cancellation. Manual camera, movement and other ordinary input remain available.
+
+
+### Held movement and mouselook input
+
+Navigation capability version 4 adds bounded in-world control. A
+`navigation_control` action of `held_input` replaces the complete set of
+automation-owned controls for 100 to 5000 milliseconds. Supply a new
+`client_request_id` when renewing or replacing a lease.
+
+```json
+{"action":"held_input","keys":["forward","turn_left"],"duration_ms":1200,"client_request_id":"drive-1"}
+```
+
+Keys are `forward`, `back`, `turn_left`, `turn_right`, `strafe_left`,
+`strafe_right`, `up`, `down`, `brake` and `mouse_left`. An empty list
+releases the automation controls. Use `navigation_status.held_input` to
+inspect the active lease and remaining milliseconds.
+
+Controls follow the viewer's movement paths, including seated control
+capture and native permissions. Brake is available where the ordinary
+avatar brake is supported. Vehicle braking depends on the vehicle's
+own captured controls. Mouse left requires mouselook and uses the
+native script-captured or world-touch path. `mouse_delta` applies a
+relative mouselook motion of up to 500 pixels in either axis. Positive
+dx moves right, positive dy moves down, with the viewer's sensitivity.
+
+```json
+{"action":"mouse_delta","dx":50,"dy":-12,"client_request_id":"aim-1"}
+```
+
+The viewport Cancel control, manual movement or mouse buttons, loss of
+focus, login change, access revocation, and lease expiry release held
+inputs. No operating-system keyboard or mouse events are generated.
+Arbitrary viewport coordinates, right-button dragging, analog input,
+and sequence playback require further development.

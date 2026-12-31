@@ -52,6 +52,7 @@ mod gap_tests; // Folderstorm: phase 3, part 2 (inventory gaps)
 #[cfg(test)]
 mod gesture_tests;
 pub mod gestures; // Folderstorm: gestures and own posing (mcp-gestures.md)
+pub mod held_input;
 pub mod inventory_edits;
 pub mod inventory_reads;
 mod item_flags; // the flags of inventory_item (coalesced, rez overrides)
@@ -967,6 +968,15 @@ pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
 /// one is under way).
 pub fn teleport_wait() -> Option<std::time::Duration> {
     with(|rt| rt.desk.teleport_wait(Instant::now()))
+}
+
+/// Replace the current login's automation-owned movement lease.
+pub fn held_input_set(request: held_input::Request) {
+    with(|rt| rt.desk.held_input.replace(request, Instant::now()));
+}
+
+pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
+    with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
 }
 
 /// The viewport highlights accepted calls, including their asynchronous

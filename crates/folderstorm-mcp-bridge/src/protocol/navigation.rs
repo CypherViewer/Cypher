@@ -144,13 +144,17 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
         also: Some(Class::Interact),
         ..change(
             CONTROL,
-            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Verify the simulator's response with navigation_status before the next action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Requires client_request_id.",
+            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Verify the simulator's response with navigation_status before the next action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. held_input replaces the held movement keys and mouselook mouse_left for duration_ms (empty keys releases all). mouse_delta applies relative mouselook motion in pixels. Requires client_request_id.",
             || {
                 json!({
                     "type":"object", "additionalProperties":false, "required":["action"],
-                    "properties":{"action":{"type":"string","enum":["sit","stand","unsit","face","mouselook","fire"]},
+                    "properties":{"action":{"type":"string","enum":["sit","stand","unsit","face","mouselook","fire","held_input","mouse_delta"]},
                     "object_id":{"type":"string","format":"uuid","description":"Required for sit and unsit. Optional for stand. A guarded stand or unsit fails unless this is the confirmed seat prim or its root."},
                     "enabled":{"type":"boolean"},
+                    "keys":{"type":"array","uniqueItems":true,"maxItems":10,"items":{"type":"string","enum":["forward","back","turn_left","turn_right","strafe_left","strafe_right","up","down","brake","mouse_left"]}},
+                    "duration_ms":{"type":"integer","minimum":100,"maximum":5000},
+                    "dx":{"type":"number","minimum":-500,"maximum":500},
+                    "dy":{"type":"number","minimum":-500,"maximum":500},
                     "yaw_degrees":{"type":"number","minimum":-360,"maximum":360},
                     "pitch_degrees":{"type":"number","minimum":-89,"maximum":89}}
                 })

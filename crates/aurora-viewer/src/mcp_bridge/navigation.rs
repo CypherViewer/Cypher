@@ -1157,6 +1157,8 @@ pub enum Control {
     Face(f32, Option<f32>),
     Mouselook(bool),
     Fire,
+    Held(super::held_input::Request),
+    Aim(f32, f32),
     Message(Option<Uuid>, String),
     Permission {
         id: u64,
@@ -1281,6 +1283,24 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
                 known(args, &["action", "enabled"])?;
                 Control::Mouselook(args["enabled"].as_bool().ok_or_else(|| invalid("expected enabled boolean"))?)
             }
+            Some("held_input") => {
+                known(args, &["action", "keys", "duration_ms"])?;
+                Control::Held(super::held_input::Request::parse(args)?)
+            }
+            Some("mouse_delta") => {
+                known(args, &["action", "dx", "dy"])?;
+                let delta = |key: &str| {
+                    args[key]
+                        .as_f64()
+                        .filter(|v| (-500.0..=500.0).contains(v))
+                        .map(|v| v as f32)
+                        .ok_or_else(|| invalid(format!("invalid {key}")))
+                };
+                if !cx.nav.native.mouselook {
+                    return Err(not_allowed("relative mouse input requires mouselook"));
+                }
+                Control::Aim(delta("dx")?, delta("dy")?)
+            }
             Some("fire") => {
                 known(args, &["action"])?;
                 if !cx.nav.native.mouselook || !world.script_controls.left_button_grabbed(true) {
@@ -1291,7 +1311,9 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             _ => return Err(invalid("unknown navigation action")),
         },
     };
-    if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire) && super::camera::rlva_locked(&world.rlva) {
+    if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire | Control::Aim(..))
+        && super::camera::rlva_locked(&world.rlva)
+    {
         return Err(not_allowed("camera restricted"));
     }
     let summary = match &action {

@@ -222,6 +222,7 @@ pub struct Desk {
     /// Folderstorm: the assistant's move or teleport under way (phase 3,
     /// part 4).
     nav: Navigator,
+    pub(super) held_input: super::held_input::Lease,
     /// Folderstorm: this login's content snapshots, reads and saves.
     content: Content,
     /// Folderstorm: this login's object snapshots, listings and watches.
@@ -499,7 +500,10 @@ impl Desk {
         }
         if call.tool == nav_tools::STATUS {
             let ours = self.nav.moving_tool().is_some();
-            let result = navigation::status(cx, &self.nav, ours, now);
+            let result = navigation::status(cx, &self.nav, ours, now).map(|mut value| {
+                value["held_input"] = self.held_input.status(now);
+                value
+            });
             return call.answer(result);
         }
         if call.tool == "wait_for_bake" {
@@ -1081,6 +1085,9 @@ impl Desk {
     /// waiting (question, change not sent, bake wait) is refused with
     /// `session_changed`. Changes already sent wait for their answer.
     pub fn set_login(&mut self, generation: u64, session: Option<String>) {
+        if self.session != session {
+            self.held_input.clear();
+        }
         self.session = session;
         if generation == self.login {
             return;
@@ -1090,6 +1097,7 @@ impl Desk {
         self.refuse_waiting(&refusal);
         // Folderstorm: a move or teleport under way belonged to the old login
         self.nav.login_changed(Instant::now());
+        self.held_input.clear();
         // Folderstorm: the old login's receipts and plans go (Activity
         // lines stay)
         self.plans = Plans::default();
@@ -1142,7 +1150,7 @@ impl Desk {
     }
 
     pub fn automation_in_progress(&self) -> bool {
-        self.nav.automation_in_progress() || self.testing.automation_in_progress()
+        self.nav.automation_in_progress() || self.testing.automation_in_progress() || self.held_input.active(Instant::now())
     }
 
     fn end_activity(&mut self, refusal: ToolError) {
@@ -1603,6 +1611,11 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn held_input_frame(&mut self, allowed: bool, now: Instant) -> Vec<super::held_input::Key> {
+        let allowed = allowed && self.session.is_some() && decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse;
+        self.held_input.frame(allowed, now)
+    }
+
     pub fn navigate(&mut self, frame: &navigation::Frame, now: Instant) -> Vec<navigation::Act> {
         if let Some(tool) = self.nav.moving_tool()
             && decision(&self.permissions, tool) == Decision::Refuse
