@@ -346,6 +346,7 @@ pub struct Delta {
     pub revision: String,
     pub sampled_at_unix_ms: u64,
     pub fields: BTreeMap<String, Option<Observation>>,
+    #[serde(deserialize_with = "crate::object_properties::deserialize_face_map")]
     pub faces: BTreeMap<u8, Option<BTreeMap<String, Observation>>>,
 }
 
