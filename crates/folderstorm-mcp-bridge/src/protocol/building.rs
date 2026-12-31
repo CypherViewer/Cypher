@@ -343,13 +343,13 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     read(
         OBJECT_INSPECT,
-        "Read a bounded batch of owned, modifiable objects with a field mask, optional per-prim face selection and previous inspection revision. Does not change selection or objects. Missing or refused values are represented explicitly.",
+        "Read a bounded batch of personally owned objects or objects with effective native Move or Modify with a field mask, optional per-prim face selection and previous inspection revision. Does not change selection or objects. Missing or refused values are represented explicitly.",
         inspect_schema,
         GET_WAIT,
     ),
     read(
         OBJECT_GET,
-        "Read one personally owned prim or a prim for which the simulator grants effective Move or Modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
+        "Read one personally owned prim or a prim for which the simulator grants effective Move or Modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns effective rights and action eligibility, plus a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
         object_get_schema,
         GET_WAIT,
     ),

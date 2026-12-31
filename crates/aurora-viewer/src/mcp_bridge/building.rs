@@ -258,14 +258,22 @@ fn pbr(world: &World, idx: usize, face: u8) -> Option<Uuid> {
 
 /// What a read showed of the root `idx`, as a fingerprint: position,
 /// rotation, scale, flags, linked prims, faces, PBR materials.
-pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
+/// Active group and role powers are local authorization context, kept
+/// separate from the object's motion fingerprint for snapshot invalidation.
+fn group_permissions_stamp(world: &World) -> u64 {
     let mut h = DefaultHasher::new();
-    // A role or active-group change can revoke a grant before the next
-    // object update arrives. Never use an earlier revision across it.
     world.groups.active.hash(&mut h);
     for membership in &world.groups.groups {
         (membership.id, membership.powers).hash(&mut h);
     }
+    h.finish()
+}
+
+pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
+    let mut h = DefaultHasher::new();
+    // A role or active-group change can revoke a grant before the next
+    // object update arrives. Never use an earlier revision across it.
+    group_permissions_stamp(world).hash(&mut h);
     if let Some(o) = world.objects.get(idx) {
         for v in [o.position.to_array(), o.scale.to_array()] {
             v.iter().for_each(|c| c.to_bits().hash(&mut h));

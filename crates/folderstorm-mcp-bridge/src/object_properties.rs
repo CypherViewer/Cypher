@@ -63,6 +63,8 @@ pub enum ValueKind {
     QuatXyzw,
     Rgba,
     Rights,
+    EffectiveRights,
+    ActionDecisions,
     Enum,
 }
 
@@ -213,6 +215,24 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Object update flag; does not authorize asset export."
+    ),
+    field!(
+        "permissions.effective",
+        EffectiveRights,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Root's simulator-provided per-agent rights, distinct from owner and creator permission masks."
+    ),
+    field!(
+        "permissions.actions",
+        ActionDecisions,
+        "",
+        Calculated,
+        false,
+        None,
+        "MCP action eligibility and reason; each planner rechecks the actual action before sending."
     ),
     field!(
         "permissions.base",

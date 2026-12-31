@@ -26,7 +26,37 @@ struct Request {
     deadline: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AuthorityStamp {
+    root: Uuid,
+    owner: Uuid,
+    region: u64,
+    flags: u32,
+    group_context: u64,
+}
+
+fn authority(world: &World, object: Uuid, group_context: u64) -> Option<AuthorityStamp> {
+    let idx = world.objects.index_of_uuid(&object)?;
+    let root = world.objects.get(crate::build::root_of(world, idx))?;
+    const PERMISSION_FLAGS: u32 = flags::OBJECT_YOU_OWNER
+        | flags::OBJECT_GROUP_OWNED
+        | flags::OBJECT_MOVE
+        | flags::OBJECT_MODIFY
+        | flags::OBJECT_COPY
+        | flags::OBJECT_TRANSFER;
+    Some(AuthorityStamp {
+        root: root.full_id,
+        owner: root.owner_id,
+        region: root.key.region,
+        flags: root.update_flags & PERMISSION_FLAGS,
+        group_context,
+    })
+}
+
 struct Saved {
+    object: Uuid,
+    authority: AuthorityStamp,
+    properties: Option<PermissionStamp>,
     fields: Vec<String>,
     faces: Vec<u8>,
     snapshot: Snapshot,
@@ -138,6 +168,8 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
         "flags.temporary" => "temporary",
         "permissions.may_move" => "may_move",
         "permissions.may_copy" => "may_copy",
+        "permissions.effective" => "effective_rights",
+        "permissions.actions" => "action_permissions",
         "permissions.base" => "base",
         "permissions.owner" => "owner",
         "permissions.next_owner" => "next_owner",
@@ -147,6 +179,11 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
         path if spec.face => path.strip_prefix("face.").unwrap_or(path),
         _ => return Observation::unavailable(Availability::Unsupported),
     };
+    if matches!(spec.path, "permissions.base" | "permissions.owner" | "permissions.next_owner")
+        && legacy["effective_rights"]["personal_owner"] == false
+    {
+        return Observation::unavailable(Availability::PermissionDenied);
+    }
     let freshness = if refreshed
         && matches!(
             spec.path,
@@ -314,9 +351,21 @@ impl Building {
     }
 
     pub(super) fn tick_inspection(&mut self, objects: &mut Objects, world: &World, scene: &super::super::objects::Scene, now: Instant) {
-        self.inspection
-            .history
-            .retain(|saved| now.saturating_duration_since(saved.time) < Duration::from_secs(REVISION_SECONDS));
+        if self.inspection.history.is_empty() && self.inspection.pending.is_empty() {
+            return;
+        }
+        // One group fingerprint per active frame. Drop history as soon as
+        // the object changes ownership or its observed effective grant is
+        // revoked, even if the grant returns before the next MCP read.
+        let groups = group_permissions_stamp(world);
+        self.inspection.history.retain(|saved| {
+            now.saturating_duration_since(saved.time) < Duration::from_secs(REVISION_SECONDS)
+                && world.main_region == Some(saved.authority.region)
+                && authority(world, saved.object, groups) == Some(saved.authority)
+                && objects
+                    .permissions(saved.object)
+                    .is_none_or(|p| saved.properties.is_none_or(|prior| prior == PermissionStamp::from_props(p)))
+        });
         for mut request in std::mem::take(&mut self.inspection.pending) {
             if world.main_region != Some(request.region) {
                 request
@@ -354,9 +403,7 @@ impl Building {
                 let target = match state {
                     TargetState::Ready(target) => target,
                     TargetState::Refused(e) => {
-                        self.inspection
-                            .history
-                            .retain(|s| s.snapshot.object_id != selection.object.to_string());
+                        self.inspection.history.retain(|s| s.object != selection.object);
                         let availability = if matches!(e.code, ErrorCode::NotAllowed | ErrorCode::PermissionDenied) {
                             "permission_denied"
                         } else {
@@ -383,9 +430,7 @@ impl Building {
                 });
                 match result {
                     Err(e) => {
-                        self.inspection
-                            .history
-                            .retain(|s| s.snapshot.object_id != selection.object.to_string());
+                        self.inspection.history.retain(|s| s.object != selection.object);
                         let availability = if matches!(e.code, ErrorCode::NotAllowed | ErrorCode::PermissionDenied) {
                             "permission_denied"
                         } else {
@@ -411,15 +456,20 @@ impl Building {
                                 row["delta_status"] = json!("stale");
                             }
                         }
-                        if self.inspection.history.len() >= HISTORY_MAX {
-                            self.inspection.history.pop_front();
+                        if let Some(stamp) = authority(world, selection.object, groups) {
+                            if self.inspection.history.len() >= HISTORY_MAX {
+                                self.inspection.history.pop_front();
+                            }
+                            self.inspection.history.push_back(Saved {
+                                object: selection.object,
+                                authority: stamp,
+                                properties: objects.permissions(selection.object).map(PermissionStamp::from_props),
+                                fields: request.fields.clone(),
+                                faces: selection.faces,
+                                snapshot,
+                                time: now,
+                            });
                         }
-                        self.inspection.history.push_back(Saved {
-                            fields: request.fields.clone(),
-                            faces: selection.faces,
-                            snapshot,
-                            time: now,
-                        });
                         rows.push(row);
                     }
                 }

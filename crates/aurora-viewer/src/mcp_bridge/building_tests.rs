@@ -1623,3 +1623,83 @@ fn inspection_and_recording_fixture_agree_on_linkset_frames_and_units() {
     serve(&mut desk, &world, DEMO_AGENT, now);
     assert_eq!(answered(&answer).expect("stale response")["targets"][0]["delta_status"], "stale");
 }
+
+#[test]
+fn selective_inspection_redacts_owner_masks_and_expires_history_on_revocation() {
+    use crate::ui::context::flags::*;
+    let now = Instant::now();
+    let mut world = plaza();
+    let target = object_mut(&mut world);
+    target.update_flags = OBJECT_ANY_OWNER | OBJECT_MOVE | OBJECT_MODIFY;
+    target.owner_id = STRANGER;
+    let mut desk = desk_with(allow_all());
+    let fields = json!([
+        "permissions.effective",
+        "permissions.actions",
+        "permissions.owner",
+        "transform.position"
+    ]);
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box()}],"fields":fields,"refresh":true}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, STRANGER, now);
+    let row = answered(&answer).expect("delegated inspection");
+    let sample = &row["targets"][0]["snapshot"];
+    assert_eq!(sample["fields"]["permissions.effective"]["value"]["modify"], true);
+    assert_eq!(sample["fields"]["permissions.actions"]["value"]["surface"]["eligible"], true);
+    assert_eq!(sample["fields"]["permissions.owner"]["availability"], "permission_denied");
+    assert!(sample["fields"]["permissions.owner"].get("value").is_none());
+    let revision = &sample["revision"];
+    object_mut(&mut world).update_flags &= !(OBJECT_MOVE | OBJECT_MODIFY);
+    desk.tick_reads(&world, now);
+    object_mut(&mut world).update_flags |= OBJECT_MOVE | OBJECT_MODIFY;
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box(),"since_revision":revision}],"fields":fields}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    let row = answered(&answer).expect("re-authorized inspection");
+    assert_eq!(row["targets"][0]["delta_status"], "stale");
+}
+
+#[test]
+fn delegated_modify_does_not_grant_restricted_texture_permissions() {
+    use crate::ui::context::flags::*;
+    let now = Instant::now();
+    for case in 0..4 {
+        let mut world = plaza();
+        let target = object_mut(&mut world);
+        target.owner_id = STRANGER;
+        target.update_flags = OBJECT_ANY_OWNER | OBJECT_MODIFY;
+        let mut desk = desk_with(allow_all());
+        let rev = revision(&mut desk, &world, now);
+        let parent = world.inventory.items[&TEXTURE].parent;
+        let item = world.inventory.items.get_mut(&TEXTURE).expect("texture");
+        match case {
+            0 => item.owner_mask &= !actions::TRANSFER,
+            1 => {
+                item.owner = STRANGER;
+                item.owner_mask = actions::FULL;
+            }
+            2 => {
+                item.group_owned = true;
+                item.everyone_mask = actions::FULL;
+            }
+            3 => {
+                item.everyone_mask = actions::FULL;
+                world.inventory.folders.get_mut(&parent).expect("folder").library = true;
+            }
+            _ => unreachable!(),
+        }
+        let (edit, answer) = call(
+            SURFACE,
+            json!({"object_id":the_box(),"revision":rev,"face":0,"texture_item":TEXTURE,"client_request_id":"restricted-texture"}),
+        );
+        desk.take(edit, &ctx(&world), now);
+        let err = answered(&answer).expect_err("restricted asset must be refused");
+        assert_eq!(err.code, ErrorCode::NotAllowed);
+        assert!(run(&mut desk, &world, now).is_none());
+    }
+}
