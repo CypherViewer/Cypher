@@ -304,6 +304,13 @@ pub enum CameraMode {
         inherit_rotation: bool,
         horizon_lock: bool,
     },
+    AvatarTracked {
+        avatar_id: String,
+        camera_offset: [f32; 3],
+        focus_offset: [f32; 3],
+        inherit_rotation: bool,
+        horizon_lock: bool,
+    },
     FixedGlobal {
         position: [f64; 3],
         focus: [f64; 3],
@@ -338,6 +345,18 @@ impl CameraMode {
             Self::Tracked { object_id, .. } | Self::Mounted { object_id, .. } | Self::Orbit { object_id, .. } => Some(object_id),
             _ => None,
         }
+    }
+
+    pub fn avatar_id(&self) -> Option<&str> {
+        if let Self::AvatarTracked { avatar_id, .. } = self {
+            Some(avatar_id)
+        } else {
+            None
+        }
+    }
+
+    pub fn has_target(&self) -> bool {
+        self.target_id().is_some() || self.avatar_id().is_some()
     }
 
     pub fn region_local(&self) -> bool {
@@ -376,6 +395,17 @@ pub struct CameraConfig {
     pub width: u32,
     pub height: u32,
     pub fov_degrees: f32,
+    #[serde(default = "default_near_clip", skip_serializing_if = "is_default_near_clip")]
+    pub near_clip_m: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking_smoothing_ms: Option<u64>,
+}
+
+fn default_near_clip() -> f32 {
+    0.05
+}
+fn is_default_near_clip(value: &f32) -> bool {
+    *value == default_near_clip()
 }
 
 fn default_jpeg_quality() -> u8 {
@@ -401,6 +431,17 @@ impl CameraMode {
                 focus_offset,
                 ..
             } => finite(camera_offset) && finite(focus_offset) && camera_offset != focus_offset,
+            CameraMode::AvatarTracked {
+                avatar_id,
+                camera_offset,
+                focus_offset,
+                ..
+            } => {
+                uuid::Uuid::parse_str(avatar_id).is_ok_and(|id| !id.is_nil())
+                    && finite(camera_offset)
+                    && finite(focus_offset)
+                    && camera_offset != focus_offset
+            }
             CameraMode::Mounted {
                 camera_offset,
                 rotation_offset,
@@ -458,7 +499,7 @@ impl CameraConfig {
                 CameraTargetLoss::Gap => true,
                 CameraTargetLoss::HoldLastPose { max_age_ms } => {
                     (1..=5000).contains(&max_age_ms)
-                        && (self.view.target_id().is_some() || self.secondary_view.as_ref().is_some_and(|view| view.target_id().is_some()))
+                        && (self.view.has_target() || self.secondary_view.as_ref().is_some_and(CameraMode::has_target))
                 }
             }
             && (40..=90).contains(&self.jpeg_quality)
@@ -466,6 +507,10 @@ impl CameraConfig {
             && (128..=MAX_CAMERA_EDGE).contains(&self.width)
             && (128..=MAX_CAMERA_EDGE).contains(&self.height)
             && (5.0..=120.0).contains(&self.fov_degrees)
+            && (0.02..=2.0).contains(&self.near_clip_m)
+            && self.tracking_smoothing_ms.is_none_or(|ms| {
+                (50..=5000).contains(&ms) && (self.view.has_target() || self.secondary_view.as_ref().is_some_and(CameraMode::has_target))
+            })
             && duration_ms.saturating_mul(u64::from(self.hz)).div_ceil(1000) <= MAX_CAMERA_FRAMES
     }
 }
@@ -478,7 +523,11 @@ pub struct CameraPose {
     pub up: [f32; 3],
     pub fov_degrees: f32,
     pub target_object_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_avatar_id: Option<String>,
     pub target_full_update_serial: Option<u64>,
+    #[serde(default = "default_near_clip")]
+    pub near_clip_m: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1357,6 +1406,39 @@ mod tests {
         assert_eq!(stats["b"].slot_drops, 1);
         assert_eq!(stats["b"].cpu_budget_drops, 1);
         assert_eq!(stats["b"].queue_drops, 1);
+    }
+
+    #[test]
+    fn avatar_camera_projection_smoothing_and_unsupported_passes_are_bounded() {
+        let base = json!({"view":{"mode":"avatar_tracked","avatar_id":uuid::Uuid::from_u128(10),"camera_offset":[-3,0,1],"focus_offset":[0,0,0],"inherit_rotation":true,"horizon_lock":true},"hz":1,"width":128,"height":128,"fov_degrees":45,"near_clip_m":0.25,"tracking_smoothing_ms":150,"target_loss":{"mode":"hold_last_pose","max_age_ms":2000}});
+        let valid: CameraConfig = serde_json::from_value(base.clone()).expect("avatar camera");
+        assert!(valid.validate(1000, &[]));
+        assert_eq!(valid.near_clip_m, 0.25);
+        for (name, value) in [
+            ("near_clip_m", json!(0.0)),
+            ("near_clip_m", json!(2.1)),
+            ("tracking_smoothing_ms", json!(49)),
+            ("tracking_smoothing_ms", json!(5001)),
+        ] {
+            let mut invalid = base.clone();
+            invalid[name] = value;
+            assert!(!serde_json::from_value::<CameraConfig>(invalid).unwrap().validate(1000, &[]));
+        }
+        let mut invalid = base.clone();
+        invalid["view"]["avatar_id"] = json!(uuid::Uuid::nil());
+        assert!(!serde_json::from_value::<CameraConfig>(invalid).unwrap().validate(1000, &[]));
+        for (name, value) in [
+            ("passes", json!(["depth"])),
+            ("passes", json!(["normals"])),
+            ("passes", json!(["object_id"])),
+            ("include_hud", json!(true)),
+            ("include_ui", json!(true)),
+            ("depth_of_field", json!(true)),
+        ] {
+            let mut unsupported = base.clone();
+            unsupported[name] = value;
+            assert!(serde_json::from_value::<CameraConfig>(unsupported).is_err(), "{name}");
+        }
     }
 
     #[test]

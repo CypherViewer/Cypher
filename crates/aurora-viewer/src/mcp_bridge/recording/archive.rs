@@ -74,6 +74,8 @@ struct PortablePose {
     focus: [f32; 3],
     up: [f32; 3],
     fov_degrees: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    near_clip_m: Option<f32>,
 }
 fn default_view_index() -> u8 {
     1
@@ -105,7 +107,8 @@ impl PortableCameraPage {
             prior = frame.sequence;
             if let Some(pose) = &frame.pose
                 && (!pose.position.iter().chain(&pose.focus).chain(&pose.up).all(|v| v.is_finite())
-                    || !(5.0..=120.0).contains(&pose.fov_degrees))
+                    || !(5.0..=120.0).contains(&pose.fov_degrees)
+                    || pose.near_clip_m.is_some_and(|near| !(0.02..=2.0).contains(&near)))
             {
                 return Err(invalid("invalid camera pose"));
             }

@@ -46,6 +46,7 @@ pub(super) struct Track {
     busy_drops: u64,
     fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
     last_resolved: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
+    smoothed: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
     frames: Vec<CameraFrame>,
     frame_ordinals: Vec<u64>,
     accepted_frames: u64,
@@ -66,6 +67,27 @@ fn allowed(world: &World) -> bool {
 pub(super) fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
     if !allowed(world) {
         return Err(err(ErrorCode::PermissionDenied, "camera capture is restricted"));
+    }
+    if let Some(id) = mode.avatar_id() {
+        let id = Uuid::parse_str(id).map_err(|_| invalid("avatar target must be a UUID"))?;
+        if id != world.agent_id {
+            if !super::super::distribution::resident_visible(world, id) || world.is_local_copy(&id) {
+                return Err(err(ErrorCode::PermissionDenied, "avatar target is restricted"));
+            }
+            let loaded = world
+                .objects
+                .index_of_uuid(&id)
+                .and_then(|idx| world.objects.get(idx))
+                .is_some_and(|avatar| avatar.is_avatar() && Some(avatar.key.region) == world.main_region && avatar.full_update_serial > 0);
+            if !loaded {
+                return Err(err(ErrorCode::NotFound, "avatar target is not loaded in this region"));
+            }
+            if avatar_pose(world, id, world.main_region.unwrap_or_default())
+                .is_some_and(|(position, _, _)| position.distance(world.agent.position) > 64.0)
+            {
+                return Err(err(ErrorCode::NotAllowed, "avatar target is out of capture reach"));
+            }
+        }
     }
     if let Some(object_id) = mode.target_id() {
         let track = folderstorm_mcp_bridge::recording::TrackConfig {
@@ -102,11 +124,32 @@ fn target_pose(world: &World, object_id: &str, region: u64) -> Option<(Vec3, Qua
         .then_some((position, rotation, id.to_string(), object.full_update_serial))
 }
 
+fn avatar_pose(world: &World, id: Uuid, region: u64) -> Option<(Vec3, Quat, Option<u64>)> {
+    if id == world.agent_id {
+        let position = world.agent.position;
+        let rotation = world.agent.body_rotation();
+        return (position.is_finite() && rotation.is_normalized()).then_some((position, rotation, None));
+    }
+    let object = world.objects.index_of_uuid(&id).and_then(|idx| world.objects.get(idx))?;
+    if !object.is_avatar() || object.key.region != region || object.full_update_serial == 0 {
+        return None;
+    }
+    let position = crate::world::radar::native_position(world, object)?;
+    let rotation = if object.parent_id == 0 {
+        object.rotation
+    } else {
+        let parent = world.objects.parent_of(object)?;
+        crate::build::replace::region_transform(world, parent)?.1 * object.rotation
+    };
+    (position.is_finite() && rotation.is_normalized()).then_some((position, rotation, Some(object.full_update_serial)))
+}
+
 fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8) -> Option<CameraPose> {
     let region = world.main_region?;
     let orientation = |value: &[f32; 4]| Quat::from_array(*value).normalize();
     let positioned = |eye: Vec3, rotation: Quat| (eye, eye + rotation * Vec3::X, rotation * Vec3::Z, None, None);
-    let (eye, focus, up, target, serial) = match config.view_at(view_index)? {
+    let mode = config.view_at(view_index)?;
+    let (eye, focus, up, target, serial) = match mode {
         CameraMode::Fixed { position, focus } => (Vec3::from_array(*position), Vec3::from_array(*focus), Vec3::Z, None, None),
         CameraMode::FixedGlobal { position, focus } => {
             let origin = [(region >> 32) as f64, (region & 0xffff_ffff) as f64, 0.0];
@@ -130,6 +173,24 @@ fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8
                 up,
                 Some(id),
                 Some(serial),
+            )
+        }
+        CameraMode::AvatarTracked {
+            avatar_id,
+            camera_offset,
+            focus_offset,
+            inherit_rotation,
+            horizon_lock,
+        } => {
+            let (position, rotation, serial) = avatar_pose(world, Uuid::parse_str(avatar_id).ok()?, region)?;
+            let frame = if *inherit_rotation { rotation } else { Quat::IDENTITY };
+            let up = if *horizon_lock { Vec3::Z } else { frame * Vec3::Z };
+            (
+                position + frame * Vec3::from_array(*camera_offset),
+                position + frame * Vec3::from_array(*focus_offset),
+                up,
+                None,
+                serial,
             )
         }
         CameraMode::Mounted {
@@ -192,7 +253,33 @@ fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8
         up: up.to_array(),
         fov_degrees: config.fov_degrees,
         target_object_id: target,
+        target_avatar_id: mode.avatar_id().map(str::to_owned),
         target_full_update_serial: serial,
+        near_clip_m: config.near_clip_m,
+    })
+}
+
+fn smoothed_pose(previous: &CameraPose, current: &CameraPose, elapsed_us: u64, time_constant_ms: u64, avatar: Vec3) -> Option<CameraPose> {
+    let alpha = 1.0 - (-(elapsed_us as f64) / (time_constant_ms as f64 * 1000.0)).exp() as f32;
+    let eye = Vec3::from_array(previous.position).lerp(Vec3::from_array(current.position), alpha);
+    let focus = Vec3::from_array(previous.focus).lerp(Vec3::from_array(current.focus), alpha);
+    let up = Vec3::from_array(previous.up)
+        .lerp(Vec3::from_array(current.up), alpha)
+        .try_normalize()?;
+    let forward = (focus - eye).try_normalize()?;
+    if !eye.is_finite()
+        || !focus.is_finite()
+        || eye.distance(avatar) > 64.0
+        || focus.distance(avatar) > 64.0
+        || forward.cross(up).length_squared() < 1e-4
+    {
+        return None;
+    }
+    Some(CameraPose {
+        position: eye.to_array(),
+        focus: focus.to_array(),
+        up: up.to_array(),
+        ..current.clone()
     })
 }
 
@@ -208,22 +295,39 @@ impl Track {
         authorized: bool,
     ) -> Result<ResolvedPose, &'static str> {
         let view = config.view_at(view_index).ok_or("invalid_camera_view")?;
-        let last = &mut self.last_resolved[usize::from(view_index - 1)];
+        let slot = usize::from(view_index - 1);
+        let last = &mut self.last_resolved[slot];
+        let smooth = &mut self.smoothed[slot];
         if !authorized {
             *last = None;
+            *smooth = None;
             return Err("target_unavailable_or_restricted");
         }
-        if let Some(pose) = resolve(world, config, elapsed, view_index) {
-            if view.target_id().is_some() && matches!(config.target_loss, CameraTargetLoss::HoldLastPose { .. }) {
+        if let Some(mut pose) = resolve(world, config, elapsed, view_index) {
+            if let Some(ms) = config.tracking_smoothing_ms.filter(|_| view.has_target()) {
+                if let Some((previous_at, previous)) = smooth.as_ref().filter(|(_, previous)| {
+                    previous.region_handle == pose.region_handle
+                        && previous.target_object_id == pose.target_object_id
+                        && previous.target_avatar_id == pose.target_avatar_id
+                }) {
+                    if let Some(filtered) = smoothed_pose(previous, &pose, elapsed.saturating_sub(*previous_at), ms, world.agent.position) {
+                        pose = filtered;
+                    }
+                }
+                *smooth = Some((elapsed, pose.clone()));
+            }
+            if view.has_target() && matches!(config.target_loss, CameraTargetLoss::HoldLastPose { .. }) {
                 *last = Some((elapsed, pose.clone()));
             }
             return Ok(pose.into());
         }
+        *smooth = None;
         if let CameraTargetLoss::HoldLastPose { max_age_ms } = config.target_loss
             && let Some((valid_at, pose)) = last
             && elapsed.saturating_sub(*valid_at) <= max_age_ms * 1000
             && Some(pose.region_handle) == world.main_region
             && pose.target_object_id.as_deref() == view.target_id()
+            && pose.target_avatar_id.as_deref() == view.avatar_id()
             && Vec3::from_array(pose.position).distance(world.agent.position) <= 64.0
             && Vec3::from_array(pose.focus).distance(world.agent.position) <= 64.0
         {
@@ -442,7 +546,7 @@ impl Track {
             let pose = frame
                 .pose
                 .as_ref()
-                .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees}));
+                .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees,"near_clip_m":p.near_clip_m}));
             let mut row = json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason});
             if let Some(held_from) = frame.held_from_us {
                 row["held_from_us"] = json!(held_from);
@@ -487,7 +591,9 @@ impl Recordings {
                         .view_at(pending.frame.view_index)
                         .is_some_and(|view| target_access(objects, world, view, now).is_ok());
                 if !access {
-                    run.camera.last_resolved[usize::from(pending.frame.view_index - 1)] = None;
+                    let slot = usize::from(pending.frame.view_index - 1);
+                    run.camera.last_resolved[slot] = None;
+                    run.camera.smoothed[slot] = None;
                 }
                 run.camera.poll(&run.writer, age, access);
             }
@@ -500,6 +606,7 @@ impl Recordings {
             };
             if !permit {
                 run.camera.last_resolved.fill(None);
+                run.camera.smoothed.fill(None);
                 continue;
             }
             let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
@@ -653,6 +760,8 @@ mod tests {
             width: 128,
             height: 128,
             fov_degrees: 45.0,
+            near_clip_m: 0.05,
+            tracking_smoothing_ms: None,
         };
         let pose = resolve(&world, &config, 0, 1).expect("resolved track");
         assert!(Vec3::from_array(pose.position).abs_diff_eq(Vec3::new(8.0, 5.0, 21.0), 1e-4));
@@ -662,6 +771,40 @@ mod tests {
             *object_id = Uuid::nil().to_string();
         }
         assert!(resolve(&world, &config, 0, 1).is_none());
+    }
+
+    #[test]
+    fn own_avatar_tracking_smoothing_and_projection_use_independent_pose() {
+        let mut world = crate::mcp_bridge::building_tests::plaza();
+        let mut objects = Objects::default();
+        let now = Instant::now();
+        let own = world.agent_id;
+        let config: CameraConfig = serde_json::from_value(json!({"view":{"mode":"avatar_tracked","avatar_id":own,"camera_offset":[-3,0,1],"focus_offset":[0,0,0],"inherit_rotation":false,"horizon_lock":true},"hz":1,"width":128,"height":128,"fov_degrees":60,"near_clip_m":0.3,"tracking_smoothing_ms":1000,"target_loss":{"mode":"hold_last_pose","max_age_ms":2000}})).expect("avatar track");
+        assert!(target_access(&mut objects, &world, &config.view, now).is_ok());
+        let before = world.agent.position;
+        let mut track = Track::default();
+        let first = track.pose_at(&world, &config, 0, 1, true).expect("initial avatar pose").pose;
+        assert_eq!(first.target_avatar_id.as_deref(), Some(own.to_string().as_str()));
+        assert!(first.target_object_id.is_none());
+        assert!(first.target_full_update_serial.is_none());
+        assert_eq!(first.near_clip_m, 0.3);
+        assert_eq!(Vec3::from_array(first.position), before + Vec3::new(-3.0, 0.0, 1.0));
+        world.agent.position += Vec3::X * 4.0;
+        let second = track.pose_at(&world, &config, 1_000_000, 1, true).expect("smoothed pose").pose;
+        let delta = second.position[0] - first.position[0];
+        assert!((delta - 4.0 * (1.0 - (-1.0_f32).exp())).abs() < 1e-4);
+        assert_eq!(world.agent.position, before + Vec3::X * 4.0);
+        assert!(track.pose_at(&world, &config, 1_100_000, 1, false).is_err());
+        let acquired = track.pose_at(&world, &config, 1_200_000, 1, true).expect("fresh after denial").pose;
+        assert_eq!(
+            Vec3::from_array(acquired.position),
+            world.agent.position + Vec3::new(-3.0, 0.0, 1.0)
+        );
+        let mut nonexistent = config.view.clone();
+        if let CameraMode::AvatarTracked { avatar_id, .. } = &mut nonexistent {
+            *avatar_id = Uuid::from_u128(0x123456).to_string();
+        }
+        assert!(target_access(&mut objects, &world, &nonexistent, now).is_err());
     }
 
     #[test]
@@ -763,6 +906,8 @@ mod tests {
             width: 128,
             height: 128,
             fov_degrees: 45.0,
+            near_clip_m: 0.05,
+            tracking_smoothing_ms: None,
         };
         assert!(config.validate(2000, &[]));
         assert!(!config.validate(500, &[]));
@@ -815,6 +960,8 @@ mod tests {
             width: 128,
             height: 128,
             fov_degrees: 45.0,
+            near_clip_m: 0.05,
+            tracking_smoothing_ms: None,
         };
         let config = serde_json::from_value(json!({
             "duration_ms":3000,
@@ -846,7 +993,9 @@ mod tests {
             up: [0.0, 0.0, 1.0],
             fov_degrees: 45.0,
             target_object_id: None,
+            target_avatar_id: None,
             target_full_update_serial: None,
+            near_clip_m: 0.05,
         };
         let mut track = Track::default();
         let initial = track.begin(&camera, &writer, 0, Ok(pose.clone().into())).expect("first frame");
