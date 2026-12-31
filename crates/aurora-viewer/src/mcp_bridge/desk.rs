@@ -590,6 +590,20 @@ impl Desk {
             return call.answer(result);
         }
         // Folderstorm: the building tools' reads (mcp-building.md)
+        if call.tool == build_tool::PROPERTY_CATALOGUE {
+            if call.arguments.as_object().is_none_or(|args| !args.is_empty()) {
+                return call.answer(Err(ToolError::new(
+                    ErrorCode::InvalidArguments,
+                    "property catalogue takes no arguments",
+                )));
+            }
+            use folderstorm_mcp_bridge::object_properties::{FIELDS, VERSION};
+            return call.answer(Ok(json!({"schema_version":VERSION,"fields":FIELDS})));
+        }
+        if call.tool == build_tool::OBJECT_INSPECT {
+            self.building.start_inspection(call, &mut self.objects, cx, now);
+            return;
+        }
         if call.tool == build_tool::OBJECT_GET {
             self.building.start_get(call, &mut self.objects, cx, now);
             return;

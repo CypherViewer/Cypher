@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const OBJECT_GET: &str = "build_object_get";
+pub const PROPERTY_CATALOGUE: &str = "build_property_catalogue";
+pub const OBJECT_INSPECT: &str = "build_object_inspect";
 pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
@@ -49,7 +51,7 @@ pub fn handles(tool: &str) -> bool {
 
 /// Whether `tool` is one of this group's changes.
 pub fn is_change(tool: &str) -> bool {
-    handles(tool) && tool != OBJECT_GET && tool != PERMISSIONS_GET
+    handles(tool) && !matches!(tool, OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT)
 }
 
 /// Every change of this group needs its `client_request_id`: a rez cannot
@@ -123,6 +125,30 @@ fn scale() -> Value {
         SCALE_MAX as f64,
         "Size [x, y, z] in metres, within the region's prim limits (64 m at most).",
     )
+}
+
+fn catalogue_schema() -> Value {
+    json!({"type":"object","properties":{},"additionalProperties":false})
+}
+
+fn inspect_schema() -> Value {
+    use crate::object_properties::{MAX_FIELDS, MAX_TARGETS, VERSION};
+    json!({
+        "type":"object",
+        "properties":{
+            "targets":{"type":"array","minItems":1,"maxItems":MAX_TARGETS,"items":{
+                "type":"object","properties":{
+                    "object_id":id(OBJECT_ID),
+                    "faces":{"type":"array","maxItems":FACES_MAX,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":FACES_MAX-1}},
+                    "since_revision":id("Previous inspection revision for this same object and field mask.")
+                },"required":["object_id"],"additionalProperties":false
+            }},
+            "fields":{"type":"array","minItems":1,"maxItems":MAX_FIELDS,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":128}},
+            "refresh":{"type":"boolean","default":false,"description":"Request fresh server object properties. Transforms and face state remain cached."},
+            "schema_version":{"type":"integer","enum":[VERSION],"default":VERSION}
+        },
+        "required":["targets","fields"],"additionalProperties":false
+    })
 }
 
 fn object_get_schema() -> Value {
@@ -310,6 +336,18 @@ fn object_next_owner_schema() -> Value {
 /// The building tools.
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
     read(
+        PROPERTY_CATALOGUE,
+        "Discover supported versioned object property field paths, types, units, sources and edit commands. Reads no object or asset.",
+        catalogue_schema,
+        Duration::ZERO,
+    ),
+    read(
+        OBJECT_INSPECT,
+        "Read a bounded batch of owned, modifiable objects with a field mask, optional per-prim face selection and previous inspection revision. Does not change selection or objects. Missing or refused values are represented explicitly.",
+        inspect_schema,
+        GET_WAIT,
+    ),
+    read(
         OBJECT_GET,
         "Read one prim you own and may modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
         object_get_schema,
@@ -397,7 +435,7 @@ mod tests {
             assert!(super::super::TOOLS.iter().all(|other| other.name != t.name), "{} unique", t.name);
             assert!(t.bound(), "{} bound to one login", t.name);
             match t.name {
-                OBJECT_GET | PERMISSIONS_GET => {
+                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT => {
                     assert_eq!(t.class, Some(Class::Read), "{}", t.name);
                     assert!(!t.changes() && !needs_client_request_id(t.name) && !is_change(t.name));
                 }
@@ -424,7 +462,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 12);
+        assert_eq!(BUILDING_TOOLS.len(), 14);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
