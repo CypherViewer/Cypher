@@ -20,6 +20,7 @@ pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
 pub const SHAPE: &str = "build_object_shape";
+pub const PHYSICS: &str = "build_object_physics";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
 pub const REZ_PRIMITIVE: &str = "build_rez_primitive";
@@ -284,6 +285,17 @@ fn face() -> Value {
     json!({"type": "integer", "minimum": 0, "maximum": FACES_MAX - 1, "description": "The face number, from build_object_get."})
 }
 
+fn physics_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{
+        "object_id":id(OBJECT_ID),"revision":id(REVISION),"physics_revision":id("Fresh physics.revision from a refreshed complete per-link inspection."),
+        "params":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+            "shape":{"enum":["prim","none","convex_hull"]},"density":{"type":"number","minimum":1,"maximum":22587},
+            "friction":{"type":"number","minimum":0,"maximum":255},"restitution":{"type":"number","minimum":0,"maximum":1},"gravity_multiplier":{"type":"number","minimum":-1,"maximum":28}}},
+        "flags":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{"physical":{"type":"boolean"},"phantom":{"type":"boolean"},"temporary":{"type":"boolean"}}},
+        "material_code":{"type":"integer","minimum":0,"maximum":6}
+    },"oneOf":[{"required":["params","physics_revision"]},{"required":["flags"]},{"required":["material_code"]}]})
+}
+
 fn surface_schema() -> Value {
     json!({
         "type": "object",
@@ -423,6 +435,15 @@ fn object_next_owner_schema() -> Value {
 
 /// The building tools.
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        group: crate::binding::PHYSICS,
+        ..change(
+            PHYSICS,
+            "Patch native per-link physics parameters with a complete refreshed physics_revision, change root flags, or select a native material preset. Provide one operation at a fresh object revision. Unrelated physics parameters and root flags are preserved; simulator readback verifies outcomes.",
+            Class::Build,
+            physics_schema,
+        )
+    },
     read(
         PROPERTY_CATALOGUE,
         "Discover supported versioned object property field paths, types, units, sources and edit commands. Reads no object or asset.",
@@ -562,7 +583,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 16);
+        assert_eq!(BUILDING_TOOLS.len(), 17);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);

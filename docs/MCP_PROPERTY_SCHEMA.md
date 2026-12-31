@@ -178,3 +178,18 @@ RenderMaterials transaction limit; split larger sets into explicit selections.
 The result waits for received texture entries and material definitions with
 matching wire values. Missing cached definitions remain unavailable, including
 when sampling historical fields.
+
+### Guarded physics writes
+
+`build_object_physics` accepts one of three operations at a current object
+revision: `params` (shape, density, friction, restitution, gravity multiplier),
+root `flags` (physical, phantom, temporary), or a native `material_code` (0–6).
+For parameter patches, refresh `physics.revision` together with the desired
+physics fields using `build_object_inspect`. The token is issued only for a fresh,
+complete per-link capability response. A shape-only report cannot authorize an
+ExtraPhysics message that would guess other material parameters. Root shape None
+and unverified mesh prim-shape changes are refused. Parameter edits preserve all
+unrequested values and the current root flags, even when a child's flag copy is
+stale. Full simulator readback must match the expected complete parameter set.
+Root flags and material codes require a subsequent full object update. Enabling
+physics may change simulator motion. Refresh the materials after a preset change.

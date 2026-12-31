@@ -518,7 +518,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "",
         Received,
         false,
-        None,
+        Some("build_object_physics"),
         "Simulator-reported physics shape type for this exact prim."
     ),
     field!(
@@ -527,7 +527,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "kg/m^3",
         Received,
         false,
-        None,
+        Some("build_object_physics"),
         "Configured density; not measured mass."
     ),
     field!(
@@ -536,7 +536,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "ratio",
         Received,
         false,
-        None,
+        Some("build_object_physics"),
         "Configured friction when present in the capability response."
     ),
     field!(
@@ -545,7 +545,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "ratio",
         Received,
         false,
-        None,
+        Some("build_object_physics"),
         "Configured restitution when present in the capability response."
     ),
     field!(
@@ -554,8 +554,17 @@ pub const FIELDS: &[FieldSpec] = &[
         "ratio",
         Received,
         false,
-        None,
+        Some("build_object_physics"),
         "Configured gravity multiplier when present in the capability response."
+    ),
+    field!(
+        "physics.revision",
+        Text,
+        "",
+        Calculated,
+        false,
+        None,
+        "Complete fresh simulator physics baseline token for guarded per-link changes."
     ),
     field!(
         "physics.data_age",
@@ -572,7 +581,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "",
         ViewerState,
         false,
-        None,
+        Some("build_object_physics"),
         "Material preset from the object's native material update."
     ),
     field!(
@@ -581,7 +590,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "",
         ViewerState,
         false,
-        None,
+        Some("build_object_physics"),
         "Physical flag of the currently observed linkset root."
     ),
     field!(
@@ -590,7 +599,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "",
         ViewerState,
         false,
-        None,
+        Some("build_object_physics"),
         "Phantom flag of the currently observed linkset root."
     ),
     field!(
@@ -599,7 +608,7 @@ pub const FIELDS: &[FieldSpec] = &[
         "",
         ViewerState,
         false,
-        None,
+        Some("build_object_physics"),
         "Temporary flag of the currently observed linkset root."
     ),
     field!(
@@ -862,24 +871,6 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Unsupported until actual simulator mass is available; never substitute density or zero."
-    ),
-    field!(
-        "physics.shape",
-        Enum,
-        "",
-        Received,
-        false,
-        None,
-        "Native Physics panel support is tracked separately."
-    ),
-    field!(
-        "physics.density",
-        Number,
-        "kg/m^3",
-        Received,
-        false,
-        None,
-        "Native Physics panel support is tracked separately."
     ),
 ];
 
