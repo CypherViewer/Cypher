@@ -48,6 +48,7 @@ use crate::arena::{GeometryArena, MeshAlloc, RecordStore};
 use crate::device_lost::DeviceLost;
 use crate::gpu_cull::{CullTables, GpuCull};
 use crate::packet::{FramePacket, FrameResult, SceneGpu, Spent, SurfaceState, capture_for};
+use crate::primary_frames::{PrimaryFrameBatch, PrimaryFrameSubmissions, PrimaryFrames, is_primary};
 use crate::render_thread::{Done, Host, Job, thread_wanted};
 use crate::renderer::{Backend, BackendInit, RenderError};
 use crate::textures::{MipLevel, TextureTable};
@@ -470,6 +471,9 @@ pub struct Renderer {
     part_pick: Option<(u32, [u32; 2])>,
     /// Frames handed over.
     frames: u64,
+    /// Native window renderer, never a headless/output-only renderer.
+    native_window: bool,
+    primary_frames: PrimaryFrames,
     /// The renderer's side of the last frame result, and whether it came
     /// since the last `render` returned.
     last_stats: RenderStats,
@@ -1161,6 +1165,8 @@ impl Renderer {
             drawn_answers: Vec::new(),
             part_pick: None,
             frames: 0,
+            native_window: !offscreen,
+            primary_frames: PrimaryFrames::default(),
             last_stats: RenderStats::default(),
             fresh: false,
             gpu_frames,
@@ -1908,6 +1914,9 @@ impl Renderer {
 
     /// Take in what a frame gave back.
     fn apply(&mut self, mut r: FrameResult) {
+        if let Some(at) = r.primary_acknowledged_at {
+            self.primary_frames.acknowledge(r.index, at, Instant::now(), r.stats);
+        }
         self.hover_latest = r.hover;
         if let Some(h) = r.histogram.take() {
             self.histogram = Some(h);
@@ -1972,6 +1981,28 @@ impl Renderer {
         }
     }
 
+    /// Opt in to bounded native primary frame observations. Callers drain the
+    /// batches before disabling; a new capture begins with empty queues.
+    pub fn set_primary_frame_capture(&mut self, enabled: bool) {
+        self.primary_frames.set_enabled(enabled && self.native_window);
+    }
+
+    /// Actual primary packet handoffs since the previous call, independent
+    /// of whether those packets have returned a result yet.
+    pub fn take_primary_frame_submissions(&mut self) -> PrimaryFrameSubmissions {
+        self.primary_frames.take_submissions()
+    }
+
+    /// Primary frame results not previously delivered. Collect a ready render
+    /// thread result without waiting, then drain all retained acknowledgments.
+    /// No GPU fence or device polling is introduced by this interface.
+    pub fn take_primary_frame_acks(&mut self) -> PrimaryFrameBatch {
+        if self.primary_frames.enabled() {
+            self.collect();
+        }
+        self.primary_frames.take_acks()
+    }
+
     /// Film frames asked (`film_request`) whose pixels have not come back:
     /// a film asks for no more than a few at a time.
     pub fn films_in_flight(&self) -> u64 {
@@ -1979,6 +2010,7 @@ impl Renderer {
     }
 
     fn fail(&mut self) {
+        self.primary_frames.failed();
         if !std::mem::replace(&mut self.failed, true) {
             log::error!("the render thread is gone: nothing can be drawn any more");
         }
@@ -2349,9 +2381,11 @@ impl Renderer {
         let memory_free = (capture.is_some() || params.photo_job.is_some())
             .then(|| self.video_memory.free())
             .flatten();
+        let track_primary = self.primary_frames.enabled() && is_primary(self.native_window, output.is_some(), capture);
         let packet = FramePacket {
             output,
             index,
+            track_primary,
             writes: spent.writes,
             uploads,
             scene: self.scene_gpu(),
@@ -2420,10 +2454,18 @@ impl Renderer {
         let mut waited = free_wait;
         let mut gone = false;
         match &mut self.host {
-            Host::Inline(backend, _) => results[0] = Some(Box::new(backend.render(packet))),
+            Host::Inline(backend, _) => {
+                if track_primary {
+                    self.primary_frames.submit(index, Instant::now());
+                }
+                results[0] = Some(Box::new(backend.render(packet)));
+            }
             Host::Thread { owner, .. } => {
                 match owner.submit(Job::Frame(Box::new(packet))) {
                     Ok(s) => {
+                        if track_primary {
+                            self.primary_frames.submit(index, s.handed_at);
+                        }
                         // (added to the wait before the packet: replaced,
                         // the back-pressure counted as the packet's work)
                         waited += s.waited;

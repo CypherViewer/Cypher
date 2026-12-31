@@ -14482,6 +14482,7 @@ impl Backend {
         stats.unshown = self.present_gate.holds();
         FrameResult {
             index,
+            primary_acknowledged_at: None,
             stats,
             hover: self.depth_pick.latest(),
             picks: self.depth_pick.take_click_answers(),
@@ -14844,9 +14845,13 @@ impl Backend {
         }
         let outside = std::mem::take(&mut packet.outside);
         let index = packet.index;
+        let track_primary = packet.track_primary;
         let mut result = self.render_frame(packet);
         result.equirect = self.equirect_reads.poll();
         self.draw_outside(outside, index, &mut result);
+        if track_primary {
+            result.primary_acknowledged_at = Some(Instant::now());
+        }
         result
     }
 
@@ -15242,6 +15247,7 @@ impl Backend {
         let FramePacket {
             output,
             index,
+            track_primary: _,
             mut writes,
             uploads: mut frame_uploads,
             scene,

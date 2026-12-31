@@ -281,6 +281,7 @@ pub(crate) fn packet(main: &FramePacket, job: &SecondViewJob) -> FramePacket {
     FramePacket {
         output: None,
         index: main.index,
+        track_primary: false,
         writes: Default::default(),
         uploads: main.uploads.empty_sibling(),
         scene: main.scene.clone(),
