@@ -49,7 +49,7 @@ impl App {
                 pilot: self.autopilot.is_some(),
                 mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
-                focused: self.focused,
+                focused: self.mcp_input_focused(),
                 pointer: self.gfx.as_ref().map(|gfx| {
                     let (width, height) = gfx.renderer.size();
                     navigation::Pointer {
@@ -1383,7 +1383,7 @@ impl App {
                 pad_yaw_millirad_per_sec: milli(input.pad_yaw),
                 joystick_yaw_millirad_per_sec: milli(input.joystick_yaw),
                 joystick_pitch_millirad_per_sec: milli(input.joystick_pitch),
-                focused: self.in_front(),
+                focused: self.mcp_input_focused(),
                 seated: self.world.agent.is_sitting(),
                 mouselook: self.camera.mouselook(),
                 autopilot: self.autopilot.is_some(),

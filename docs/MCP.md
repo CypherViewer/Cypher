@@ -302,5 +302,7 @@ dx moves right, positive dy moves down, with the viewer's sensitivity.
 The viewport Cancel control, manual movement or mouse buttons, loss of
 focus, login change, access revocation, and lease expiry release held
 inputs. No operating-system keyboard or mouse events are generated.
-Arbitrary viewport coordinates, right-button dragging, analog input,
-and sequence playback require further development.
+On Windows, input eligibility also checks the native foreground window and
+minimized state. The status reports this effective focus even if the window
+event has not arrived yet. Analog movement axis values remain outside this
+semantic digital input interface.
