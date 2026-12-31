@@ -2290,3 +2290,335 @@ fn legacy_material_patch_preserves_unselected_faces_and_protected_map_identity()
     assert_eq!(after["faces"][0]["legacy_normal_present"], false);
     assert_eq!(after["faces"][1]["legacy_glossiness"], 50);
 }
+
+#[test]
+fn native_feature_patch_preserves_unselected_channels_and_waits_for_full_readback() {
+    use crate::build::edits::{LIGHT_DEFAULT, LIGHT_IMAGE_DEFAULT};
+    use aurora_prim::extra;
+    use folderstorm_mcp_bridge::protocol::building::{FEATURE, OBJECT_INSPECT};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let mut light = LIGHT_DEFAULT;
+    light.color = [0.4, 0.2, 0.8, 0.75];
+    light.radius = 8.0;
+    let mut projector = LIGHT_IMAGE_DEFAULT;
+    projector.texture = Uuid::from_u128(0xabc123);
+    object_mut(&mut world).extra.light = Some(light);
+    object_mut(&mut world).extra.light_image = Some(projector);
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("light");
+    args["changes"] = json!({"radius":12.0});
+    args["client_request_id"] = json!("feature-radius");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    let BuildCmd::SetExtraParam {
+        param_type, in_use, data, ..
+    } = command
+    else {
+        panic!("native light parameter block")
+    };
+    assert_eq!(param_type, extra::PARAMS_LIGHT);
+    assert!(in_use);
+    light.radius = 12.0;
+    assert_eq!(data, extra::pack_light(&light));
+    object_mut(&mut world).extra.light = Some(light);
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "local values alone are not readback");
+    object_mut(&mut world).full_update_serial += 1;
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("full feature report")["done"], true);
+    assert_eq!(object_mut(&mut world).extra.light_image, Some(projector));
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box()}],"fields":["feature.light.radius","feature.light.color","feature.projector.enabled","feature.projector.parameters"]}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let report = answered(&answer).expect("typed features");
+    let fields = &report["targets"][0]["snapshot"]["fields"];
+    assert_eq!(fields["feature.light.radius"]["value"], 12.0);
+    assert_eq!(fields["feature.projector.enabled"]["value"], true);
+    assert!(!report.to_string().contains(&projector.texture.to_string()));
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["kind"] = json!("light");
+    denied["changes"] = json!({"radius":100.0});
+    denied["client_request_id"] = json!("feature-invalid");
+    assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::InvalidArguments);
+}
+
+#[test]
+fn native_click_action_requires_modify_and_full_simulator_readback() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["action"] = json!("click_action");
+    args["value"] = json!("buy");
+    args["client_request_id"] = json!("click-action-buy");
+    assert_eq!(code(plan(&mut desk, &world, EDIT, args.clone(), now)), ErrorCode::NotAllowed);
+    args["value"] = json!("sit");
+    args["client_request_id"] = json!("click-action-sit");
+    let (change, answer) = call(EDIT, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    assert!(matches!(command, BuildCmd::SetClickAction { action: 1, .. }));
+    object_mut(&mut world).click_action = 1;
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "local values alone are not readback");
+    object_mut(&mut world).full_update_serial += 1;
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("full readback")["done"], true);
+    assert_eq!(read(&mut desk, &world, now).expect("updated click action")["click_action"], 1);
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["action"] = json!("click_action");
+    denied["value"] = json!("touch");
+    denied["client_request_id"] = json!("click-action-denied");
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
+    assert!(plan(&mut desk, &world, EDIT, denied, now).is_err());
+}
+
+#[test]
+fn duplicate_uses_native_copy_permission_and_reports_new_unconfirmed_root() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["action"] = json!("duplicate");
+    args["offset"] = json!([1.0, 0.0, 0.0]);
+    args["client_request_id"] = json!("duplicate-root");
+    let (change, answer) = call(EDIT, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    assert!(matches!(&command, BuildCmd::Duplicate { offset, flags: 0, .. } if *offset == Vec3::X));
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    let result = answered(&answer).expect("duplicate candidates");
+    assert_eq!(result["object_id_confirmed"], false);
+    assert_eq!(result["candidates"].as_array().expect("candidate roots").len(), 1);
+    assert_ne!(result["candidates"][0], json!(the_box()));
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["action"] = json!("duplicate");
+    denied["offset"] = json!([1.0, 0.0, 0.0]);
+    denied["client_request_id"] = json!("duplicate-copy-denied");
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_COPY;
+    assert_eq!(code(plan(&mut desk, &world, EDIT, denied, now)), ErrorCode::NotAllowed);
+}
+
+#[test]
+fn native_pivot_rotation_keeps_the_cut_prim_edge_fixed() {
+    use glam::Quat;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let old_rotation = Quat::from_rotation_z(0.4);
+    object_mut(&mut world).rotation = old_rotation;
+    let start = position(&world);
+    let pivot = Vec3::new(0.5, -0.25, 0.0);
+    let fixed = start + old_rotation * pivot;
+    let rotation = Quat::from_rotation_z(1.5);
+    let revision = revision(&mut desk, &world, now);
+    let (change, answer) = call(
+        TRANSFORM,
+        json!({"object_id":the_box(),"revision":revision,"rotation":rotation.to_array(),"pivot_local":pivot.to_array(),"client_request_id":"pivot-edge"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    let BuildCmd::Transform { updates, .. } = &command else {
+        panic!("native transform")
+    };
+    let update = &updates[0];
+    assert!(update.linked);
+    assert!((update.position.expect("pivot displacement") + update.rotation.expect("rotation") * pivot - fixed).length() < 1e-4);
+    echo(&mut world, &command);
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("pivot readback")["done"], true);
+    assert!((position(&world) + object_mut(&mut world).rotation * pivot - fixed).length() < 1e-4);
+}
+
+#[test]
+fn flexible_toggle_uses_all_native_messages_and_waits_for_complete_readback() {
+    use crate::build::edits::{CLICK_ACTION_SIT, CLICK_ACTION_TOUCH, FLAGS_PHANTOM, FLAGS_USE_PHYSICS};
+    use aurora_prim::params::{LL_PCODE_PATH_FLEXIBLE, LL_PCODE_PATH_LINE};
+    use folderstorm_mcp_bridge::protocol::building::FEATURE;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    object_mut(&mut world).click_action = CLICK_ACTION_SIT;
+    object_mut(&mut world).update_flags |= FLAGS_USE_PHYSICS;
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("flexible");
+    args["changes"] = json!({"enabled":true,"gravity":0.5});
+    args["client_request_id"] = json!("feature-flex-on");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    assert!(matches!(
+        send.command,
+        BuildCmd::SetClickAction {
+            action: CLICK_ACTION_TOUCH,
+            ..
+        }
+    ));
+    assert_eq!(send.followups.len(), 3);
+    let commands = std::iter::once(&send.command).chain(&send.followups).collect::<Vec<_>>();
+    for (index, command) in commands.iter().enumerate() {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+        if index + 1 < commands.len() {
+            assert!(answer.try_recv().is_err(), "partial feature update");
+        }
+    }
+    assert_eq!(answered(&answer).expect("complete flexible readback")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.volume.path.curve_type, LL_PCODE_PATH_FLEXIBLE);
+    assert_eq!(object.update_flags & (FLAGS_PHANTOM | FLAGS_USE_PHYSICS), FLAGS_PHANTOM);
+    assert_eq!(object.click_action, CLICK_ACTION_TOUCH);
+    assert_eq!(object.extra.flexible.expect("flexible params").gravity, 0.5);
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("flexible");
+    args["changes"] = json!({"enabled":false});
+    args["client_request_id"] = json!("feature-flex-off");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    for command in std::iter::once(&send.command).chain(&send.followups) {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+    }
+    assert_eq!(answered(&answer).expect("flexible disabled")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.volume.path.curve_type, LL_PCODE_PATH_LINE);
+    assert!(object.extra.flexible.is_none());
+    assert_eq!(object.update_flags & FLAGS_PHANTOM, 0);
+}
+
+#[test]
+fn probe_conversion_matches_native_shape_flags_and_transparency() {
+    use crate::build::edits::{FLAGS_PHANTOM, PROBE_BOX, PROBE_MIRROR, PROBE_UPDATE};
+    use folderstorm_mcp_bridge::protocol::building::FEATURE;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["kind"] = json!("reflection_probe");
+    args["changes"] = json!({"enabled":true,"shape":"box","mode":"mirror_everything"});
+    args["client_request_id"] = json!("probe-convert");
+    let (change, answer) = call(FEATURE, args);
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    assert!(matches!(
+        &send.command,
+        BuildCmd::SetExtraParam {
+            param_type: aurora_prim::extra::PARAMS_REFLECTION_PROBE,
+            ..
+        }
+    ));
+    assert_eq!(send.followups.len(), 3);
+    let commands = std::iter::once(&send.command).chain(&send.followups).collect::<Vec<_>>();
+    for (index, command) in commands.iter().enumerate() {
+        for event in sim.reply(&world, command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+        if index + 1 < commands.len() {
+            assert!(answer.try_recv().is_err(), "partial probe update");
+        }
+    }
+    assert_eq!(answered(&answer).expect("probe readback")["done"], true);
+    let object = object_mut(&mut world);
+    assert_eq!(object.update_flags & FLAGS_PHANTOM, FLAGS_PHANTOM);
+    assert_eq!(object.volume.to_raw(), crate::build::shapes::shapes()[0].raw());
+    let probe = object.extra.reflection_probe.expect("probe");
+    assert_eq!(probe.flags & (PROBE_BOX | PROBE_UPDATE), PROBE_BOX | PROBE_UPDATE);
+    assert_ne!(probe.flags & PROBE_MIRROR, 0);
+    let count = aurora_prim::volume::num_faces(&object.volume);
+    assert!(
+        object.te.as_ref().expect("texture entry").faces[..count]
+            .iter()
+            .all(|face| face.color[3] == 0.0)
+    );
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["kind"] = json!("reflection_probe");
+    denied["changes"] = json!({"shape":"sphere"});
+    denied["client_request_id"] = json!("probe-invalid-shape");
+    assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::NotAllowed);
+}
+
+#[test]
+fn native_arrangement_verifies_each_rotated_root_and_uses_native_grid() {
+    use folderstorm_mcp_bridge::protocol::building::{ALIGN, SNAP};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let roots = demo_roots(&mut world, 3);
+    let targets = roots.iter().map(|id| link_read(&mut desk, &world, *id, now)).collect::<Vec<_>>();
+    let (change, answer) = call(
+        ALIGN,
+        json!({"targets":targets,"axis":"x","direction":"min","force":true,"client_request_id":"align-roots"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Transform { handle, updates } = &send.command else {
+        panic!("native transform set")
+    };
+    assert!(updates.len() >= 2 && updates.iter().all(|update| update.linked && update.rotation.is_none()));
+    let first = BuildCmd::Transform {
+        handle: *handle,
+        updates: vec![updates[0]],
+    };
+    for event in sim.reply(&world, &first) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "partial update must not confirm alignment");
+    let remainder = BuildCmd::Transform {
+        handle: *handle,
+        updates: updates[1..].to_vec(),
+    };
+    for event in sim.reply(&world, &remainder) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("alignment observed")["done"], true);
+    let targets = roots.iter().map(|id| link_read(&mut desk, &world, *id, now)).collect::<Vec<_>>();
+    let (change, answer) = call(
+        SNAP,
+        json!({"targets":targets,"grid_resolution":0.6,"client_request_id":"snap-roots"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Transform { handle, updates } = &send.command else {
+        panic!("native grid snap")
+    };
+    let offset = world.region_offset(*handle).expect("region offset");
+    for update in updates {
+        let idx = world
+            .objects
+            .index_of(&crate::world::objects::ObjKey {
+                region: *handle,
+                local_id: update.local_id,
+            })
+            .expect("target root");
+        let pos = world.objects.get(idx).expect("root").position;
+        assert_eq!(update.position, Some(crate::build::ui::snap_xy_position(pos, offset, 0.6)));
+    }
+    for event in sim.reply(&world, &send.command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("snap observed")["done"], true);
+}

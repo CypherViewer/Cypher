@@ -54,6 +54,7 @@ impl Building {
                 tool: SHAPE,
                 object: t.object,
                 command,
+                followups: Vec::new(),
                 expect: Expect::Shape {
                     expected: shape,
                     previous_serial: o.full_update_serial,

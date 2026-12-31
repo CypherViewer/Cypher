@@ -19576,3 +19576,6 @@ folderstorm-controller-ask-stop = Stop managing “{ $name }” (character { $nu
 folderstorm-controller-ask-note = Closing this window refuses. You can change what is asked in the host's settings › MCP controller.
 
 fs-mcp-ask-build-legacy-material = Edit legacy material on { $object }, face(s) { $face }
+fs-mcp-ask-build-feature = Change { $feature } on { $object }.
+
+fs-mcp-ask-build-arrange = Arrange { $count } objects ({ $operation }).

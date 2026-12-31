@@ -597,8 +597,12 @@ impl App {
     /// RezObject), checked for RLVa just before (mcp-building.md). Sent
     /// once: never again automatically.
     fn local_assistant_build(&mut self, call: Pending, reply: serde_json::Value, send: mcp_bridge::building::Send) {
-        let command = NetCommand::Build(send.command.clone());
-        if !self.world.rlva_allows_command(&command, Uuid::nil()) {
+        let commands = std::iter::once(&send.command)
+            .chain(&send.followups)
+            .cloned()
+            .map(NetCommand::Build)
+            .collect::<Vec<_>>();
+        if commands.iter().any(|command| !self.world.rlva_allows_command(command, Uuid::nil())) {
             return call.answer(Err(ToolError::new(ErrorCode::NotAllowed, "an RLV restriction blocks this change")));
         }
         // watched from before the send: the demo answers inside it
@@ -610,7 +614,9 @@ impl App {
             self.world.ui_sounds.push(crate::ui_sound::UiSound::ObjectCreate);
         }
         log::info!("local assistant building change: {}", send.tool);
-        self.send(command);
+        for command in commands {
+            self.send(command);
+        }
     }
 
     fn local_assistant_run(&mut self, call: Pending) {

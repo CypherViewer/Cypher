@@ -61,7 +61,7 @@ impl Aabb {
         self.min = self.min.min(p);
         self.max = self.max.max(p);
     }
-    fn center(&self) -> Vec3 {
+    pub(crate) fn center(&self) -> Vec3 {
         (self.min + self.max) * 0.5
     }
     fn extent(&self) -> Vec3 {
@@ -143,7 +143,7 @@ fn prim_box(world: &World, idx: usize, now: Instant) -> Option<Aabb> {
     Some(b)
 }
 
-fn linkset_box(world: &World, root: usize, now: Instant) -> Option<Aabb> {
+pub(crate) fn linkset_box(world: &World, root: usize, now: Instant) -> Option<Aabb> {
     let mut b = Aabb::empty();
     for i in family(world, root) {
         if let Some(pb) = prim_box(world, i, now) {
