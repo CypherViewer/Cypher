@@ -135,7 +135,7 @@ fn linkset_page(world: &World, target: &Target, request: &LinksetRequest, groups
         hash.update(p.parent_region.to_le_bytes());
         hash.update(p.parent_id.to_le_bytes());
     }
-    let revision = format!("{:x}", hash.finalize());
+    let revision: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     if request.expected.as_ref().is_some_and(|prior| prior != &revision)
         || request.page.as_ref().is_some_and(|prior| prior.revision != revision)
     {
