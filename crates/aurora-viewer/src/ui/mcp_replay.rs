@@ -9,7 +9,7 @@ use glam::{Quat, Vec3};
 pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: &RecordingReplayDisplay) {
     let colors = [p.violet_light, p.teal, p.amber, p.axis_z];
     let painter = ctx
-        .layer_painter(LayerId::unique(Order::Background, Id::unique("mcp_recording_replay_ghosts")))
+        .layer_painter(LayerId::new(Order::Background, Id::unique("mcp_recording_replay_ghosts")))
         .with_clip_rect(crate::ui::layout::work_area(ctx));
     let project = |position| {
         cam.project(position)
