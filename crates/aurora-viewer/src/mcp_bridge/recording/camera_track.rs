@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn target_loss_holds_only_a_currently_authorized_in_range_pose_and_reacquires() {
         let mut world = plaza();
-        let object_id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0076);
+        let object_id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0000_0076);
         let idx = world.objects.index_of_uuid(&object_id).expect("fixture prim");
         world.agent.position = Vec3::new(8.0, 8.0, 20.0);
         let set_position = |world: &mut World, x| {
