@@ -4,7 +4,7 @@ The recording foundation uses the versioned [object property contract](MCP_PROPE
 
 ## Lifecycle
 
-All calls identify the current `viewer_session` from `viewer_status`. A recording belongs to that session and its profile. The MCP capability group `recording` version 1 advertises the available operations.
+All calls identify the current `viewer_session` from `viewer_status`. A new recording belongs to that session and its profile. `recording_capabilities` advertises supported operations and negotiated versions, including scoped recovery of eligible prior-session recordings.
 
 1. `recording_capabilities` discovers limits and supported track/cadence types.
 2. `recording_create` accepts an idempotent client request ID and configuration. The viewer allocates a fresh recording ID and opens a local writer asynchronously.
@@ -12,7 +12,7 @@ All calls identify the current `viewer_session` from `viewer_status`. A recordin
 4. `recording_update` changes one track cadence, records a configuration revision, and schedules the new rate from the update instant. A full writer queue refuses the update before changing it.
 5. `recording_status` and `recording_list` report actual state and counts. No polling is required to drive the capture.
 6. `recording_stop` ends sampling immediately and lets the background writer drain. Repeated stop leaves the same terminal reason and time. Duration expiry, read permission revocation, access shutdown and login changes also stop the recording.
-7. `recording_delete` deletes only a finalized recording from the same viewer session. Deletion is asynchronous and idempotent within the session; an active recording must be stopped first.
+7. `recording_delete` deletes finalized current-session recordings or eligible recovered recordings in the same locked account/grid profile. Deletion is asynchronous and idempotent; an active recording must be stopped first.
 
 Example `recording_create` arguments, replacing the UUID and viewer session with the exact permitted object and current MCP login:
 
@@ -37,7 +37,7 @@ Example `recording_create` arguments, replacing the UUID and viewer session with
 
 The first implementation uses versioned JSONL journals and a companion offset index. SQLite was considered, but a line journal allows append-only writes without a new database dependency, simple bounds, and recovery up to the last complete indexed event. The local interval helper seeks to a preceding keyframe, applies deltas, and reconstructs bounded selected intervals. Committed query and explicitly authorized portable export use the same indexed reconstruction path.
 
-Files are kept under the current locked profile, grid/account digest and viewer-session recording directory. Each session has `manifest.json`, `journal.jsonl`, `index.jsonl` and a terminal marker when finalized. The manifest records the wall anchor; events carry monotonic elapsed microseconds, a sequence, configuration revision and actual viewer sample time. Missing terminal markers identify interrupted journals during exclusive local recovery. The writer never touches another viewer session. The frame thread does not perform journal writes, compression or deletion.
+Files are kept under the current locked profile, grid/account digest and viewer-session recording directory. A linear recording has `manifest.json`, `journal.jsonl`, `index.jsonl` and a terminal marker when finalized. Optional rolling retention stores the journal and index in independently reconstructible segments instead. The manifest records the wall anchor; events carry monotonic elapsed microseconds, a sequence, configuration revision and actual viewer sample time. Missing terminal markers identify interrupted journals during exclusive local recovery. The writer never touches another viewer session. The frame thread does not perform journal writes, compression or deletion.
 
 The initial limits are four recordings per viewer session, eight tracks per recording, 16 fields and eight explicitly selected faces per track, 1–20 Hz or intervals of 50–10,000 ms, aggregate 80 Hz per recording, a shared eight-sample frame budget, a 64-event writer queue, and 128 MiB of journal/index data per recording. Durations are bounded at 30 minutes, even for manually stopped sessions. Frame-budget and queue drops are explicit, with written counts and bytes exposed separately. A dropped delta does not advance the stored baseline.
 
@@ -70,9 +70,7 @@ linear/angular speed are calculated values.
 `motion.full_update_serial` counts full object updates. Terse updates do not
 increment it. `motion.report_age` measures elapsed time on the object's region
 simulation clock since its stamped motion report, and is unavailable without
-a valid clock stamp. It does not measure network latency, packet arrival wall
-time, or interpolation beyond the viewer implementation. Actual every-packet
-and rendered-frame sources remain future work.
+a valid clock stamp. It measures the simulator-clock age of the stored motion report. For original accepted native report events and acknowledged rendered primary frames, use the separate `every_received_update` and `every_rendered_frame` cadences below. Their timestamps retain local event provenance, with queue, permission and unavailable-frame gaps exposed.
 
 Stored and predicted local poses use the same explicit parent/region frame
 labels as the shared schema. A native unlink can change the frame from parent
@@ -81,9 +79,7 @@ missing or refused track still produces explicit availability records. The
 recorder skips unnecessary face and linkset expansion when those properties
 were not requested.
 
-Automatic dynamic track expansion and live region crossing validation
-remain open in #57/#58. Native packet timing and observed motion analysis
-are documented in their respective sections below.
+Tracks explicitly select object UUIDs; dynamic expansion from a changing linkset is not automatic. Native packet timing, observed motion analysis, region-coordinate discontinuities and render-model observations are documented below. Live region crossing remains a separate validation case.
 
 ### Local arrival and simulator timing
 
@@ -107,7 +103,7 @@ remains available. Missing individual statistics are unknown. No
 simulator timestamp, individual script execution time, or packet loss
 is inferred from an object-update gap.
 
-Native accepted full/terse event capture is available separately from periodic tracks; packet sequence, viewer CPU/GPU timing, multi-region statistics and transport measurements remain open in #58.
+Native accepted full/terse event capture is available separately from periodic tracks. Packet sequence and kind, viewer frame/CPU timing, asynchronously harvested native GPU timings, session transport counters and authorized current-main-region ping are documented below. Simulator load statistics still require a fresh report for the target’s current main region; unrelated simulator statistics and exact solver-internal timing are unavailable.
 
 ## Query committed recording windows (recording capability v2)
 
@@ -134,10 +130,7 @@ Each reply requires current access to the same simulator-backed object and
 selected fields, checked before reading and immediately before delivering.
 Lost object access, privacy restrictions or revoked Read permission refuse
 the query. Removed or inaccessible targets and sensitive fields without
-current authorization are not retrieved by this initial query tool.
-Coverage summaries, percentiles, downsampling and
-triggered rolling capture remain open in #62; offline or cross-login export
-authorization is part of #63.
+current authorization are not retrieved. Authorized queries support bounded summaries, percentile and original-point bucket results, triggered pre/post windows and explicit evicted-history coverage. Selected portable archive pages can be reopened without a grid connection; prior-session raw property recovery separately requires the same locked profile/account/grid and current target authorization.
 
 ### Timeline annotations (recording capability v3)
 
@@ -157,10 +150,7 @@ to list marker annotations by inclusive elapsed interval, exact tag,
 severity and sequence cursor. The result distinguishes accepted and
 committed annotations; the writer also reports markers_written. Exclusion
 notes annotate the evidence and do not erase or filter out raw motion.
-Completed recordings may be queried for markers but this initial command
-does not add new annotations after the writer finalized. Native UI marker
-entry, exclusion-aware summaries, control/script/camera events and rolling
-trigger capture remain in #62 and related deliverables.
+Completed recordings may be queried for markers; annotation submission ends when the writer finalizes. Exclusions remain explicit evidence annotations; callers can supply matching explicit summary exclusion windows. Opt-in controls, owner-only typed script diagnostics, synchronized camera metadata and triggered rolling history are described below. Markers are submitted through the MCP command; a dedicated native marker-entry editor is unavailable.
 
 ### Viewport activity and cancellation
 
@@ -205,9 +195,7 @@ baseline with recording idle and another equivalent interval with a known
 motion-only track configuration. Use Cypher's existing `AURORA_PROFILE=1`
 logging and save the recording status counters, actual settings, hardware
 and repeated run timings. Repeat with more tracks and compare achieved
-rates, missed intervals, work duration, queue peaks and frame timing.
-Camera/encoder overhead, GPU-specific timing, process memory and adaptive
-image degradation remain future work in #59/#65.
+rates, missed intervals, work duration, queue peaks and frame timing. Repeat with one and two camera views, using the camera schedule, busy/gap/drop counters, readback and encode completion timestamps, and the native frame time and asynchronous GPU result fields below. Measure process memory externally in the isolated test environment. The camera preserves the configured resolution and quality and omits work under pressure, with explicit busy, timeout, restricted or unavailable results. It does not silently rescale images or synthesize missing frames. Timing is local and does not expose simulator solver internals.
 
 ## Opt-in local control events (recording capability v4)
 
@@ -342,7 +330,7 @@ remain historical data only. Omit `include_events` for the existing archive
 format, and use a smaller sample or event window when the full archive exceeds
 512 KiB. JSONL and CSV retain their existing property-sample formats.
 
-Camera frames and portable multi-track manifests are tracked under #59/#63.
+Portable archive pages can carry committed camera images and their resolved pose/timing metadata where authorized. A page selects one track; request additional track pages separately. Reopened pages omit protected live object/asset identities. The optional MP4/WebM evaluation found no local ffmpeg/ffprobe or installed Python encoder backend (imageio_ffmpeg, OpenCV or PyAV). No bundled encoder is added. A separately available encoder can produce baked video only with explicit mapping from original elapsed timestamps; the archive retains the original JPEG frames, requested/readback/completion timing and missing or held-pose metadata. A video alone does not preserve those availability and provenance records. Conversion was not exercised.
 
 ### Independent synchronized camera track
 
