@@ -103,6 +103,30 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
                 }
             }
         }
+        for ray in &ghost.configured_rays {
+            let origin = Vec3::from_array(ray.origin) + offset;
+            if let Some(screen) = project(origin) {
+                painter.circle_filled(screen, 2.5, p.teal);
+                if let Some(end) = project(Vec3::from_array(ray.end) + offset) {
+                    painter.line_segment([screen, end], Stroke::new(1.0, p.teal.gamma_multiply(0.4)));
+                }
+            }
+            for hit in &ray.hits {
+                let position = Vec3::from_array(hit.position) + offset;
+                let Some(screen) = project(position) else { continue };
+                painter.circle_filled(screen, 3.0, p.success);
+                if let Some(normal) = hit.normal.and_then(|normal| project(position + Vec3::from_array(normal) * 0.5)) {
+                    painter.arrow(screen, normal - screen, Stroke::new(1.1, p.axis_z));
+                }
+                painter.text(
+                    screen,
+                    Align2::LEFT_TOP,
+                    format!("{:.2} m", hit.distance),
+                    FontId::proportional(10.0),
+                    p.success,
+                );
+            }
+        }
         for pair in track.path.windows(2) {
             if let (Some(a), Some(b)) = (
                 project(Vec3::from_array(pair[0]) + offset),

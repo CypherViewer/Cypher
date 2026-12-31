@@ -27,6 +27,7 @@
 
 mod arrangement;
 pub(crate) mod batch;
+mod configured_probes;
 mod features;
 mod legacy_edit;
 mod linksets;

@@ -334,6 +334,7 @@ fn demo_world() -> bool {
 pub struct View<'a> {
     pub legacy_textures: &'a crate::scene::textures::TextureStreamer,
     pub world: &'a World,
+    pub recording_scene: Option<&'a crate::scene::Scene>,
     pub demo: bool,
     /// The folders locked in the inventory window.
     pub protected: &'a HashSet<Uuid>,
@@ -946,7 +947,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         if rt.desk.uploads().busy() {
             rt.desk.tick_uploads(cx.get_or_insert_with(context), now);
         }
-        rt.desk.tick_reads(view.world, now);
+        rt.desk.tick_reads_with_scene(view.world, view.recording_scene, now);
         RECORD_CONTROL_INTEREST.store(rt.desk.recording_controls_enabled(), std::sync::atomic::Ordering::Relaxed);
         RECORD_CAMERA_INTEREST.store(rt.desk.recording_camera_enabled(), std::sync::atomic::Ordering::Relaxed);
         if rt.desk.scenario_busy() {

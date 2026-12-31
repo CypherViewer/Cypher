@@ -1916,7 +1916,12 @@ impl Desk {
         }
     }
 
+    #[cfg(test)]
     pub fn tick_reads(&mut self, world: &crate::world::World, now: Instant) {
+        self.tick_reads_with_scene(world, None, now);
+    }
+
+    pub fn tick_reads_with_scene(&mut self, world: &crate::world::World, scene: Option<&crate::scene::Scene>, now: Instant) {
         self.nav
             .poll_seat(world, decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse, now);
         self.journal.follow(&world.inventory, now);
@@ -1942,6 +1947,7 @@ impl Desk {
         self.recordings.tick(
             &mut self.objects,
             world,
+            scene,
             self.permissions.check(Class::Read).is_ok(),
             self.permissions.check(Class::Camera).is_ok(),
             now,

@@ -2414,6 +2414,7 @@ fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
         .map(str::to_owned)
         .collect(),
         faces: vec![],
+        probes: vec![],
         cadence: Cadence::Hz { hz: 10 },
     };
     let before =
@@ -2522,6 +2523,7 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
         .map(str::to_owned)
         .collect(),
         faces: vec![],
+        probes: vec![],
         cadence: Cadence::Hz { hz: 10 },
     };
     read(&mut desk, &world, now).expect("object permission and identity");
@@ -3795,6 +3797,7 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
         object_id: the_box().to_string(),
         fields: vec!["spatial.terrain_probes".into()],
         faces: vec![],
+        probes: vec![],
         cadence: Cadence::Hz { hz: 10 },
     };
     let (inspect, answer) = call(OBJECT_INSPECT, json!({"targets":[{"object_id":the_box()}],"fields":track.fields}));
@@ -4255,4 +4258,90 @@ fn legacy_material_patch_preserves_unselected_faces_and_protected_map_identity()
     assert_eq!(after["faces"][0]["legacy_alpha_mode"], "inherited");
     assert_eq!(after["faces"][0]["legacy_normal_present"], false);
     assert_eq!(after["faces"][1]["legacy_glossiness"], 50);
+}
+
+#[test]
+fn configured_probes_preserve_ray_origins_and_refuse_unloaded_or_revoked_surfaces() {
+    use folderstorm_mcp_bridge::protocol::building::LINK;
+    use folderstorm_mcp_bridge::recording::{Cadence, ProbeConfig, ProbeFrame, ProbeSource, TrackConfig};
+    let now = Instant::now();
+    let mut world = plaza();
+    let region = world.main_region.expect("region");
+    let heightmap = &mut world.regions.get_mut(&region).expect("region").heightmap;
+    *heightmap = crate::world::terrain::Heightmap::new(256, 256);
+    let heights: Vec<_> = (0..256).map(|i| 10.0 + 0.1 * (i % 16) as f32 + 0.2 * (i / 16) as f32).collect();
+    heightmap.apply_patch(0, 0, 16, &heights);
+    object_mut(&mut world).position = Vec3::new(8.0, 8.0, 20.0);
+    object_mut(&mut world).rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    world.agent.position = Vec3::new(8.0, 8.0, 20.0);
+    let ids = demo_roots(&mut world, 3);
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let args = link_request(&mut desk, &world, &ids[..2], "probe-self-link", now);
+    let (change, answer) = call(LINK, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("linked")["done"], true);
+    let track = TrackConfig {
+        track_id: "configured".into(),
+        object_id: ids[0].to_string(),
+        fields: vec!["spatial.configured_probes".into()],
+        faces: vec![],
+        probes: vec![ProbeConfig {
+            probe_id: "belly".into(),
+            frame: ProbeFrame::PrimLocal,
+            origin_mm: [1000, 0, -500],
+            direction: [0, 0, -1],
+            range_mm: 12000,
+            sweep_radius_mm: 100,
+            sources: vec![ProbeSource::Terrain, ProbeSource::ViewerGeometry],
+            targets: vec![ids[1].to_string(), ids[2].to_string()],
+        }],
+        cadence: Cadence::Hz { hz: 5 },
+    };
+    let sample = |desk: &mut Desk, world: &World, track: &TrackConfig| {
+        building::Building::recording_snapshot_with_scene(desk.objects(), world, None, track, "configured", 1, now)
+            .expect("recorded configured probes")
+            .fields["spatial.configured_probes"]
+            .value
+            .clone()
+            .expect("probe value")
+    };
+    let observed = sample(&mut desk, &world, &track);
+    let rays = observed["probes"][0]["rays"].as_array().expect("sampled sweep");
+    assert_eq!(rays.len(), 5);
+    let (ox, oy) = aurora_net::handle_to_origin(region);
+    let near = |actual: &Value, expected: f64| assert!((actual.as_f64().expect("number") - expected).abs() < 0.002);
+    near(&rays[0]["origin_global_m"][0], f64::from(ox) + 8.0);
+    near(&rays[0]["origin_global_m"][1], f64::from(oy) + 9.0);
+    near(&rays[0]["origin_global_m"][2], 19.5);
+    assert_eq!(rays[0]["surfaces"][0]["status"], "hit");
+    near(&rays[0]["surfaces"][0]["distance_m"], 6.9);
+    assert_eq!(rays[0]["surfaces"][1]["status"], "self_excluded");
+    assert_eq!(rays[0]["surfaces"][2]["availability"], "unknown");
+    assert!(rays[0]["surfaces"][2].get("position_global_m").is_none());
+    assert!(building::Building::recording_probe_targets_authorized(
+        desk.objects(),
+        &world,
+        &track
+    ));
+    let independent = world.objects.index_of_uuid(&ids[2]).expect("surface");
+    world.objects.get_mut(independent).expect("surface").update_flags = 0;
+    assert!(!building::Building::recording_probe_targets_authorized(
+        desk.objects(),
+        &world,
+        &track
+    ));
+    let mut edge = track.clone();
+    edge.probes[0].frame = ProbeFrame::Global;
+    edge.probes[0].origin_mm = [(i64::from(ox) + 15) * 1000 + 800, (i64::from(oy) + 8) * 1000, 19500];
+    edge.probes[0].sweep_radius_mm = 0;
+    edge.probes[0].sources = vec![ProbeSource::Terrain];
+    edge.probes[0].targets.clear();
+    let missing = sample(&mut desk, &world, &edge);
+    assert_eq!(missing["probes"][0]["rays"][0]["surfaces"][0]["availability"], "unknown");
 }

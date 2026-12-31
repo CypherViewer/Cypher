@@ -84,6 +84,7 @@ pub struct Ghost {
     pub velocity: Option<[f32; 3]>,
     pub acceleration: Option<[f32; 3]>,
     pub probes: Vec<Probe>,
+    pub configured_rays: Vec<ConfiguredRay>,
     #[serde(skip)]
     parent: Option<String>,
 }
@@ -129,6 +130,89 @@ fn probe_values(sample: &ReconstructedSample, handle: u64) -> Vec<Probe> {
         })
         .collect()
 }
+#[derive(Clone, Serialize)]
+pub struct ConfiguredRay {
+    pub origin: [f32; 3],
+    pub end: [f32; 3],
+    pub hits: Vec<ConfiguredHit>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ConfiguredHit {
+    pub source: &'static str,
+    pub position: [f32; 3],
+    pub normal: Option<[f32; 3]>,
+    pub distance: f32,
+}
+
+fn configured_ray_values(value: &Value, handle: u64) -> Vec<ConfiguredRay> {
+    let Some(probes) = value["probes"].as_array() else {
+        return Vec::new();
+    };
+    let (x, y) = aurora_net::handle_to_origin(handle);
+    let vector = |value: &Value, global: bool| -> Option<Vec3> {
+        let data = value.as_array()?;
+        if data.len() != 3 {
+            return None;
+        }
+        let v = Vec3::new(
+            (data[0].as_f64()? - if global { f64::from(x) } else { 0.0 }) as f32,
+            (data[1].as_f64()? - if global { f64::from(y) } else { 0.0 }) as f32,
+            data[2].as_f64()? as f32,
+        );
+        v.is_finite().then_some(v)
+    };
+    probes
+        .iter()
+        .take(recording::MAX_PROBES)
+        .filter_map(|probe| probe["rays"].as_array())
+        .flatten()
+        .take(10)
+        .filter_map(|ray| {
+            let origin = vector(&ray["origin_global_m"], true)?;
+            let direction = vector(&ray["direction_global"], false)?.try_normalize()?;
+            let range = ray["range_m"].as_f64()? as f32;
+            if !(0.001..=64.0).contains(&range) {
+                return None;
+            }
+            let hits = ray["surfaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(6)
+                .filter_map(|hit| {
+                    if hit["availability"] != "available" || hit["status"] != "hit" {
+                        return None;
+                    }
+                    let source = match hit["source"].as_str()? {
+                        "received_terrain_bilinear" => "received_terrain_bilinear",
+                        "received_region_water_plane" => "received_region_water_plane",
+                        "viewer_triangle_geometry" => "viewer_triangle_geometry",
+                        _ => return None,
+                    };
+                    let distance = hit["distance_m"].as_f64()? as f32;
+                    if !(0.0..=range).contains(&distance) {
+                        return None;
+                    }
+                    Some(ConfiguredHit {
+                        source,
+                        position: vector(&hit["position_global_m"], true)?.to_array(),
+                        normal: vector(&hit["normal_global"], false)
+                            .and_then(Vec3::try_normalize)
+                            .map(|v| v.to_array()),
+                        distance,
+                    })
+                })
+                .collect();
+            Some(ConfiguredRay {
+                origin: origin.to_array(),
+                end: (origin + direction * range).to_array(),
+                hits,
+            })
+        })
+        .collect()
+}
+
 struct Point {
     time: u64,
     ghost: Option<Ghost>,
@@ -258,6 +342,10 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
             .filter(|obs| obs.frame == Some(Frame::Region) || root == Some(object_id))
             .and_then(numeric_vector::<3>),
         probes: probe_values(sample, snapshot.region_handle),
+        configured_rays: observation(sample, "spatial.configured_probes")
+            .and_then(|observation| observation.value.as_ref())
+            .map(|value| configured_ray_values(value, snapshot.region_handle))
+            .unwrap_or_default(),
 
         parent: parent.and_then(|value| value.value.as_ref()?.as_str().map(str::to_owned)),
     })
@@ -372,6 +460,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                     .filter(|obs| obs.frame == Some(Frame::Region))
                     .and_then(|obs| numeric_vector::<3>(&obs)),
                 probes: Vec::new(),
+                configured_rays: Vec::new(),
                 parent: None,
             })
         })();
@@ -417,6 +506,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
         object_id: String::new(),
         fields,
         faces: Vec::new(),
+        probes: Vec::new(),
         cadence: serde_json::from_value(context["cadence"].clone()).map_err(|_| invalid("archive cadence unavailable"))?,
     };
     Ok(LoadedTrack {
@@ -715,6 +805,7 @@ impl Replay {
             Uuid::parse_str(&track.track.object_id)
                 .ok()
                 .is_none_or(|id| objects.build_prim(&scene, world, id).is_err())
+                || !Building::recording_probe_targets_authorized(objects, world, &track.track)
         }) {
             self.error = Some("replay_target_no_longer_authorized");
             self.tracks.clear();
@@ -1032,9 +1123,29 @@ mod tests {
                 velocity: None,
                 acceleration: None,
                 probes: Vec::new(),
+                configured_rays: Vec::new(),
                 parent: Some(parent.into()),
             }),
         }
+    }
+
+    #[test]
+    fn configured_replay_rays_preserve_origins_and_only_available_hits() {
+        let region = (1000_u64 << 32) | 2000;
+        let data = json!({"probes":[{"rays":[
+            {"origin_global_m":[1001.0,2002.0,10.0],"direction_global":[0.0,0.0,-1.0],"range_m":6.0,
+             "surfaces":[{"source":"viewer_triangle_geometry","availability":"available","status":"hit",
+                 "position_global_m":[1001.0,2002.0,7.0],"normal_global":[0.0,0.0,1.0],"distance_m":3.0},
+                 {"source":"received_terrain_bilinear","availability":"unknown","reason":"terrain_unloaded"}]}
+        ]}]});
+        let rays = configured_ray_values(&data, region);
+        assert_eq!(rays.len(), 1);
+        assert_eq!(rays[0].origin, [1.0, 2.0, 10.0]);
+        assert_eq!(rays[0].end, [1.0, 2.0, 4.0]);
+        assert_eq!(rays[0].hits.len(), 1);
+        assert_eq!(rays[0].hits[0].source, "viewer_triangle_geometry");
+        assert_eq!(rays[0].hits[0].position, [1.0, 2.0, 7.0]);
+        assert_eq!(rays[0].hits[0].distance, 3.0);
     }
 
     #[test]
@@ -1112,6 +1223,7 @@ mod tests {
                 object_id: "test".into(),
                 fields: Vec::new(),
                 faces: Vec::new(),
+                probes: Vec::new(),
                 cadence: recording::Cadence::Hz { hz: 10 },
             },
             points: vec![

@@ -3,16 +3,15 @@ use super::*;
 use crate::world::Region;
 use folderstorm_mcp_bridge::object_properties::{Availability, Frame, Freshness, Observation, Source};
 
-fn region_coordinates(region: &Region, x: f64, y: f64) -> Option<(f32, f32)> {
+pub(super) fn region_coordinates(region: &Region, x: f64, y: f64) -> Option<(f32, f32)> {
     let (base_x, base_y) = aurora_net::handle_to_origin(region.handle);
     let (x, y) = (x - f64::from(base_x), y - f64::from(base_y));
     (x >= 0.0 && y >= 0.0 && x < f64::from(region.heightmap.size_x) && y < f64::from(region.heightmap.size_y))
         .then_some((x as f32, y as f32))
 }
 
-fn probe(world: &World, root_region: u64, label: &str, offset: Vec3, global: [f64; 3]) -> Value {
-    let [x, y, z] = global;
-    let region = world
+pub(super) fn region_at(world: &World, root_region: u64, x: f64, y: f64) -> Option<(&Region, (f32, f32))> {
+    world
         .regions
         .get(&root_region)
         .and_then(|region| region_coordinates(region, x, y).map(|local| (region, local)))
@@ -22,7 +21,12 @@ fn probe(world: &World, root_region: u64, label: &str, offset: Vec3, global: [f6
                 .values()
                 .filter_map(|region| region_coordinates(region, x, y).map(|local| (region, local)))
                 .min_by_key(|(region, _)| region.handle)
-        });
+        })
+}
+
+fn probe(world: &World, root_region: u64, label: &str, offset: Vec3, global: [f64; 3]) -> Value {
+    let [x, y, z] = global;
+    let region = region_at(world, root_region, x, y);
     let mut result = json!({"label":label,"local_offset_m":offset.to_array(),"origin_global_m":global,"availability":"unknown"});
     let Some((region, (lx, ly))) = region else {
         result["reason"] = json!("terrain_region_not_loaded");

@@ -24,6 +24,7 @@ impl App {
         View {
             legacy_textures: &self.scene.textures,
             world: &self.world,
+            recording_scene: Some(&self.scene),
             demo: self.demo,
             protected: &self.settings.inventory.protected,
             // as RLVa reads it (app/rlva.rs): the outfit write, then its

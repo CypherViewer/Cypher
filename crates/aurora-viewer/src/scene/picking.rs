@@ -1064,6 +1064,42 @@ impl Scene {
         self.face_hit_mode(world, idx, ray, now, true, FacePick::Geometry)
     }
 
+    /// A recording ray against an explicitly authorized selected prim.
+    /// The caller rechecks Build rights; no asset IDs or UVs leave this API.
+    /// An absent outer result means the current visual geometry is unavailable.
+    pub(crate) fn diagnostic_geometry_ray(
+        &self,
+        world: &World,
+        idx: usize,
+        ray: (Vec3, Vec3),
+        now: Instant,
+    ) -> Option<(u8, bool, Option<pick::FaceHit>)> {
+        let g = self.gpu.get(idx)?;
+        let o = world.objects.get(idx)?;
+        let key = g.geom?;
+        if g.hud
+            || g.is_avatar
+            || g.rigged
+            || g.owner_avatar.is_some()
+            || g.hidden
+            || g.parcel_hidden
+            || o.extra.reflection_probe.is_some()
+            || matches!(
+                key,
+                GeomKey::SculptPlaceholder { .. } | GeomKey::AvatarPart(_) | GeomKey::AvatarMorph { .. }
+            )
+            || self.geom_ready(&key).is_none()
+            || Self::object_transform(world, idx, now, 0).is_none()
+        {
+            return None;
+        }
+        let lod = match key {
+            GeomKey::Prim { lod, .. } | GeomKey::Flexible { lod, .. } | GeomKey::Sculpt { lod, .. } | GeomKey::Mesh { lod, .. } => lod,
+            _ => return None,
+        };
+        Some((lod, g.stand_in.is_some(), self.geometry_hit(world, idx, ray, now)))
+    }
+
     /// Whether `idx` is the surface drawn at `depth`, a point read from the
     /// depth under the cursor: met within `DEPTH_NEAR` of it on the way from
     /// `origin`, and then how far past the depth (negative: in front). The
@@ -6405,6 +6441,19 @@ pub(crate) mod tests {
             let point = Vec3::new(5.0, 0.0, 50.0);
             let ray = (Vec3::new(0.0, 0.0, 50.0), Vec3::X);
             assert_eq!(scene.interaction_at_ray(&world, point, ray, false), Some(front));
+            let (lod, _, diagnostic) = scene
+                .diagnostic_geometry_ray(&world, front, ray, Instant::now())
+                .expect("loaded geometry");
+            assert_eq!(lod, 0);
+            let diagnostic = diagnostic.expect("triangle hit");
+            assert!((diagnostic.t - 5.0).abs() < 0.01);
+            assert!(
+                scene
+                    .diagnostic_geometry_ray(&world, front, (Vec3::new(0.0, 3.0, 50.0), Vec3::X), Instant::now())
+                    .expect("loaded geometry miss")
+                    .2
+                    .is_none()
+            );
             for f in Arc::make_mut(world.objects.get_mut(front).unwrap().te.as_mut().unwrap())
                 .faces
                 .iter_mut()
