@@ -1755,6 +1755,12 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let (start, answer) = call(recording::START, args.clone());
     desk.take(start, &view, now);
     assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    let (arm, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":recording_id,"action":"arm","rules":[{"id":"speed","predicates":[{"track_id":"fast","field":"motion.speed","condition":{"kind":"above","threshold":4.0,"hysteresis":0.5}}],"combine":"all","debounce_us":100000,"cooldown_us":1000000,"max_age_us":1000000,"pre_us":1000000,"post_us":1000000}]}),
+    );
+    desk.take(arm, &view, now);
+    assert_eq!(answered(&answer).expect("trigger armed")["armed"], true);
     let (early_delete, answer) = call(recording::DELETE, args.clone());
     desk.take(early_delete, &view, now);
     assert_eq!(code(answered(&answer)), ErrorCode::Busy);
@@ -1785,7 +1791,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
                 "client_request_id":"baseline-1","text":"Baseline recovery","tags":["baseline"]}),
             );
             desk.take(mark, &view, instant);
-            assert_eq!(answered(&answer).expect("current marker")["marker"]["sequence"], 2);
+            assert_eq!(answered(&answer).expect("current marker")["marker"]["sequence"], 3);
         }
         if step == 100 {
             let (update, answer) = call(
@@ -1820,13 +1826,22 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
 
     assert_eq!(last["tracks"]["slow"]["due"], 49);
     assert_eq!(last["storage"]["finalized"], true);
-    assert_eq!(last["storage"]["markers_written"], 2);
     assert!(last["sampling_work"]["due_frames"].as_u64().expect("measured frames") > 0);
     assert!(last["tracks"]["fast"]["sampling_attempts"].as_u64().expect("attempts") > 0);
     assert!(
         last["storage"]["peak_queue_depth"].as_u64().expect("queue peak") <= folderstorm_mcp_bridge::recording_store::QUEUE_CAPACITY as u64
     );
 
+    assert_eq!(last["storage"]["markers_written"], 3);
+    let (trigger_status, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":recording_id,"action":"status"}),
+    );
+    desk.take(trigger_status, &view, end);
+    let trigger_status = answered(&answer).expect("trigger status");
+    assert_eq!(trigger_status["windows"].as_array().expect("windows").len(), 1);
+    assert_eq!(trigger_status["windows"][0]["post_complete"], true);
+    assert_eq!(trigger_status["windows"][0]["marker_queued"], true);
     let (events, answer) = call(
         recording::EVENTS,
         json!({"viewer_session":session,"recording_id":recording_id,
@@ -1899,6 +1914,27 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
         }
         panic!("query worker did not complete");
     };
+    let mut summary_args = json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":0,"end_us":30_000_000,"summary":{"field":"motion.speed","buckets":8,"exclude":[{"start_us":7_500_000,"end_us":7_500_000,"reason":"Unmatched external collision"}]}});
+    let summarized = request_page(&mut desk, summary_args.clone());
+    let summary = &summarized["summary"];
+    let excluded = window.samples.iter().filter(|sample| sample.timing.elapsed_us == 7_500_000).count();
+    assert_eq!(excluded, 1);
+    assert_eq!(summary["coverage"]["excluded"], excluded);
+    assert_eq!(summary["count"], window.samples.len() - excluded);
+    assert_eq!(summary["percentiles"]["p50"], json!(5.0));
+    assert_eq!(summary["minimum"]["value"], json!(5.0));
+    assert_eq!(summary["maximum"]["value"], json!(5.0));
+    assert_eq!(summary["raw_evidence_retained"], true);
+    let raw = request_page(
+        &mut desk,
+        json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":7_500_000,"end_us":7_500_000,"fields":["motion.speed"]}),
+    );
+    assert_eq!(raw["samples"][0]["snapshot"]["fields"]["motion.speed"]["value"], json!(5.0));
+    summary_args["summary"]["source"] = json!("script_reported");
+    let filtered = request_page(&mut desk, summary_args);
+    assert_eq!(filtered["summary"]["count"], 0);
+    assert_eq!(filtered["summary"]["coverage"]["filtered"], window.samples.len() - excluded);
+
     let first = request_page(&mut desk, query_args.clone());
     assert_eq!(first["truncated"], true);
     assert_eq!(first["samples"].as_array().expect("page").len(), 2);
@@ -1946,6 +1982,92 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
         std::thread::sleep(Duration::from_millis(5));
     }
     panic!("isolated recording deletion did not finish");
+}
+
+#[test]
+fn native_trigger_burst_journals_faster_rate_and_restores_base_cadence() {
+    use folderstorm_mcp_bridge::protocol::recording;
+    let now = Instant::now();
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    object_mut(&mut world).velocity = Vec3::new(5.0, 0.0, 0.0);
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({"viewer_session":session,"client_request_id":"burst-fixture","config":{"duration_ms":2000,"tracks":[{"track_id":"root","object_id":the_box(),"fields":["motion.speed"],"cadence":{"mode":"hz","hz":2}}]}}),
+    );
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("create")["recording_id"].clone();
+    let args = json!({"viewer_session":session,"recording_id":id});
+    let (arm, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":id,"action":"arm","rules":[{"id":"speed","predicates":[{"track_id":"root","field":"motion.speed","condition":{"kind":"above","threshold":4.0,"hysteresis":0.5}}],"combine":"all","debounce_us":0,"cooldown_us":1000000,"max_age_us":1000000,"pre_us":0,"post_us":800000,"burst":{"track_id":"root","cadence":{"mode":"hz","hz":10},"duration_us":500000}}]}),
+    );
+    desk.take(arm, &view, now);
+    assert_eq!(answered(&answer).expect("arm")["armed"], true);
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    for step in 0..21 {
+        desk.tick_reads(&world, now + Duration::from_millis(step * 100));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let end = now + Duration::from_secs(2);
+    let mut status = Value::Null;
+    for _ in 0..300 {
+        let (request, answer) = call(recording::STATUS, args.clone());
+        desk.take(request, &view, end);
+        status = answered(&answer).expect("status");
+        if status["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["storage"]["finalized"], true);
+    assert_eq!(status["configuration_revision"], 3);
+    assert_eq!(status["config"]["tracks"][0]["cadence"], json!({"mode":"hz","hz":2}));
+    let (request, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":id,"action":"status"}),
+    );
+    desk.take(request, &view, end);
+    let trigger = answered(&answer).expect("coverage");
+    assert!(trigger["burst_error"].is_null());
+    assert_eq!(trigger["active_burst_baselines"], json!({}));
+    let window = &trigger["windows"][0]["window"];
+    assert_eq!(window["tracks"]["root"]["post"]["available_snapshots"], 5);
+    assert_eq!(window["tracks"]["root"]["post"]["last_us"], 500000);
+    let root = crate::settings::config_dir().join("mcp-recordings").join(&session);
+    let raw =
+        folderstorm_mcp_bridge::recording_store::read_track_interval(&root, id.as_str().expect("recording id"), "root", 0, 2_000_000, 32)
+            .expect("original timestamps");
+    assert!(
+        raw.samples
+            .iter()
+            .any(|sample| sample.timing.configuration_revision == 2 && sample.timing.elapsed_us == 100000)
+    );
+    assert!(
+        raw.samples
+            .iter()
+            .any(|sample| sample.timing.configuration_revision == 3 && sample.timing.elapsed_us == 1000000)
+    );
+    let (delete, answer) = call(recording::DELETE, args.clone());
+    desk.take(delete, &view, end);
+    assert_eq!(answered(&answer).expect("delete")["deleting"], true);
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        let (request, answer) = call(recording::DELETE, args.clone());
+        desk.take(request, &view, end);
+        if answered(&answer).expect("delete progress")["deleted"] == true {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("owned recording deletion did not finish");
 }
 
 #[test]

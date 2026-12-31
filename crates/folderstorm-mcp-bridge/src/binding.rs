@@ -81,6 +81,7 @@ pub const PREFERENCES: &str = "preferences";
 /// tools, `inventory_snapshot_upload` and the `upload` class.
 pub const UPLOADS: &str = "uploads";
 pub const RECORDING: &str = "recording";
+pub const RECORDING_TRIGGERS: &str = "recording_triggers";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -100,6 +101,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (RECORDING, 3),
+    (RECORDING_TRIGGERS, 2),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -205,6 +207,12 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == crate::protocol::recording::QUERY
+        && arguments.get("summary").is_some()
+        && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
+    {
+        return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
     if spec.name == "navigation_control"
@@ -480,6 +488,7 @@ mod tests {
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
                 RECORDING,
+                RECORDING_TRIGGERS,
                 BUILDING,
                 GESTURES,
                 POSING,

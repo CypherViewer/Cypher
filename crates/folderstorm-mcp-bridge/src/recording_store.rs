@@ -392,13 +392,44 @@ pub struct WindowRequest {
 }
 
 pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequest) -> io::Result<Window> {
+    if !(1..=1024).contains(&request.limit) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording page limit"));
+    }
+    let mut samples = Vec::new();
+    let truncated = visit_track_window(root, id, track, request, |timing, snapshot, unavailable| {
+        samples.push(ReconstructedSample {
+            timing: timing.clone(),
+            snapshot: snapshot.cloned(),
+            unavailable,
+        });
+        Ok(())
+    })?;
+    Ok(Window { samples, truncated })
+}
+
+/// Maximum observations of a single track at 20 Hz over the longest capture.
+pub const MAX_SUMMARY_SAMPLES: usize = 36_001;
+
+/// Visit reconstructed observations without accumulating full snapshots in memory.
+/// The callback receives only the committed index prefix visible at open time.
+pub fn visit_track_window(
+    root: &Path,
+    id: &str,
+    track: &str,
+    request: WindowRequest,
+    mut visit: impl FnMut(
+        &crate::recording::Due,
+        Option<&crate::object_properties::Snapshot>,
+        Option<crate::object_properties::Availability>,
+    ) -> io::Result<()>,
+) -> io::Result<bool> {
     let WindowRequest {
         start_us,
         end_us,
         limit,
         after_sequence,
     } = request;
-    if !recording_id(id) || track.is_empty() || start_us > end_us || !(1..=1024).contains(&limit) {
+    if !recording_id(id) || track.is_empty() || start_us > end_us || !(1..=MAX_SUMMARY_SAMPLES).contains(&limit) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording window"));
     }
     let root = root.canonicalize()?;
@@ -454,7 +485,7 @@ pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequ
     }
     index.seek(SeekFrom::Start(keyframe_offset))?;
     let mut previous = None;
-    let mut samples = Vec::new();
+    let mut visited = 0usize;
     let mut truncated = false;
     loop {
         line.clear();
@@ -496,18 +527,15 @@ pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequ
             }
         };
         if entry.elapsed_us >= start_us && after_sequence.is_none_or(|after| sample.timing.sequence > after) {
-            if samples.len() >= limit {
+            if visited >= limit {
                 truncated = true;
                 break;
             }
-            samples.push(ReconstructedSample {
-                timing: sample.timing,
-                snapshot: previous.clone(),
-                unavailable,
-            });
+            visit(&sample.timing, previous.as_ref(), unavailable)?;
+            visited += 1;
         }
     }
-    Ok(Window { samples, truncated })
+    Ok(truncated)
 }
 
 /// A caller must first establish that the recording is terminal and belongs
