@@ -60,7 +60,7 @@ use folderstorm_mcp_bridge::protocol::{self, ASK_TIMEOUT, BAKE_WAIT_DEFAULT, BAK
 use folderstorm_mcp_bridge::receipts::{self, Admission, Late, Ledger, Receipt, State, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
 use folderstorm_mcp_bridge::server::VIEWER_TIMEOUT;
-use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Permissions, ToolError, binding};
+use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Level, Permissions, ToolError, binding};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
