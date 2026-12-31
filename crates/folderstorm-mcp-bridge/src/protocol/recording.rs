@@ -166,7 +166,8 @@ fn compare_schema() -> Value {
         "recording_id":id(),"track_id":{"type":"string","maxLength":64},
         "anchor":{"oneOf":[
             {"type":"object","additionalProperties":false,"required":["kind","elapsed_us"],"properties":{"kind":{"const":"elapsed"},"elapsed_us":{"type":"integer","minimum":0}}},
-            {"type":"object","additionalProperties":false,"required":["kind","sequence"],"properties":{"kind":{"enum":["marker","control"]},"sequence":{"type":"integer","minimum":1}}}
+            {"type":"object","additionalProperties":false,"required":["kind","sequence"],"properties":{"kind":{"enum":["marker","control"]},"sequence":{"type":"integer","minimum":1}}},
+            {"type":"object","additionalProperties":false,"required":["kind","start_us","end_us","distance_m","max_gap_us"],"properties":{"kind":{"const":"path_distance"},"start_us":{"type":"integer","minimum":0},"end_us":{"type":"integer","minimum":1},"distance_m":{"type":"number","minimum":0},"max_gap_us":{"type":"integer","minimum":50000,"maximum":5000000}}}
         ]}
     }});
     json!({"type":"object","additionalProperties":false,"required":["viewer_session","baseline","candidate","field","start_offset_us","step_us","points","max_distance_us","tolerance","minimum_coverage"],"properties":{

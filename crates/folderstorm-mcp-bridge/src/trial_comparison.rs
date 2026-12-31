@@ -51,6 +51,64 @@ pub fn vector_position_field(field: &str) -> bool {
     )
 }
 
+/// Streaming first observed path-distance crossing, with no pose interpolation.
+/// A missing observation, region transition or large gap before the crossing
+/// makes the anchor indeterminate.
+pub struct PathDistanceSearch {
+    distance_m: f64,
+    start_us: u64,
+    max_gap_us: u64,
+    previous: Option<(u64, u64, ObservedValue)>,
+    accumulated: f64,
+    invalid: bool,
+    pub anchor: Option<(u64, f64)>,
+}
+
+impl PathDistanceSearch {
+    pub fn new(distance_m: f64, start_us: u64, max_gap_us: u64) -> Self {
+        Self {
+            distance_m,
+            start_us,
+            max_gap_us,
+            previous: None,
+            accumulated: 0.0,
+            invalid: false,
+            anchor: None,
+        }
+    }
+
+    pub fn observe(&mut self, timing: &crate::recording::Due, snapshot: Option<&crate::object_properties::Snapshot>, object_id: &str) {
+        if self.invalid || self.anchor.is_some() {
+            return;
+        }
+        let next = (|| {
+            let snapshot = snapshot.filter(|snapshot| snapshot.object_id == object_id)?;
+            let observation = snapshot.fields.get("transform.region_position")?;
+            if observation.availability != Availability::Available || observation.frame != Some(Frame::Region) {
+                return None;
+            }
+            let value = ObservedValue::read(observation.value.as_ref()?, true)?;
+            let elapsed = timing.elapsed_us;
+            if let Some((time, region, old)) = self.previous {
+                if elapsed <= time || elapsed - time > self.max_gap_us || region != snapshot.region_handle || timing.missed_intervals > 0 {
+                    return None;
+                }
+                self.accumulated += old.delta(value)?.0;
+            } else if elapsed.saturating_sub(self.start_us) > self.max_gap_us {
+                return None;
+            }
+            Some((elapsed, snapshot.region_handle, value))
+        })();
+        self.previous = next;
+        self.invalid = next.is_none();
+        if let Some((elapsed, _, _)) = next
+            && self.accumulated >= self.distance_m
+        {
+            self.anchor = Some((elapsed, self.accumulated));
+        }
+    }
+}
+
 struct Point<'a> {
     time: u64,
     sequence: u64,
@@ -268,6 +326,38 @@ mod tests {
             unavailable: value.is_none().then_some(Availability::Unknown),
         }
     }
+    #[test]
+    fn path_distance_anchors_original_crossing_and_rejects_unobserved_segments() {
+        let make = |time, seq, region, coordinates| {
+            let mut sample = point(time, seq, Some(0.0));
+            let snapshot = sample.snapshot.as_mut().expect("present");
+            snapshot.region_handle = region;
+            snapshot.fields.insert(
+                "transform.region_position".into(),
+                Observation::available(json!(coordinates), Source::Calculated, Freshness::Cached, Some(Frame::Region)),
+            );
+            sample
+        };
+        let mut samples = [
+            make(100_000, 1, 1, [0.0, 0.0, 0.0]),
+            make(200_000, 2, 1, [1.0, 0.0, 0.0]),
+            make(300_000, 3, 1, [1.0, 2.0, 0.0]),
+        ];
+        let run = |samples: &[ReconstructedSample], max_gap| {
+            let mut search = PathDistanceSearch::new(2.5, 100_000, max_gap);
+            for sample in samples {
+                search.observe(&sample.timing, sample.snapshot.as_ref(), "object");
+            }
+            search.anchor
+        };
+        assert_eq!(run(&samples, 100_000), Some((300_000, 3.0)));
+        assert_eq!(run(&samples, 50_000), None);
+        samples[1].snapshot.as_mut().expect("present").region_handle = 2;
+        assert_eq!(run(&samples, 100_000), None);
+        samples[1].snapshot = None;
+        assert_eq!(run(&samples, 100_000), None);
+    }
+
     #[test]
     fn independent_target_position_comparison_reports_vector_distance_and_frame_mismatch() {
         let field = "transform.region_position";
