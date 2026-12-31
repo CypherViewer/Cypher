@@ -4902,16 +4902,32 @@ fn recorded_viewer_timing_distinguishes_frame_stall_transport_and_region_handoff
     assert_eq!(stalled.fields["timing.viewer_gpu_result_age"].value, Some(json!(0.0)));
     assert_eq!(stalled.fields["timing.session_packets_in"].value, Some(json!(19)));
     assert_eq!(stalled.fields["timing.sim_fps"].availability, Availability::Unknown);
-    let neighbor = region.wrapping_add(256u64 << 32);
-    world.main_region = Some(neighbor);
-    world.mcp_timing.handoff(neighbor, after);
-    let changed = sample(&mut desk, &world, after + Duration::from_millis(50));
-    assert_eq!(changed.fields["timing.main_region_handoff_serial"].value, Some(json!(2)));
-    assert_eq!(changed.fields["timing.main_ping"].availability, Availability::Unknown);
     let stale = sample(&mut desk, &world, after + Duration::from_secs(4));
     assert_eq!(stale.fields["timing.viewer_frame_time"].availability, Availability::Stale);
     assert_eq!(stale.fields["timing.session_packets_in"].availability, Availability::Stale);
     assert_eq!(stale.fields["timing.viewer_frame_age"].value, Some(json!(4.0)));
+
+    let neighbor = region.wrapping_add(256u64 << 32);
+    let changed_at = after + Duration::from_millis(50);
+    let mut mismatched = frame(changed_at, 72, 50.0, 120, 4050, 4, 1);
+    mismatched.transport.as_mut().expect("transport").main_ping = Some(MainPing {
+        region: neighbor,
+        received_at: changed_at,
+        milliseconds: 141.0,
+    });
+    world.mcp_timing.frame(mismatched);
+    let changed = sample(&mut desk, &world, changed_at);
+    assert_eq!(changed.fields["timing.main_region_handoff_serial"].value, Some(json!(1)));
+    assert_eq!(changed.fields["timing.main_ping"].availability, Availability::Unknown);
+
+    world.main_region = Some(neighbor);
+    world.mcp_timing.handoff(neighbor, changed_at);
+    assert_eq!(world.mcp_timing.handoff_count, 2);
+    assert_eq!(world.mcp_timing.handoff_at, Some(changed_at));
+    assert!(matches!(
+        building::Building::recording_snapshot(desk.objects(), &world, &track, "viewer", 1, changed_at),
+        Err(Availability::PermissionDenied)
+    ));
 }
 
 #[test]
