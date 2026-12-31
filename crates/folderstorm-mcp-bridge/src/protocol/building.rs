@@ -21,6 +21,11 @@ pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
 pub const SHAPE: &str = "build_object_shape";
 pub const PHYSICS: &str = "build_object_physics";
+pub const BATCH_PREVIEW: &str = "build_batch_preview";
+pub const BATCH_START: &str = "build_batch_start";
+pub const BATCH_STATUS: &str = "build_batch_status";
+pub const BATCH_CANCEL: &str = "build_batch_cancel";
+pub const BATCH_RESTORE: &str = "build_batch_restore_preview";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
 pub const REZ_PRIMITIVE: &str = "build_rez_primitive";
@@ -57,7 +62,15 @@ pub fn is_change(tool: &str) -> bool {
     handles(tool)
         && !matches!(
             tool,
-            OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT
+            OBJECT_GET
+                | PERMISSIONS_GET
+                | PROPERTY_CATALOGUE
+                | OBJECT_INSPECT
+                | LINKSET_INSPECT
+                | BATCH_PREVIEW
+                | BATCH_STATUS
+                | BATCH_CANCEL
+                | BATCH_RESTORE
         )
 }
 
@@ -285,6 +298,16 @@ fn face() -> Value {
     json!({"type": "integer", "minimum": 0, "maximum": FACES_MAX - 1, "description": "The face number, from build_object_get."})
 }
 
+fn batch_preview_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["tool","arguments"],"properties":{"tool":{"enum":[TRANSFORM,SURFACE,PHYSICS]},"arguments":{"type":"object","description":"Ordinary Build arguments including object_id and current revision; no client_request_id or asset-changing edits."}}}}}})
+}
+fn batch_plan_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"}}})
+}
+fn batch_restore_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"},"indices":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":0}}}})
+}
+
 fn physics_schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{
         "object_id":id(OBJECT_ID),"revision":id(REVISION),"physics_revision":id("Fresh physics.revision from a refreshed complete per-link inspection."),
@@ -394,6 +417,52 @@ fn object_next_owner_schema() -> Value {
 
 /// The building tools.
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_PREVIEW,
+            "Preview up to sixteen reversible native Build steps with exact object revisions, selected before-values and topology. No grid changes.",
+            batch_preview_schema,
+            GET_WAIT,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        also: Some(Class::Read),
+        ..change(
+            BATCH_START,
+            "Start a confirmed Build batch plan exactly once. Each step is rechecked and submitted through ordinary Build permissions and its own receipt. Poll build_batch_status for progress.",
+            Class::Build,
+            batch_plan_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_STATUS,
+            "Read batch per-step status, observed values and individual receipts.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_CANCEL,
+            "Stop unsent batch steps; any already sent operation may settle. Existing results remain available.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_RESTORE,
+            "Preview selective restoration of confirmed batch steps in reverse order, refusing changed fields or topology.",
+            batch_restore_schema,
+            GET_WAIT,
+        )
+    },
     ToolSpec {
         group: crate::binding::PHYSICS,
         ..change(
@@ -515,7 +584,8 @@ mod tests {
             assert!(super::super::TOOLS.iter().all(|other| other.name != t.name), "{} unique", t.name);
             assert!(t.bound(), "{} bound to one login", t.name);
             match t.name {
-                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT => {
+                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT | BATCH_PREVIEW | BATCH_STATUS
+                | BATCH_CANCEL | BATCH_RESTORE => {
                     assert_eq!(t.class, Some(Class::Read), "{}", t.name);
                     assert!(!t.changes() && !needs_client_request_id(t.name) && !is_change(t.name));
                 }
@@ -542,7 +612,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 17);
+        assert_eq!(BUILDING_TOOLS.len(), 22);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);

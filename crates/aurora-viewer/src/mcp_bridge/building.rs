@@ -25,6 +25,7 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+pub(crate) mod batch;
 mod linksets;
 mod physics_edit;
 mod property_inspection;

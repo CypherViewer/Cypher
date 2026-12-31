@@ -933,6 +933,9 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
             rt.desk.tick_uploads(cx.get_or_insert_with(context), now);
         }
         rt.desk.tick_reads(view.world, now);
+        if rt.desk.build_batch_busy() {
+            rt.desk.tick_build_batch(cx.get_or_insert_with(context), now);
+        }
         // Folderstorm: the gesture and pose tools' waits, playback and session
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);

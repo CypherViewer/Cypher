@@ -156,3 +156,28 @@ unrequested values and the current root flags, even when a child's flag copy is
 stale. Full simulator readback must match the expected complete parameter set.
 Root flags and material codes require a subsequent full object update. Enabling
 physics may change simulator motion. Refresh the materials after a preset change.
+
+### Reversible Build batches
+
+`build_batch_preview` takes up to 16 ordered steps using ordinary
+`build_object_transform`, `build_object_surface` or `build_object_physics`
+arguments and current object revisions. It validates each action, captures
+selected before-values and current link relationships, and returns a five-minute
+plan with normalized requests. Asset-changing, material-preset and topology
+changes are excluded because their previous state may not be safely restorable.
+Use one patch per operation and target (one per face for surface edits).
+
+`build_batch_start` takes the plan ID and a request ID. Steps run sequentially
+through the ordinary Build permission and receipt path, with fresh revisions and
+a check that the selected before-values and link topology still match. Poll
+`build_batch_status` for individual operation IDs, observed values, and refused or
+unconfirmed steps. A failure stops the remaining steps; the simulator does not
+provide atomic transactions. `build_batch_cancel` cancels unsent steps and
+preserves the report of already sent operations.
+
+`build_batch_restore_preview` creates a fresh reverse-order plan for observed
+steps. Optionally select step indices. If a selected field no longer matches its
+observed post-edit value, or link topology changed, restoration is refused. The
+restore uses the same bounded, verified path and preserves unrelated channels.
+Tolerance is 0.01 m for position, 0.1 degrees for rotation, texture-entry wire
+quantization for colors/glow and the native physics/transform readback tolerances.
