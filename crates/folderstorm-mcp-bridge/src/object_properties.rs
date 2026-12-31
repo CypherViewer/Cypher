@@ -1,0 +1,526 @@
+//! Versioned, permission-filtered object property data shared by inspection
+//! and future recording/replay. Observations describe a local sampling
+//! instant, never an inferred simulator update timestamp.
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const VERSION: u32 = 1;
+pub const MAX_TARGETS: usize = 16;
+pub const MAX_FIELDS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Availability {
+    Available,
+    Unknown,
+    Unsupported,
+    Pending,
+    Stale,
+    PermissionDenied,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Received,
+    ViewerState,
+    Predicted,
+    Rendered,
+    Calculated,
+    ScriptReported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Freshness {
+    Cached,
+    Refreshed,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Frame {
+    Region,
+    Parent,
+    PrimLocal,
+    TextureUv,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    Uuid,
+    UuidList,
+    Text,
+    Bool,
+    Integer,
+    Number,
+    Vec2,
+    Vec3,
+    QuatXyzw,
+    Rgba,
+    Rights,
+    Enum,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct FieldSpec {
+    pub path: &'static str,
+    pub kind: ValueKind,
+    pub units: &'static str,
+    pub source: Source,
+    pub face: bool,
+    pub edit: Option<&'static str>,
+    pub notes: &'static str,
+    pub edit_range: Option<[f64; 2]>,
+    pub wire_step: Option<f64>,
+    pub enum_values: &'static [&'static str],
+}
+
+macro_rules! field {
+    ($path:literal, $kind:ident, $units:literal, $source:ident, $face:expr, $edit:expr, $notes:literal) => {
+        FieldSpec {
+            path: $path,
+            kind: ValueKind::$kind,
+            units: $units,
+            source: Source::$source,
+            face: $face,
+            edit: $edit,
+            notes: $notes,
+            edit_range: match $path.as_bytes() {
+                b"face.color" | b"face.glow" => Some([0.0, 1.0]),
+                b"face.uv_scale" => Some([-100.0, 100.0]),
+                b"face.uv_offset" => Some([-1.0, 1.0]),
+                b"face.uv_rotation" => Some([-std::f32::consts::TAU as f64, std::f32::consts::TAU as f64]),
+                _ => None,
+            },
+            wire_step: match $path.as_bytes() {
+                b"face.color" | b"face.glow" => Some(1.0 / 255.0),
+                _ => None,
+            },
+            enum_values: match $path.as_bytes() {
+                b"face.texture_kind" => &["default", "blank", "transparent", "other"],
+                _ => &[],
+            },
+        }
+    };
+}
+
+/// Paths are stable across the viewer, inspector and recordings. Unsupported
+/// native controls are listed in the parity matrix until their data path is
+/// implemented. Asset identities are deliberately absent.
+pub const FIELDS: &[FieldSpec] = &[
+    field!(
+        "object.name",
+        Text,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Refreshed only with object properties."
+    ),
+    field!(
+        "object.description",
+        Text,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Refreshed only with object properties."
+    ),
+    field!(
+        "object.root_id",
+        Uuid,
+        "",
+        Calculated,
+        false,
+        None,
+        "Root UUID in the currently loaded family."
+    ),
+    field!(
+        "object.parent_id",
+        Uuid,
+        "",
+        Calculated,
+        false,
+        None,
+        "Absent for a world root; unknown if the parent is unresolved."
+    ),
+    field!(
+        "object.prim_ids",
+        UuidList,
+        "",
+        Calculated,
+        false,
+        None,
+        "Loaded linkset member UUIDs; an incomplete scene can omit members."
+    ),
+    field!(
+        "transform.position",
+        Vec3,
+        "m",
+        ViewerState,
+        false,
+        Some("build_object_transform"),
+        "Region axes for roots; parent-local for children."
+    ),
+    field!(
+        "transform.rotation",
+        QuatXyzw,
+        "unit quaternion",
+        ViewerState,
+        false,
+        Some("build_object_transform"),
+        "Region axes for roots; parent-local for children, x,y,z,w."
+    ),
+    field!(
+        "transform.scale",
+        Vec3,
+        "m",
+        ViewerState,
+        false,
+        Some("build_object_transform"),
+        "Prim scale in local axes, not bounds or collision dimensions."
+    ),
+    field!(
+        "flags.physical",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Last object update; native feature edit not yet exposed."
+    ),
+    field!("flags.phantom", Bool, "", ViewerState, false, None, "Last object update."),
+    field!("flags.temporary", Bool, "", ViewerState, false, None, "Last object update."),
+    field!(
+        "permissions.may_move",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Object update flag; does not authorize an edit by itself."
+    ),
+    field!(
+        "permissions.may_copy",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Object update flag; does not authorize asset export."
+    ),
+    field!(
+        "permissions.base",
+        Rights,
+        "",
+        Received,
+        false,
+        None,
+        "Copy/modify/transfer, needs refreshed properties."
+    ),
+    field!(
+        "permissions.owner",
+        Rights,
+        "",
+        Received,
+        false,
+        None,
+        "Copy/modify/transfer, needs refreshed properties."
+    ),
+    field!(
+        "permissions.next_owner",
+        Rights,
+        "",
+        Received,
+        false,
+        Some("build_object_next_owner_set"),
+        "Copy/modify/transfer, needs refreshed properties."
+    ),
+    field!(
+        "geometry.face_count",
+        Integer,
+        "",
+        Calculated,
+        false,
+        None,
+        "Viewer-derived face count; mesh data may be incomplete."
+    ),
+    field!(
+        "face.color",
+        Rgba,
+        "0..1",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "RGBA including opacity; texture-entry quantization applies."
+    ),
+    field!(
+        "face.glow",
+        Number,
+        "0..1",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Texture-entry glow, not light intensity."
+    ),
+    field!(
+        "face.fullbright",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Legacy texture-entry flag."
+    ),
+    field!(
+        "face.uv_scale",
+        Vec2,
+        "repeats",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Texture repeats S,T."
+    ),
+    field!(
+        "face.uv_offset",
+        Vec2,
+        "UV",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Texture offset S,T."
+    ),
+    field!(
+        "face.uv_rotation",
+        Number,
+        "rad",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Texture rotation in radians."
+    ),
+    field!(
+        "face.texture_kind",
+        Enum,
+        "",
+        Calculated,
+        true,
+        Some("build_object_surface"),
+        "Only the existing safe texture-kind classification; no asset UUID."
+    ),
+    field!(
+        "face.pbr_present",
+        Bool,
+        "",
+        Calculated,
+        true,
+        Some("build_object_material"),
+        "Presence of material, no protected ID or override data."
+    ),
+    field!(
+        "physics.mass",
+        Number,
+        "kg",
+        Received,
+        false,
+        None,
+        "Unsupported until actual simulator mass is available; never substitute density or zero."
+    ),
+    field!(
+        "physics.shape",
+        Enum,
+        "",
+        Received,
+        false,
+        None,
+        "Native Physics panel support is tracked separately."
+    ),
+    field!(
+        "physics.density",
+        Number,
+        "kg/m^3",
+        Received,
+        false,
+        None,
+        "Native Physics panel support is tracked separately."
+    ),
+];
+
+pub fn field_spec(path: &str) -> Option<&'static FieldSpec> {
+    FIELDS.iter().find(|field| field.path == path)
+}
+
+/// Unknown field paths and extra metadata survive deserializing historic or
+/// future recordings. Availability and value are intentionally separate:
+/// an unavailable sample must carry no plausible numeric value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Observation {
+    pub availability: Availability,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+    pub freshness: Freshness,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wire_step: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl Observation {
+    pub fn available(value: Value, source: Source, freshness: Freshness, frame: Option<Frame>) -> Self {
+        if value.is_null() {
+            return Self::unavailable(Availability::Unknown);
+        }
+        Self {
+            availability: Availability::Available,
+            value: Some(value),
+            source: Some(source),
+            freshness,
+            units: None,
+            wire_step: None,
+            frame,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_spec(mut self, spec: &FieldSpec) -> Self {
+        self.units = Some(spec.units.to_owned());
+        self.wire_step = spec.wire_step;
+        self
+    }
+
+    pub fn unavailable(availability: Availability) -> Self {
+        Self {
+            availability,
+            value: None,
+            source: None,
+            freshness: Freshness::Unknown,
+            units: None,
+            wire_step: None,
+            frame: None,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub schema_version: u32,
+    pub object_id: String,
+    pub region_handle: u64,
+    pub sampled_at_unix_ms: u64,
+    pub revision: String,
+    pub fields: BTreeMap<String, Observation>,
+    /// Face index is zero-based for the specified prim, not a linkset-wide
+    /// number. Stable identity is the prim UUID plus this index.
+    pub faces: BTreeMap<u8, BTreeMap<String, Observation>>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FieldChange {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<u8>,
+}
+
+impl Snapshot {
+    /// Compare only caller-authorized values and their availability, source
+    /// and frame. A different sampling time alone is not a property change.
+    pub fn changes_since(&self, earlier: &Self) -> Option<Vec<FieldChange>> {
+        if self.object_id != earlier.object_id
+            || self.region_handle != earlier.region_handle
+            || self.schema_version != earlier.schema_version
+        {
+            return None;
+        }
+        let mut changes = Vec::new();
+        fn compare_fields(
+            now: &BTreeMap<String, Observation>,
+            old: &BTreeMap<String, Observation>,
+            face: Option<u8>,
+            changes: &mut Vec<FieldChange>,
+        ) {
+            for path in now.keys().chain(old.keys()).collect::<std::collections::BTreeSet<_>>() {
+                let differs = match (now.get(path), old.get(path)) {
+                    (Some(a), Some(b)) => {
+                        a.availability != b.availability || a.value != b.value || a.source != b.source || a.frame != b.frame
+                    }
+                    (None, None) => false,
+                    _ => true,
+                };
+                if differs {
+                    changes.push(FieldChange { path: path.clone(), face });
+                }
+            }
+        }
+        compare_fields(&self.fields, &earlier.fields, None, &mut changes);
+        let empty = BTreeMap::new();
+        for face in self
+            .faces
+            .keys()
+            .chain(earlier.faces.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            compare_fields(
+                self.faces.get(face).unwrap_or(&empty),
+                earlier.faces.get(face).unwrap_or(&empty),
+                Some(*face),
+                &mut changes,
+            );
+        }
+        Some(changes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn missing_values_are_not_zero_and_older_unknown_fields_round_trip() {
+        let old = json!({"schema_version":0,"object_id":"00000000-0000-0000-0000-000000000000","region_handle":1,
+            "sampled_at_unix_ms":77,"revision":"rev-old","fields":{"future.field":{"availability":"unknown","freshness":"unknown","future_metadata":42}},
+            "faces":{}, "future_snapshot_metadata":"retained"});
+        let snapshot: Snapshot = serde_json::from_value(old.clone()).expect("older recording");
+        assert_eq!(serde_json::to_value(snapshot).expect("round trip"), old);
+        assert!(Observation::unavailable(Availability::Unsupported).value.is_none());
+    }
+
+    #[test]
+    fn changes_use_values_and_frames_not_clock_and_reject_region_changes() {
+        let mut prior = Snapshot {
+            schema_version: VERSION,
+            object_id: "00000000-0000-0000-0000-000000000000".into(),
+            region_handle: 1,
+            sampled_at_unix_ms: 1,
+            revision: "rev-1".into(),
+            fields: BTreeMap::new(),
+            faces: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        };
+        prior.fields.insert(
+            "transform.position".into(),
+            Observation::available(json!([1, 2, 3]), Source::Received, Freshness::Cached, Some(Frame::Region)),
+        );
+        let mut next = prior.clone();
+        next.sampled_at_unix_ms = 2;
+        assert!(next.changes_since(&prior).expect("same object").is_empty());
+        next.fields.get_mut("transform.position").expect("field").frame = Some(Frame::Parent);
+        assert_eq!(next.changes_since(&prior).expect("same object").len(), 1);
+        next.region_handle = 2;
+        assert!(next.changes_since(&prior).is_none());
+    }
+}

@@ -21,6 +21,7 @@ pub mod client;
 pub mod controller;
 pub mod discovery;
 mod http;
+pub mod object_properties;
 pub mod policy;
 pub mod protocol;
 pub mod receipts;
