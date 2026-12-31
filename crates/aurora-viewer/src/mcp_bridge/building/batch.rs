@@ -262,7 +262,10 @@ impl Batches {
             let target = target(objects, cx, &arguments)?;
             let object = world.objects.get(target.idx).ok_or_else(|| stale("missing target"))?;
             let (pending, _) = Pending::detached(tool, arguments.clone(), false, None);
-            let planned = building.plan(&pending, objects, cx, now, false)?;
+            let planned = building.plan(&pending, objects, cx, now, false).map_err(|mut error| {
+                error.message = format!("Build batch step {} ({tool}): {}", steps.len(), error.message);
+                error
+            })?;
             if !matches!(&planned.work, Work::Build(_)) {
                 return Err(invalid("step must be a native Build edit"));
             }
