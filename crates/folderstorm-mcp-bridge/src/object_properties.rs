@@ -108,6 +108,7 @@ macro_rules! field {
                 _ => None,
             },
             enum_values: match $path.as_bytes() {
+                b"face.legacy_alpha_mode" => &["inherited", "opaque", "blend", "mask", "emissive"],
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
                 b"geometry.kind" => &["parametric", "sculpt", "mesh"],
                 b"physics.shape" => &["prim", "none", "convex_hull"],
@@ -1107,6 +1108,123 @@ pub const FIELDS: &[FieldSpec] = &[
         true,
         None,
         "Legacy normal/specular material presence; no asset identity."
+    ),
+    field!(
+        "face.legacy_alpha_mode",
+        Enum,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Stored legacy alpha interpretation, or inherited texture format."
+    ),
+    field!(
+        "face.legacy_alpha_cutoff",
+        Integer,
+        "byte",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Legacy alpha mask cutoff."
+    ),
+    field!(
+        "face.legacy_normal_present",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Normal map presence only."
+    ),
+    field!(
+        "face.legacy_normal_scale",
+        Vec2,
+        "repeats",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Normal map repeats."
+    ),
+    field!(
+        "face.legacy_normal_offset",
+        Vec2,
+        "UV",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Normal map offset."
+    ),
+    field!(
+        "face.legacy_normal_rotation",
+        Number,
+        "rad",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Normal map rotation."
+    ),
+    field!(
+        "face.legacy_specular_present",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Specular map presence only."
+    ),
+    field!(
+        "face.legacy_specular_scale",
+        Vec2,
+        "repeats",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Specular map repeats."
+    ),
+    field!(
+        "face.legacy_specular_offset",
+        Vec2,
+        "UV",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Specular map offset."
+    ),
+    field!(
+        "face.legacy_specular_rotation",
+        Number,
+        "rad",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Specular map rotation."
+    ),
+    field!(
+        "face.legacy_specular_color",
+        Rgba,
+        "normalized",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Specular sRGB color and alpha."
+    ),
+    field!(
+        "face.legacy_glossiness",
+        Integer,
+        "byte",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Legacy specular exponent."
+    ),
+    field!(
+        "face.legacy_environment",
+        Integer,
+        "byte",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Legacy environment intensity."
     ),
     field!(
         "face.uv_scale",

@@ -114,6 +114,7 @@ fn object_mut(world: &mut World) -> &mut crate::world::objects::Object {
 
 pub(super) fn ctx(world: &World) -> Ctx<'_> {
     Ctx {
+        legacy_textures: None,
         inv: &world.inventory,
         session: Session::Demo,
         worn: HashSet::new(),
@@ -3791,4 +3792,94 @@ fn native_arrangement_verifies_each_rotated_root_and_uses_native_grid() {
     }
     desk.tick_reads(&world, now);
     assert_eq!(answered(&answer).expect("snap observed")["done"], true);
+}
+
+#[test]
+fn legacy_material_patch_preserves_unselected_faces_and_protected_map_identity() {
+    use crate::scene::legacy_mat::{LegacyMaterial, alpha_mode, unzip_llsd};
+    let mut world = plaza();
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let original_id = Uuid::from_u128(0x1234);
+    let private_normal = Uuid::from_u128(0xfeed);
+    let private_specular = Uuid::from_u128(0xbeef);
+    let original = LegacyMaterial {
+        normal_map: private_normal,
+        specular_map: private_specular,
+        normal_st: [2.0, 3.0, 0.1, 0.2],
+        specular_exp: 50,
+        env_intensity: 30,
+        diffuse_alpha_mode: alpha_mode::MASK,
+        alpha_cutoff: 75,
+        ..Default::default()
+    };
+    world.legacy_materials.insert(original_id, original.clone());
+    let entry = object_mut(&mut world).te.as_mut().expect("texture entry");
+    Arc::make_mut(entry).faces[0].material_id = original_id;
+    Arc::make_mut(entry).faces[1].material_id = original_id;
+    let before = read(&mut desk, &world, now).expect("legacy read");
+    assert_eq!(before["faces"][0]["legacy_normal_present"], true);
+    assert_eq!(before["faces"][0]["legacy_alpha_mode"], "mask");
+    assert_eq!(before["faces"][0]["legacy_glossiness"], 50);
+    for protected in [private_normal, private_specular, original_id] {
+        assert!(!before.to_string().contains(&protected.to_string()));
+    }
+    let rev = before["revision"].clone();
+    world.inventory.items.get_mut(&TEXTURE).expect("fixture texture").owner_mask &= !actions::TRANSFER;
+    assert_eq!(
+        code(plan(
+            &mut desk,
+            &world,
+            MATERIAL,
+            json!({"object_id":the_box(),"revision":rev,"face":0,"legacy":{"normal_item":TEXTURE},"client_request_id":"legacy-denied"}),
+            now
+        )),
+        ErrorCode::NotAllowed
+    );
+    let (change, answer) = call(
+        MATERIAL,
+        json!({"object_id":the_box(),"revision":rev,"face":0,"legacy":{"glossiness":180,"normal_rotation":0.25},"client_request_id":"legacy-patch"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Cap { cap, put, body, .. } = &send.command else {
+        panic!("native material capability")
+    };
+    assert_eq!(cap, "RenderMaterials");
+    assert!(*put);
+    let decoded = unzip_llsd(body["Zipped"].as_binary()).expect("native body");
+    let entries = decoded["FullMaterialsPerFace"].as_array();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["Face"].as_i32(), 0);
+    let mut expected = original.clone();
+    expected.specular_exp = 180;
+    expected.normal_rot = 0.25;
+    assert_eq!(entries[0]["Material"], expected.to_llsd());
+    assert!(answer.try_recv().is_err());
+    for event in sim.reply(&world, &send.command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("native readback")["done"], true);
+    let after = read(&mut desk, &world, now).expect("updated material");
+    assert_eq!(after["faces"][0]["legacy_glossiness"], 180);
+    assert_eq!(after["faces"][1]["legacy_glossiness"], 50);
+    assert_eq!(after["faces"][0]["legacy_environment"], 30);
+    assert!(!after.to_string().contains(&private_normal.to_string()));
+    let (reset, answer) = call(
+        MATERIAL,
+        json!({"object_id":the_box(),"revision":after["revision"],"face":0,"reset_legacy":true,"client_request_id":"legacy-reset"}),
+    );
+    desk.take(reset, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    for event in sim.reply(&world, &send.command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("reset readback")["done"], true);
+    let after = read(&mut desk, &world, now).expect("reset material");
+    assert_eq!(after["faces"][0]["legacy_alpha_mode"], "inherited");
+    assert_eq!(after["faces"][0]["legacy_normal_present"], false);
+    assert_eq!(after["faces"][1]["legacy_glossiness"], 50);
 }

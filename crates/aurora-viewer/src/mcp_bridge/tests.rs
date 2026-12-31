@@ -55,6 +55,7 @@ fn ctx(inv: &Inventory) -> Ctx<'_> {
         );
     }
     Ctx {
+        legacy_textures: None,
         inv,
         session: Session::Demo,
         worn,

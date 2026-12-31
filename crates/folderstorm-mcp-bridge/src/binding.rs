@@ -111,7 +111,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_TRIGGERS, 2),
     (BUILD_FEATURES, 2),
-    (BUILDING, 7), // Face masks and PBR override patches.
+    (BUILDING, 8), // Face masks and PBR override patches.
     (PHYSICS, 1),
     (BUILD_BATCH, 1),
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
@@ -229,6 +229,15 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
     {
         return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
+    if spec.name == building::MATERIAL
+        && (arguments.get("legacy").is_some() || arguments.get("reset_legacy").is_some())
+        && viewer.get(BUILDING).is_none_or(|version| *version < 8)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for native legacy material edits",
+        ));
     }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.

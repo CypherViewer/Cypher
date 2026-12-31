@@ -45,6 +45,7 @@ pub enum Session {
 
 /// What the tools read, gathered by the frame thread.
 pub struct Ctx<'a> {
+    pub legacy_textures: Option<&'a crate::scene::textures::TextureStreamer>,
     pub inv: &'a Inventory,
     pub session: Session,
     /// Worn clothing and body parts (Current Outfit links) and attached

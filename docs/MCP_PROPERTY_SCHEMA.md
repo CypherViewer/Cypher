@@ -291,3 +291,20 @@ takes one to sixteen explicit roots and `grid_resolution` in metres. It uses
 the native XY grid calculation while preserving Z, scale and rotation. Both
 use one native transform packet for roots in the current region. The result
 reports the resulting positions and waits for every root to be observed.
+
+### Native legacy face materials
+
+`build_object_material` accepts `legacy` for a per-face Blinn-Phong material
+patch, or `reset_legacy: true` to remove it and restore inherited format.
+A `legacy` patch supports normal/specular inventory textures (null removes the
+map), independent UV scale/offset/rotation, normalized specular colour,
+byte glossiness/environment, `alpha_mode` opaque/blend/mask/emissive and byte
+alpha cutoff. The selected face's current received definition is required to
+preserve untouched channels; a new legacy material starts with the native
+texture-format alpha mode. New map items must have full effective creator
+permissions. No raw map IDs appear in inspection or recording fields.
+A guarded request targets one explicit face selection up to the region's
+RenderMaterials transaction limit; split larger sets into explicit selections.
+The result waits for received texture entries and material definitions with
+matching wire values. Missing cached definitions remain unavailable, including
+when sampling historical fields.
