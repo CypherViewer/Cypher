@@ -636,6 +636,17 @@ impl Desk {
             }
             return call.answer(result);
         }
+        if self.scenario.active()
+            && matches!(
+                call.tool.as_str(),
+                build_tool::BATCH_PREVIEW | build_tool::BATCH_START | build_tool::BATCH_RESTORE | build_tool::BATCH_CANCEL
+            )
+        {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::Busy,
+                "the active scenario owns the Build batch runner",
+            )));
+        }
         if self.scenario.active() && call.tool == nav_tools::CONTROL {
             return call.answer(Err(ToolError::new(
                 ErrorCode::Busy,

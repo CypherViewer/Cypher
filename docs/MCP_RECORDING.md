@@ -308,10 +308,14 @@ seat identity, recording capture configuration, and up to four total trials
 including repetitions. Each trial may contain reversible native Build `setup`
 patches on explicitly named recorded targets, timed held controls, bounded
 waits, observable threshold waits, markers and numeric metric assertions.
+Up to three `build` steps per trial can apply the same guarded patches while
+recording, using `patches` and a bounded `timeout_ms`. A measured build step
+records its native batch receipt before advancing.
 Set Build, Read, Navigation and optionally Camera permissions to Allow as used.
 Setup resolves fresh revisions, uses the guarded batch pipeline and verifies
 initial pose after setup. On trial end or cancellation, held controls release
-and only confirmed setup changes are eligible for conflict-aware restoration.
+and only confirmed setup and recorded Build changes are eligible for conflict-aware
+restoration in reverse batch order.
 A conflict leaves the observed newer state and an inconclusive partial report.
 Reports include trial evidence IDs, achieved step timings, configuration,
 observed metrics, assertion outcomes and cleanup details. The raw captures

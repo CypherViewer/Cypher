@@ -77,6 +77,10 @@ pub enum Step {
     Mark {
         label: String,
     },
+    Build {
+        patches: Vec<BuildPatch>,
+        timeout_ms: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -132,13 +136,36 @@ impl Step {
     pub fn maximum_ms(&self) -> u64 {
         match self {
             Self::Hold { duration_ms, .. } | Self::Wait { duration_ms } => *duration_ms,
-            Self::WaitFor { timeout_ms, .. } => *timeout_ms,
+            Self::WaitFor { timeout_ms, .. } | Self::Build { timeout_ms, .. } => *timeout_ms,
             Self::Mark { .. } => 0,
         }
     }
 }
 
+impl Trial {
+    pub fn requires_build(&self) -> bool {
+        !self.setup.is_empty() || self.steps.iter().any(|step| matches!(step, Step::Build { .. }))
+    }
+}
+
 impl Plan {
+    fn valid_patches(&self, patches: &[BuildPatch]) -> bool {
+        patches.len() <= 8
+            && patches.iter().all(|patch| {
+                matches!(
+                    patch.tool.as_str(),
+                    "build_object_transform" | "build_object_surface" | "build_object_physics"
+                ) && patch.arguments.as_object().is_some_and(|args| {
+                    !args.is_empty()
+                        && !["revision", "physics_revision", "client_request_id", "texture_item", "material_code"]
+                            .iter()
+                            .any(|key| args.contains_key(*key))
+                }) && patch.arguments["object_id"]
+                    .as_str()
+                    .is_some_and(|id| id == self.target || self.capture.tracks.iter().any(|track| track.object_id == id))
+            })
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.version != VERSION || !token(&self.fixture_id) || self.expected_region == 0 {
             return Err("invalid scenario version, fixture or region");
@@ -175,29 +202,11 @@ impl Plan {
             {
                 return Err("invalid trial id, repetition, step or assertion count");
             }
-            if trial.setup.len() > 8
-                || trial.setup.iter().any(|patch| {
-                    !matches!(
-                        patch.tool.as_str(),
-                        "build_object_transform" | "build_object_surface" | "build_object_physics"
-                    ) || patch.arguments.as_object().is_none_or(|args| {
-                        args.is_empty()
-                            || args.contains_key("revision")
-                            || args.contains_key("physics_revision")
-                            || args.contains_key("client_request_id")
-                            || args.contains_key("texture_item")
-                            || args.contains_key("material_code")
-                    })
-                })
-            {
-                return Err("invalid reversible trial setup patch");
+            if !self.valid_patches(&trial.setup) {
+                return Err("invalid reversible trial setup patch or undeclared target");
             }
-            if trial.setup.iter().any(|patch| {
-                patch.arguments["object_id"]
-                    .as_str()
-                    .is_none_or(|id| id != self.target && !self.capture.tracks.iter().any(|track| track.object_id == id))
-            }) {
-                return Err("setup targets must be explicitly listed in the scenario or capture");
+            if trial.steps.iter().filter(|step| matches!(step, Step::Build { .. })).count() > 3 {
+                return Err("at most three recorded Build batches per trial");
             }
             let mut duration = 0u64;
             for step in &trial.steps {
@@ -227,6 +236,9 @@ impl Plan {
                     Step::Wait { duration_ms } => (100..=30_000).contains(duration_ms),
                     Step::WaitFor { min, max, timeout_ms, .. } => valid_range(*min, *max) && (100..=30_000).contains(timeout_ms),
                     Step::Mark { label } => token(label),
+                    Step::Build { patches, timeout_ms } => {
+                        !patches.is_empty() && self.valid_patches(patches) && (100..=30_000).contains(timeout_ms)
+                    }
                 };
                 if !valid {
                     return Err("invalid scenario step");

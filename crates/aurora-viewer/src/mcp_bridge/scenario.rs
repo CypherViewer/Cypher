@@ -46,6 +46,8 @@ struct Run {
     recording_id: Option<String>,
     reports: Vec<Value>,
     setup_batch: Option<String>,
+    step_batch: Option<String>,
+    applied_batches: Vec<String>,
     setup_complete: bool,
     cleanup: Option<Cleanup>,
     step_reports: Vec<Value>,
@@ -55,8 +57,10 @@ struct Run {
 }
 
 struct Cleanup {
-    source: String,
+    sources: Vec<String>,
     restore: Option<String>,
+    results: Vec<Value>,
+    failure: Option<Value>,
     report_index: usize,
 }
 
@@ -169,14 +173,18 @@ impl Run {
         } else {
             Outcome::Pass
         };
-        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"metric_source":"viewer_observed_native_state","trace_samples":self.trace.as_ref().map(|trace|trace.samples.len()),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":if self.setup_batch.is_some(){"pending"}else{"no_build_changes_applied"}}}));
-        if let Some(source) = self.setup_batch.take() {
+        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"metric_source":"viewer_observed_native_state","trace_samples":self.trace.as_ref().map(|trace|trace.samples.len()),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":if !self.applied_batches.is_empty(){"pending"}else{"no_build_changes_applied"}}}));
+        if !self.applied_batches.is_empty() {
             self.cleanup = Some(Cleanup {
-                source,
+                sources: std::mem::take(&mut self.applied_batches),
                 restore: None,
+                results: Vec::new(),
+                failure: None,
                 report_index: self.reports.len() - 1,
             });
         }
+        self.setup_batch = None;
+        self.step_batch = None;
         self.setup_complete = false;
         self.initial = None;
         self.last = None;
@@ -207,7 +215,7 @@ impl Runner {
     pub fn build_required(&self) -> bool {
         self.run
             .as_ref()
-            .is_some_and(|run| run.plan.trials.iter().any(|trial| !trial.setup.is_empty()))
+            .is_some_and(|run| run.plan.trials.iter().any(|trial| trial.requires_build()))
     }
     pub fn camera_required(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.plan.capture.camera.is_some())
@@ -260,7 +268,7 @@ impl Runner {
                 && isolated
                 && pose.is_ok()
                 && may_control
-                && (may_build || plan.trials.iter().all(|trial| trial.setup.is_empty()))
+                && (may_build || plan.trials.iter().all(|trial| !trial.requires_build()))
                 && idle
                 && !self.active();
             if action == "dry_run" {
@@ -295,6 +303,8 @@ impl Runner {
                 recording_id: None,
                 reports: Vec::new(),
                 setup_batch: None,
+                step_batch: None,
+                applied_batches: Vec::new(),
                 setup_complete: false,
                 cleanup: None,
                 step_reports: Vec::new(),
@@ -347,8 +357,9 @@ impl Runner {
             if !may_build && let Some(restore) = &cleanup.restore {
                 let _ = batches.cancel(restore);
             }
-            let source = batches.status(&cleanup.source);
-            let result = match source {
+            let Some(source_id) = cleanup.sources.last() else { return };
+            let source = batches.status(source_id);
+            let mut result = match source {
                 Ok(status) if status["phase"] == "running" => return,
                 Ok(status) if !may_build => json!({"state":"permission_revoked","setup":status}),
                 Ok(status) => {
@@ -366,7 +377,7 @@ impl Runner {
                     {
                         json!({"state":"no_confirmed_changes","setup":status})
                     } else {
-                        match batches.restore(building, objects, cx, &json!({"plan_id":cleanup.source}), now) {
+                        match batches.restore(building, objects, cx, &json!({"plan_id":source_id}), now) {
                             Ok(preview) => {
                                 if let Some(id) = preview["plan_id"].as_str()
                                     && batches.start(id, now).is_ok()
@@ -383,17 +394,28 @@ impl Runner {
                 Err(error) => json!({"state":"setup_evidence_missing","error":error}),
             };
             let report = &mut run.reports[cleanup.report_index];
-            let restored = result["state"] == "restored"
-                || (result["state"] == "no_confirmed_changes"
-                    && !result["setup"]["steps"]
-                        .as_array()
-                        .is_some_and(|steps| steps.iter().any(|step| step["status"] == "unconfirmed")));
-            report["cleanup"] = json!({"controls_released":true,"world_restore":result});
+            let unconfirmed = result["setup"]["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| step["status"] == "unconfirmed"));
+            let restored = matches!(result["state"].as_str(), Some("restored" | "no_confirmed_changes")) && !unconfirmed;
+            if unconfirmed && matches!(result["state"].as_str(), Some("restored" | "no_confirmed_changes")) {
+                result["state"] = json!("source_unconfirmed");
+            }
             if !restored {
+                cleanup.failure.get_or_insert_with(|| result.clone());
                 report["outcome"] = json!(Outcome::Inconclusive);
                 run.error = Some("restore_incomplete");
                 run.completed = true;
             }
+            cleanup.sources.pop();
+            cleanup.restore = None;
+            cleanup.results.push(result.clone());
+            if !cleanup.sources.is_empty() {
+                return;
+            }
+            let mut aggregate = cleanup.failure.take().unwrap_or(result);
+            aggregate["batches"] = json!(cleanup.results);
+            report["cleanup"] = json!({"controls_released":true,"world_restore":aggregate});
             run.cleanup = None;
             if run.stop_requested {
                 run.completed = true;
@@ -405,7 +427,7 @@ impl Runner {
             run.fail("permission_or_session_changed");
         }
         if run.stop_requested {
-            if let Some(id) = &run.setup_batch {
+            if let Some(id) = run.applied_batches.last() {
                 let _ = batches.cancel(id);
             }
             run.finish_trial(recordings, lease, cx, now);
@@ -414,7 +436,7 @@ impl Runner {
         let pose = match target_pose(objects, cx, &run.plan, run.target) {
             Ok(pose) => pose,
             Err(reason) => {
-                if let Some(id) = &run.setup_batch {
+                if let Some(id) = run.applied_batches.last() {
                     let _ = batches.cancel(id);
                 }
                 run.fail(reason);
@@ -422,8 +444,8 @@ impl Runner {
                 return;
             }
         };
-        if !may_build && run.setup_batch.is_some() {
-            if let Some(id) = &run.setup_batch {
+        if !may_build && !run.applied_batches.is_empty() {
+            if let Some(id) = run.applied_batches.last() {
                 let _ = batches.cancel(id);
             }
             run.fail("build_permission_revoked");
@@ -458,6 +480,7 @@ impl Runner {
                             && batches.start(id, now).is_ok()
                         {
                             run.setup_batch = Some(id.into());
+                            run.applied_batches.push(id.into());
                             return;
                         }
                         run.fail("scenario_setup_start_failed");
@@ -565,6 +588,43 @@ impl Runner {
                 }
                 hit
             }
+            Step::Build { patches, timeout_ms } => {
+                if !may_build {
+                    run.fail("build_permission_revoked");
+                    false
+                } else if let Some(id) = &run.step_batch {
+                    match batches.status(id) {
+                        Ok(status) if status["phase"] == "completed" => {
+                            run.step_reports.push(
+                                json!({"step":run.step,"elapsed_ms":elapsed,"requested_max_ms":step.maximum_ms(),"build_receipt":status}),
+                            );
+                            run.step_batch = None;
+                            true
+                        }
+                        Ok(status) if status["phase"] == "running" && elapsed < *timeout_ms => false,
+                        _ => {
+                            let _ = batches.cancel(id);
+                            run.fail("scenario_build_step_partial_or_timeout");
+                            false
+                        }
+                    }
+                } else {
+                    match batches.scenario_preview(building, objects, cx, patches, now) {
+                        Ok(preview) => {
+                            if let Some(id) = preview["plan_id"].as_str()
+                                && batches.start(id, now).is_ok()
+                            {
+                                run.step_batch = Some(id.into());
+                                run.applied_batches.push(id.into());
+                            } else {
+                                run.fail("scenario_build_step_start_failed");
+                            }
+                        }
+                        Err(_) => run.fail("scenario_build_step_preview_refused"),
+                    }
+                    false
+                }
+            }
             Step::Mark { label } => {
                 if let Some(trace) = &mut run.trace {
                     trace.markers.push(ObservedMarker {
@@ -577,8 +637,10 @@ impl Runner {
             }
         };
         if done {
-            run.step_reports
-                .push(json!({"step":run.step,"elapsed_ms":elapsed,"requested_max_ms":step.maximum_ms()}));
+            if !matches!(step, Step::Build { .. }) {
+                run.step_reports
+                    .push(json!({"step":run.step,"elapsed_ms":elapsed,"requested_max_ms":step.maximum_ms()}));
+            }
             lease.clear();
             run.step += 1;
             run.step_since = None;

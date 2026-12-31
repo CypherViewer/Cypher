@@ -3104,9 +3104,17 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
             desk.tick_reads(world, t);
         }
     };
-    for conflict in [false, true] {
-        let start = now + Duration::from_secs(if conflict { 5 } else { 0 });
-        let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":plan}));
+    for (case, (recorded_build, conflict)) in [(false, false), (true, false), (false, true)].into_iter().enumerate() {
+        let start = now + Duration::from_secs(case as u64 * 5);
+        let mut trial_plan = plan.clone();
+        if recorded_build {
+            trial_plan["trials"][0]["steps"] = json!([
+                {"kind":"build","patches":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"scale":(configured_scale * 1.1).to_array()}}],"timeout_ms":750},
+                {"kind":"build","patches":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"scale":(configured_scale * 1.25).to_array()}}],"timeout_ms":750},
+                {"kind":"wait","duration_ms":250}
+            ]);
+        }
+        let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":trial_plan}));
         desk.take(request, &view_of(&world, &session), start);
         assert_eq!(answered(&answer).expect("scenario start")["phase"], "settling");
         let mut injected = false;
@@ -3137,6 +3145,16 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
             assert_eq!(result["phase"], "complete");
             assert_eq!(result["reports"][0]["cleanup"]["world_restore"]["state"], "restored");
             assert!(object_mut(&mut world).scale.distance(original_scale) < 0.01);
+            if recorded_build {
+                let report = &result["reports"][0];
+                assert_eq!(report["steps"][0]["build_receipt"]["phase"], "completed");
+                assert_eq!(report["steps"][1]["build_receipt"]["phase"], "completed");
+                let batches = report["cleanup"]["world_restore"]["batches"].as_array().expect("reverse receipts");
+                assert_eq!(batches.len(), 3);
+                assert!(batches.iter().all(|batch| batch["state"] == "restored"));
+                assert_eq!(batches[0]["setup"]["plan_id"], report["steps"][1]["build_receipt"]["plan_id"]);
+                assert_eq!(batches[1]["setup"]["plan_id"], report["steps"][0]["build_receipt"]["plan_id"]);
+            }
         }
     }
     desk.close();
