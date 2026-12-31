@@ -95,8 +95,10 @@ observations unavailable. Sampling may skip intermediate reports.
 
 Select `timing.sim_stats_age`, `timing.sim_fps`, `timing.physics_fps`,
 `timing.time_dilation`, `timing.sim_frame_time`, `timing.script_time`,
-`timing.physics_time` or `timing.main_agents` to correlate the last
-simulator statistics message. The existing network path publishes these
+`timing.physics_time`, `timing.main_agents`, `timing.child_agents`,
+`timing.total_objects`, `timing.active_objects`, `timing.active_scripts` or
+`timing.sim_spare_time` to correlate the last simulator statistics message.
+These load fields are received simulator totals and spare frame time. The existing network path publishes these
 statistics for the agent's main region only. The target must be in that
 same region and the message must have a local receipt timestamp.
 Statistics older than three seconds have stale availability; their age

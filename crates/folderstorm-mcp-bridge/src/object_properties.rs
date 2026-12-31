@@ -912,6 +912,51 @@ pub const FIELDS: &[FieldSpec] = &[
         "Main agent count in the matching main-region report."
     ),
     field!(
+        "timing.child_agents",
+        Number,
+        "count",
+        Received,
+        false,
+        None,
+        "Child agent count in the matching main-region report."
+    ),
+    field!(
+        "timing.total_objects",
+        Number,
+        "count",
+        Received,
+        false,
+        None,
+        "Total object count reported by the main simulator."
+    ),
+    field!(
+        "timing.active_objects",
+        Number,
+        "count",
+        Received,
+        false,
+        None,
+        "Active object count reported by the main simulator."
+    ),
+    field!(
+        "timing.active_scripts",
+        Number,
+        "count",
+        Received,
+        false,
+        None,
+        "Active script count reported by the main simulator."
+    ),
+    field!(
+        "timing.sim_spare_time",
+        Number,
+        "ms",
+        Received,
+        false,
+        None,
+        "Simulator spare frame time from the matching main-region report."
+    ),
+    field!(
         "physics.shape",
         Enum,
         "",
