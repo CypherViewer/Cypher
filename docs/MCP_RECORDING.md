@@ -735,3 +735,47 @@ evicted marker returns its original sequence and an eviction indication.
 Trigger windows may reference prehistory that has since expired, so consult
 their retained coverage before treating a window as complete. Exports and
 restart recovery respect the cutoff and omit evicted evidence.
+
+### Native timing, transport, and correction fields
+
+`timing.packet_sequence` and `timing.packet_kind` identify the UDP packet
+which carried a selected object's report. Received-event provenance includes
+its optional sequence. Cached notices identify the cache notice rather than
+the original cached payload. Sequence counters are scoped to simulator
+circuits; unrelated messages consume sequence numbers and a gap between
+object reports alone cannot establish packet loss or script timing. Receipt
+is the local session datagram handler time, application is the native world
+update, and no server clock timestamp is inferred.
+
+`motion.correction_position`, `motion.correction_rotation` and
+`motion.correction_smoothed` describe the difference from the prior predicted
+local pose to the decoded report and the native correction path's smoothing
+activation. They are unknown on first reports and coordinate frame changes.
+Use `motion.predicted_*`, `motion.reported_*`, and the acknowledged
+`motion.rendered_*` fields to distinguish prediction, report and rigid model
+observations. A 0.5-second query can correlate them by local elapsed time.
+
+`timing.viewer_frame_serial`, `timing.viewer_frame_time`,
+`timing.viewer_frame_age`, `timing.viewer_fps`, `timing.viewer_work_time`,
+`timing.viewer_cpu_encode_time` and `timing.viewer_gpu_latest_time` carry the
+last native frame measurement. The work time is wall time excluding the
+limiter and can include pacing waits; GPU time uses the existing asynchronous renderer timestamp result for a
+native primary packet; `timing.viewer_gpu_frame_index` identifies that
+packet exactly, and `timing.viewer_gpu_result_age` is its local harvest age.
+The frame serial makes repeated samples distinguishable from newer metrics.
+A frame older than three seconds has stale measurements. Unavailable GPU
+timing is unknown.
+
+The `timing.session_*` fields describe the active session's aggregate
+network counters and queue pressure across simulators. Cumulative counters
+are rebased to the first measured frame of the current login. Throughput
+and confirmed loss ratios use differences over the real consecutive-frame
+interval, reported in `timing.session_rate_interval`. Confirmed losses may
+have been declared after their original datagram interval; provisional
+sequence gaps and late arrivals have separate counters. Offline demo network
+metrics are unknown. `timing.main_ping` and its age are available only for
+a matching current main region and an actual round trip, and stale after
+ten seconds. Main-region handoffs have their own serial and local age.
+Simulator FPS, dilation, script and physics timing remain independently
+sourced from matching received simulator statistics. No raw packet payload,
+circuit address, private traffic or inferred server clock is exposed.

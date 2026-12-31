@@ -4629,7 +4629,7 @@ fn environment_recording_observes_received_wind_known_parcel_and_local_lighting(
 
 #[test]
 fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame() {
-    use aurora_net::objects::TerseUpdate;
+    use aurora_net::{ObjectPacketKind, ObjectPacketReceipt, objects::TerseUpdate};
     use folderstorm_mcp_bridge::protocol::recording;
 
     let now = Instant::now();
@@ -4647,7 +4647,7 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
             "viewer_session": session, "client_request_id": "native-report-cadence",
             "config": {"duration_ms":2000,"tracks":[{
                 "track_id":"native", "object_id":the_box(),
-                "fields":["motion.reported_position","motion.velocity","timing.update_serial"],
+                "fields":["motion.reported_position","motion.velocity","timing.update_serial","timing.packet_sequence","timing.packet_kind","motion.correction_position","timing.update_age","timing.sim_fps","timing.script_time"],
                 "cadence":{"mode":"every_received_update"}
             }]}
         }),
@@ -4669,11 +4669,16 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
         .expect("demo full report");
     let first_pos = update.position;
     let full_raw = super::ReceivedMotion::full(&update);
-    let idx = world.objects.upsert_at(
+    let idx = world.objects.upsert_at_with_packet(
         region,
         update.clone(),
         Some(now + Duration::from_millis(15)),
         now + Duration::from_millis(20),
+        Some(ObjectPacketReceipt {
+            sequence: 741,
+            kind: ObjectPacketKind::Compressed,
+            received_at: now + Duration::from_millis(15),
+        }),
     );
     desk.record_received(&world, the_box(), full_raw);
     let second_pos = first_pos + Vec3::X;
@@ -4689,9 +4694,17 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
         angular_velocity: Vec3::ZERO,
         texture_entry: None,
     };
-    world
-        .objects
-        .apply_terse_at(idx, &terse, Some(now + Duration::from_millis(21)), now + Duration::from_millis(22));
+    world.objects.apply_terse_at_with_packet(
+        idx,
+        &terse,
+        Some(now + Duration::from_millis(21)),
+        now + Duration::from_millis(22),
+        Some(ObjectPacketReceipt {
+            sequence: 900,
+            kind: ObjectPacketKind::Terse,
+            received_at: now + Duration::from_millis(21),
+        }),
+    );
     desk.record_received(&world, the_box(), super::ReceivedMotion::terse(&terse));
     // Only now does the viewer reach its ordinary frame sampling pass.
     let end = now + Duration::from_millis(200);
@@ -4719,7 +4732,7 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
     let (query, answer) = call(
         recording::QUERY,
         json!({
-            "viewer_session":session, "recording_id":id, "track_id":"native", "start_us":0, "end_us":200000
+            "viewer_session":session, "recording_id":id, "track_id":"native", "start_us":0, "end_us":500000
         }),
     );
     desk.take(query, &view, end);
@@ -4750,8 +4763,128 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
     assert_eq!(rows[1]["timing"]["source_event"]["received_offset_us"], 21000);
     assert_eq!(rows[1]["timing"]["source_event"]["applied_us"], 22000);
     assert_eq!(rows[1]["timing"]["source_event"]["full"], false);
+    assert_eq!(rows[0]["timing"]["source_event"]["packet_sequence"], 741);
+    assert_eq!(rows[1]["timing"]["source_event"]["packet_sequence"], 900);
+    assert_eq!(rows[0]["snapshot"]["fields"]["timing.packet_kind"]["value"], "compressed");
+    assert_eq!(
+        rows[1]["snapshot"]["fields"]["motion.correction_position"]["availability"],
+        "available"
+    );
+    assert_eq!(rows[1]["snapshot"]["fields"]["timing.update_age"]["value"], 0.001);
+    assert_eq!(rows[1]["snapshot"]["fields"]["timing.sim_fps"]["availability"], "unknown");
+    assert_eq!(rows[1]["snapshot"]["fields"]["timing.script_time"]["availability"], "unknown");
     assert!(rows[1]["timing"]["source_event"]["report_serial"].as_u64() > rows[0]["timing"]["source_event"]["report_serial"].as_u64());
     let (delete, answer) = call(recording::DELETE, args);
     desk.take(delete, &view, end);
     assert!(answered(&answer).is_ok());
+}
+
+#[test]
+fn recorded_viewer_timing_distinguishes_frame_stall_transport_and_region_handoff() {
+    use crate::world::mcp_timing::{FrameTiming, TransportTiming};
+    use aurora_net::{NetStatsSnapshot, stats::MainPing};
+    use folderstorm_mcp_bridge::object_properties::Availability;
+    use folderstorm_mcp_bridge::recording::{Cadence, TrackConfig};
+    let mut world = plaza();
+    let region = world.main_region.expect("demo region");
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    read(&mut desk, &world, now).expect("object accessible");
+    let track = TrackConfig {
+        track_id: "viewer".into(),
+        object_id: the_box().to_string(),
+        fields: [
+            "timing.viewer_frame_serial",
+            "timing.viewer_frame_time",
+            "timing.viewer_fps",
+            "timing.viewer_frame_age",
+            "timing.viewer_gpu_latest_time",
+            "timing.viewer_gpu_frame_index",
+            "timing.viewer_gpu_result_age",
+            "timing.session_packets_in",
+            "timing.session_in_kbps",
+            "timing.session_rate_interval",
+            "timing.session_confirmed_loss_percent",
+            "timing.session_events_queued",
+            "timing.main_ping",
+            "timing.main_region_handoff_serial",
+            "timing.main_region_handoff_age",
+            "timing.sim_fps",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        probes: vec![],
+        cadence: Cadence::Hz { hz: 10 },
+    };
+    let sample = |desk: &mut Desk, world: &World, at| {
+        building::Building::recording_snapshot(desk.objects(), world, &track, "viewer", 1, at).expect("timing sample")
+    };
+    let before = sample(&mut desk, &world, now);
+    assert_eq!(before.fields["timing.viewer_frame_serial"].availability, Availability::Unknown);
+    world.mcp_timing.handoff(region, now);
+    let frame = |at, serial, period_ms, packets_in, bytes_in, lost, pending_events| FrameTiming {
+        at,
+        serial,
+        period_ms,
+        wall_work_ms: Some(5.0),
+        cpu_encode_ms: Some(1.0),
+        gpu_latest: None,
+        transport: Some(TransportTiming {
+            counters: NetStatsSnapshot {
+                packets_in,
+                bytes_in,
+                packets_lost: lost,
+                ..Default::default()
+            },
+            pending_events,
+            rates: None,
+            main_ping: Some(MainPing {
+                region,
+                received_at: now,
+                milliseconds: 140.0,
+            }),
+        }),
+    };
+    world.mcp_timing.frame(frame(now, 70, 20.0, 100, 2000, 3, 1));
+    let first = sample(&mut desk, &world, now);
+    assert_eq!(first.fields["timing.session_in_kbps"].availability, Availability::Unknown);
+    let after = now + Duration::from_millis(500);
+    let mut measured = frame(after, 71, 500.0, 119, 4000, 4, 12);
+    measured.gpu_latest = Some(aurora_render::PrimaryGpuTime {
+        frame_index: 68,
+        milliseconds: 9.5,
+        harvested_at: after,
+    });
+    world.mcp_timing.frame(measured);
+    let stalled = sample(&mut desk, &world, after);
+    for (field, expected) in [
+        ("timing.viewer_frame_serial", json!(71)),
+        ("timing.viewer_frame_time", json!(500.0)),
+        ("timing.viewer_fps", json!(2.0)),
+        ("timing.session_in_kbps", json!(32.0)),
+        ("timing.session_rate_interval", json!(0.5)),
+        ("timing.session_confirmed_loss_percent", json!(5.0)),
+        ("timing.session_events_queued", json!(12)),
+        ("timing.main_ping", json!(140.0)),
+    ] {
+        assert_eq!(stalled.fields[field].value, Some(expected), "{field}");
+    }
+    assert_eq!(first.fields["timing.viewer_gpu_latest_time"].availability, Availability::Unknown);
+    assert_eq!(stalled.fields["timing.viewer_gpu_latest_time"].value, Some(json!(9.5)));
+    assert_eq!(stalled.fields["timing.viewer_gpu_frame_index"].value, Some(json!(68)));
+    assert_eq!(stalled.fields["timing.viewer_gpu_result_age"].value, Some(json!(0.0)));
+    assert_eq!(stalled.fields["timing.session_packets_in"].value, Some(json!(19)));
+    assert_eq!(stalled.fields["timing.sim_fps"].availability, Availability::Unknown);
+    let neighbor = region.wrapping_add(256u64 << 32);
+    world.main_region = Some(neighbor);
+    world.mcp_timing.handoff(neighbor, after);
+    let changed = sample(&mut desk, &world, after + Duration::from_millis(50));
+    assert_eq!(changed.fields["timing.main_region_handoff_serial"].value, Some(json!(2)));
+    assert_eq!(changed.fields["timing.main_ping"].availability, Availability::Unknown);
+    let stale = sample(&mut desk, &world, after + Duration::from_secs(4));
+    assert_eq!(stale.fields["timing.viewer_frame_time"].availability, Availability::Stale);
+    assert_eq!(stale.fields["timing.session_packets_in"].availability, Availability::Stale);
+    assert_eq!(stale.fields["timing.viewer_frame_age"].value, Some(json!(4.0)));
 }

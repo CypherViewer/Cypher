@@ -365,7 +365,7 @@ mod tests {
             aurora_msg::build_packet(&m, 1, true, false, &[], &mut bytes);
             bytes
         };
-        let levels = |rx: &crossbeam_channel::Receiver<(Instant, NetEvent)>| -> Vec<u8> {
+        let levels = |rx: &crossbeam_channel::Receiver<(crate::EventReceipt, NetEvent)>| -> Vec<u8> {
             rx.try_iter()
                 .filter_map(|(_, e)| if let NetEvent::GodLevel(l) = e { Some(l) } else { None })
                 .collect()

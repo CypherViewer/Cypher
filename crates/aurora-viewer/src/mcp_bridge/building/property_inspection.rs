@@ -427,6 +427,9 @@ fn motion_value(
         "motion.predicted_position" => vector(predicted?.0, Some(frame)),
         "motion.predicted_rotation" => rotation(predicted?.1),
         "motion.prediction_offset" => vector(predicted?.0 - object.position, Some(frame)),
+        "motion.correction_position" => vector(object.report_timing?.correction?.position, Some(frame)),
+        "motion.correction_rotation" => number(object.report_timing?.correction?.rotation_radians),
+        "motion.correction_smoothed" => Some((json!(object.report_timing?.correction?.smoothing_active), None)),
         "motion.speed" => number(object.velocity.length()),
         "motion.angular_speed" => number(object.angular_velocity.length()),
         "motion.full_update_serial" => Some((json!(object.full_update_serial), None)),
@@ -440,12 +443,27 @@ fn motion_value(
 fn timing_observation(world: &World, object: &crate::world::objects::Object, spec: &FieldSpec, now: Instant) -> Observation {
     use aurora_net::estate::sim_stat;
     let unknown = || Observation::unavailable(Availability::Unknown);
+    if spec.path.starts_with("timing.viewer_")
+        || spec.path.starts_with("timing.session_")
+        || spec.path.starts_with("timing.main_ping")
+        || spec.path.starts_with("timing.main_region_handoff_")
+    {
+        return viewer_timing_observation(world, object, spec, now);
+    }
     let value = match spec.path {
-        "timing.update_kind" | "timing.update_age" | "timing.queue_delay" | "timing.arrival_interval" | "timing.update_serial" => {
+        "timing.update_kind"
+        | "timing.update_age"
+        | "timing.queue_delay"
+        | "timing.arrival_interval"
+        | "timing.update_serial"
+        | "timing.packet_sequence"
+        | "timing.packet_kind" => {
             let Some(timing) = object.report_timing else { return unknown() };
             match spec.path {
                 "timing.update_kind" => Some(json!(if timing.full { "full" } else { "terse" })),
                 "timing.update_serial" => Some(json!(timing.serial)),
+                "timing.packet_sequence" => timing.packet.map(|packet| json!(packet.sequence)),
+                "timing.packet_kind" => timing.packet.map(|packet| json!(packet.kind.as_str())),
                 "timing.update_age" => now.checked_duration_since(timing.received).map(|d| json!(d.as_secs_f64())),
                 "timing.queue_delay" => timing
                     .applied
@@ -497,6 +515,97 @@ fn timing_observation(world: &World, object: &crate::world::objects::Object, spe
         }
     };
     value.map_or_else(unknown, |value| Observation::available(value, spec.source, Freshness::Cached, None))
+}
+
+fn viewer_timing_observation(world: &World, object: &crate::world::objects::Object, spec: &FieldSpec, now: Instant) -> Observation {
+    let timing = &world.mcp_timing;
+    let unknown = || Observation::unavailable(Availability::Unknown);
+    let answer = |value| Observation::available(value, spec.source, Freshness::Cached, None);
+    if spec.path.starts_with("timing.main_region_handoff_") {
+        let Some(at) = timing.handoff_at else { return unknown() };
+        return match spec.path {
+            "timing.main_region_handoff_serial" => answer(json!(timing.handoff_count)),
+            "timing.main_region_handoff_age" => now
+                .checked_duration_since(at)
+                .map_or_else(unknown, |age| answer(json!(age.as_secs_f64()))),
+            _ => unknown(),
+        };
+    }
+    let Some(frame) = timing.last else { return unknown() };
+    let Some(age) = now.checked_duration_since(frame.at) else {
+        return unknown();
+    };
+    if spec.path == "timing.viewer_frame_age" {
+        return answer(json!(age.as_secs_f64()));
+    }
+    if age.as_secs_f64() > 3.0 {
+        return Observation::unavailable(Availability::Stale);
+    }
+    let value = match spec.path {
+        "timing.viewer_frame_serial" => Some(json!(frame.serial)),
+        "timing.viewer_frame_time" => Some(json!(frame.period_ms)),
+        "timing.viewer_fps" => (frame.period_ms > 0.0).then(|| json!(1000.0 / frame.period_ms)),
+        "timing.viewer_work_time" => frame.wall_work_ms.map(|value| json!(value)),
+        "timing.viewer_cpu_encode_time" => frame.cpu_encode_ms.map(|value| json!(value)),
+        "timing.viewer_gpu_latest_time" | "timing.viewer_gpu_frame_index" | "timing.viewer_gpu_result_age" => {
+            let Some(gpu) = frame.gpu_latest else { return unknown() };
+            let Some(age) = now.checked_duration_since(gpu.harvested_at) else {
+                return unknown();
+            };
+            if spec.path == "timing.viewer_gpu_result_age" {
+                Some(json!(age.as_secs_f64()))
+            } else if age.as_secs_f64() > 3.0 {
+                return Observation::unavailable(Availability::Stale);
+            } else if spec.path == "timing.viewer_gpu_frame_index" {
+                Some(json!(gpu.frame_index))
+            } else {
+                Some(json!(gpu.milliseconds))
+            }
+        }
+        _ => {
+            let Some(transport) = frame.transport else { return unknown() };
+            let counters = transport.counters;
+            match spec.path {
+                "timing.session_packets_in" => Some(json!(counters.packets_in)),
+                "timing.session_packets_out" => Some(json!(counters.packets_out)),
+                "timing.session_bytes_in" => Some(json!(counters.bytes_in)),
+                "timing.session_bytes_out" => Some(json!(counters.bytes_out)),
+                "timing.session_confirmed_lost" => Some(json!(counters.packets_lost)),
+                "timing.session_sequence_gaps" => Some(json!(counters.seq_gaps)),
+                "timing.session_sequence_late" => Some(json!(counters.seq_late)),
+                "timing.session_unacked" => Some(json!(counters.unacked)),
+                "timing.session_http_queued" => Some(json!(counters.http_queued)),
+                "timing.session_events_queued" => Some(json!(transport.pending_events)),
+                "timing.session_rate_interval" => transport.rates.map(|rates| json!(rates.interval_seconds)),
+                "timing.session_in_kbps" => transport.rates.map(|rates| json!(rates.in_kbps)),
+                "timing.session_out_kbps" => transport.rates.map(|rates| json!(rates.out_kbps)),
+                "timing.session_confirmed_loss_percent" => transport
+                    .rates
+                    .and_then(|rates| rates.confirmed_loss_percent)
+                    .map(|value| json!(value)),
+                "timing.main_ping" | "timing.main_ping_age" => {
+                    let Some(ping) = transport
+                        .main_ping
+                        .filter(|ping| Some(ping.region) == world.main_region && ping.region == object.key.region)
+                    else {
+                        return unknown();
+                    };
+                    let Some(age) = now.checked_duration_since(ping.received_at) else {
+                        return unknown();
+                    };
+                    if spec.path == "timing.main_ping_age" {
+                        Some(json!(age.as_secs_f64()))
+                    } else if age.as_secs_f64() > 10.0 {
+                        return Observation::unavailable(Availability::Stale);
+                    } else {
+                        Some(json!(ping.milliseconds))
+                    }
+                }
+                _ => None,
+            }
+        }
+    };
+    value.map_or_else(unknown, answer)
 }
 
 fn environment_observation(world: &World, region_handle: u64, position: Option<glam::Vec3>, spec: &FieldSpec, now: Instant) -> Observation {

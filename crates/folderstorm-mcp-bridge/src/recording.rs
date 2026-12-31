@@ -699,6 +699,8 @@ pub enum SourceEvent {
         applied_us: u64,
         report_serial: u64,
         full: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        packet_sequence: Option<u32>,
     },
     RenderedFrame {
         frame_index: u64,
@@ -879,6 +881,7 @@ impl Timeline {
             applied_us: due.elapsed_us,
             report_serial: serial,
             full,
+            packet_sequence: None,
         });
         Some(due)
     }
@@ -1204,6 +1207,7 @@ mod tests {
                 applied_us: 10,
                 report_serial: 4,
                 full: true,
+                packet_sequence: None,
             })
         );
         assert_eq!(
@@ -1213,6 +1217,7 @@ mod tests {
                 applied_us: 11,
                 report_serial: 5,
                 full: false,
+                packet_sequence: None,
             })
         );
         assert!(timeline.due(1100).is_empty(), "never infer a periodic event");

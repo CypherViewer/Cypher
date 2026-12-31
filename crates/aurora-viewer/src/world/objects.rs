@@ -617,7 +617,8 @@ impl Object {
         }
     }
 
-    fn note_report_timing(&mut self, received: Option<Instant>, applied: Instant, full: bool) {
+    fn note_report_timing(&mut self, receipt: ReportReceipt, applied: Instant, full: bool, correction: Option<ReportCorrection>) {
+        let received = receipt.packet.map(|packet| packet.received_at).or(receipt.motion_time);
         if received.is_some() {
             self.network_report_serial = self.network_report_serial.wrapping_add(1);
         }
@@ -626,6 +627,8 @@ impl Object {
             received,
             applied,
             full,
+            packet: receipt.packet,
+            correction,
             interval: self
                 .report_timing
                 .and_then(|previous| received.checked_duration_since(previous.received)),
@@ -844,6 +847,34 @@ impl Object {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ReportReceipt {
+    motion_time: Option<Instant>,
+    packet: Option<aurora_net::ObjectPacketReceipt>,
+}
+
+/// Difference between the prior predicted pose and the next decoded report,
+/// measured in their common local coordinate frame before optimistic edits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReportCorrection {
+    pub position: Vec3,
+    pub rotation_radians: f32,
+    pub smoothing_active: bool,
+}
+
+impl ReportCorrection {
+    fn between(previous: Option<(Vec3, Quat)>, position: Vec3, rotation: Quat) -> Option<Self> {
+        let (previous_position, previous_rotation) = previous?;
+        let position = position - previous_position;
+        let rotation_radians = previous_rotation.angle_between(rotation);
+        (position.is_finite() && rotation_radians.is_finite()).then_some(Self {
+            position,
+            rotation_radians,
+            smoothing_active: false,
+        })
+    }
+}
+
 /// Network arrival and frame application are separate local clock observations.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReportTiming {
@@ -851,6 +882,8 @@ pub(crate) struct ReportTiming {
     pub received: Instant,
     pub applied: Instant,
     pub full: bool,
+    pub packet: Option<aurora_net::ObjectPacketReceipt>,
+    pub correction: Option<ReportCorrection>,
     pub interval: Option<std::time::Duration>,
 }
 
@@ -1471,6 +1504,17 @@ impl ObjectStore {
     /// LLDrawable::updateXform (indra/newview/lldrawable.cpp): time spent
     /// waiting in the event queue must not consume the visible transition.
     pub fn apply_terse_at(&mut self, idx: usize, t: &TerseUpdate, received: Option<Instant>, now: Instant) {
+        self.apply_terse_at_with_packet(idx, t, received, now, None);
+    }
+
+    pub fn apply_terse_at_with_packet(
+        &mut self,
+        idx: usize,
+        t: &TerseUpdate,
+        received: Option<Instant>,
+        now: Instant,
+        packet: Option<aurora_net::ObjectPacketReceipt>,
+    ) {
         self.hold_before_report(idx);
         let Some(key) = self.get(idx).map(|o| o.key) else {
             return;
@@ -1489,6 +1533,7 @@ impl ObjectStore {
             return;
         };
         let drawn = (!snap_hud).then(|| o.predicted(now, visual_clock));
+        let correction = ReportCorrection::between(drawn, t.position, t.rotation);
         let previous = (o.position, o.rotation);
         let continuing = o.continuing_damping(now);
         if snap_hud {
@@ -1501,8 +1546,19 @@ impl ObjectStore {
         if let Some(sent) = sent {
             o.keep_sent(sent);
         }
-        o.note_report_timing(received, now, false);
         let active = o.stamp_motion(clock, visual_clock, now, drawn, continuing);
+        o.note_report_timing(
+            ReportReceipt {
+                motion_time: received,
+                packet,
+            },
+            now,
+            false,
+            correction.map(|mut correction| {
+                correction.smoothing_active = active;
+                correction
+            }),
+        );
         if o.pcode == aurora_prim::params::LL_PCODE_VOLUME
             && (previous != (o.position, o.rotation) || continuing)
             && super::object_motion_trace::watch(idx)
@@ -1528,15 +1584,8 @@ impl ObjectStore {
 
     /// Apply a full update to an object already known. `moved_frame`: its
     /// parent changed, so its coordinates are not those it was drawn in.
-    fn apply_full(
-        &mut self,
-        idx: usize,
-        region: RegionHandle,
-        u: ObjectUpdate,
-        moved_frame: bool,
-        received: Option<Instant>,
-        now: Instant,
-    ) {
+    fn apply_full(&mut self, idx: usize, region: RegionHandle, u: ObjectUpdate, moved_frame: bool, receipt: ReportReceipt, now: Instant) {
+        let received = receipt.motion_time;
         self.hold_before_report(idx);
         let clock = self.report_clock(region, received);
         let visual_clock = self.motion_time(region);
@@ -1560,6 +1609,7 @@ impl ObjectStore {
             return;
         };
         let mut drawn = (!moved_frame && !snap_hud).then(|| o.predicted(now, visual_clock));
+        let correction = ReportCorrection::between(drawn, u.position, u.rotation);
         let previous = (o.position, o.rotation, o.scale);
         let continuing = o.continuing_damping(now);
         let drawn_scale = o.scale_correction.map_or(o.scale, |c| c.sample(o.scale, now));
@@ -1585,8 +1635,16 @@ impl ObjectStore {
         } else {
             (smooth_scale && drawn_scale != o.scale).then(|| ScaleCorrection::drawable(drawn_scale, o.scale, now))
         };
-        o.note_report_timing(received, now, true);
         let pose_active = o.stamp_motion(clock, visual_clock, now, drawn, continuing);
+        o.note_report_timing(
+            receipt,
+            now,
+            true,
+            correction.map(|mut correction| {
+                correction.smoothing_active = pose_active;
+                correction
+            }),
+        );
         if o.pcode == aurora_prim::params::LL_PCODE_VOLUME
             && (previous != (o.position, o.rotation, o.scale) || continuing)
             && super::object_motion_trace::watch(idx)
@@ -2143,6 +2201,21 @@ impl ObjectStore {
 
     /// `upsert` of a report the network `received` at (`apply_terse_at`).
     pub fn upsert_at(&mut self, region: RegionHandle, u: ObjectUpdate, received: Option<Instant>, now: Instant) -> usize {
+        self.upsert_at_with_packet(region, u, received, now, None)
+    }
+
+    pub fn upsert_at_with_packet(
+        &mut self,
+        region: RegionHandle,
+        u: ObjectUpdate,
+        received: Option<Instant>,
+        now: Instant,
+        packet: Option<aurora_net::ObjectPacketReceipt>,
+    ) -> usize {
+        let receipt = ReportReceipt {
+            motion_time: received,
+            packet,
+        };
         let key = ObjKey {
             region,
             local_id: u.local_id,
@@ -2155,7 +2228,7 @@ impl ObjectStore {
             if parent_changed {
                 self.unlink(idx);
             }
-            self.apply_full(idx, region, u, parent_changed, received, now);
+            self.apply_full(idx, region, u, parent_changed, receipt, now);
             if parent_changed {
                 self.link(idx);
             }
@@ -2182,7 +2255,7 @@ impl ObjectStore {
             }
             // (it came under another key: its place is not corrected from
             // where it was drawn in the other region's coordinates)
-            self.apply_full(old, region, u, true, received, now);
+            self.apply_full(old, region, u, true, receipt, now);
             if parent_changed {
                 self.link(old);
             } else {
@@ -2195,7 +2268,7 @@ impl ObjectStore {
             return old;
         }
         let mut obj = Object::from_update(region, u);
-        obj.note_report_timing(received, now, true);
+        obj.note_report_timing(receipt, now, true, None);
         self.additions[0] += 1;
         self.additions[1] += u64::from(obj.parent_id == 0 && !obj.is_avatar());
         if received.is_some() {
