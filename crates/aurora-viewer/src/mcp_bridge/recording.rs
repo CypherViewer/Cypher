@@ -3,6 +3,7 @@
 mod controls;
 mod markers;
 mod query;
+mod summary;
 
 use super::{
     building::Building,
@@ -133,6 +134,10 @@ struct Run {
     markers: Vec<markers::SavedMarker>,
     sampling_work: SamplingWork,
     controls: controls::Trace,
+    triggers: folderstorm_mcp_bridge::recording_triggers::Engine,
+    trigger_markers: usize,
+    burst_baselines: BTreeMap<String, Cadence>,
+    burst_error: Option<String>,
 }
 impl Run {
     fn answer(&self, now_us: u64) -> Value {
@@ -164,6 +169,61 @@ impl Run {
             })
             .collect();
         json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+    }
+    fn sync_bursts(&mut self, now: u64, relative: u64) {
+        let active = self.triggers.active_bursts(relative);
+        if active.is_empty() && self.burst_baselines.is_empty() {
+            return;
+        }
+        let mut baseline = self.burst_baselines.clone();
+        let mut changes = Vec::new();
+        for track in &self.timeline.config.tracks {
+            let desired = if let Some(burst) = active.get(&track.track_id) {
+                let original = *baseline.entry(track.track_id.clone()).or_insert(track.cadence);
+                if burst.interval_us().ok() < original.interval_us().ok() {
+                    *burst
+                } else {
+                    original
+                }
+            } else if let Some(original) = baseline.remove(&track.track_id) {
+                original
+            } else {
+                continue;
+            };
+            if desired != track.cadence {
+                // Apply rate decreases before increases to avoid a transient aggregate budget violation.
+                changes.push((
+                    desired.interval_us().ok() < track.cadence.interval_us().ok(),
+                    track.track_id.clone(),
+                    desired,
+                ));
+            }
+        }
+        changes.sort_by_key(|(increasing, _, _)| *increasing);
+        let mut timeline = self.timeline.clone();
+        for (_, track, cadence) in &changes {
+            if let Err(reason) = timeline.update_cadence(track, *cadence, now) {
+                self.burst_error = Some(reason.into());
+                return;
+            }
+        }
+        if !changes.is_empty() {
+            if self.writer.enqueue(JournalEvent::Configuration {
+                revision: timeline.configuration_revision,
+                elapsed_us: relative,
+                config: timeline.config.clone(),
+            }) != Enqueue::Queued
+            {
+                self.burst_error = Some("writer unavailable for trigger cadence transition".into());
+                return;
+            }
+            self.timeline = timeline;
+            for (_, track, _) in changes {
+                self.previous.remove(&track);
+                self.unavailable.remove(&track);
+            }
+        }
+        self.burst_baselines = baseline;
     }
     fn finish(&mut self, now: u64, why: &str) {
         self.timeline.stop(now, why);
@@ -212,7 +272,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false}}),
                 )
             }
             tool::CREATE => {
@@ -269,6 +329,10 @@ impl Recordings {
                     markers: Vec::new(),
                     sampling_work: SamplingWork::default(),
                     controls: controls::Trace::default(),
+                    triggers: Default::default(),
+                    trigger_markers: 0,
+                    burst_baselines: BTreeMap::new(),
+                    burst_error: None,
                 };
                 let result = run.answer(elapsed);
                 self.runs.insert(recording_id, run);
@@ -281,6 +345,7 @@ impl Recordings {
                     json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>() }),
                 )
             }
+            tool::TRIGGERS => self.trigger_call(args, cx, elapsed),
             tool::MARK => self.mark(args, cx, elapsed),
             tool::EVENTS => self.events(args, cx),
             tool::UPDATE => {
@@ -290,6 +355,12 @@ impl Recordings {
                     .runs
                     .get_mut(&request.recording_id)
                     .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+                if run.burst_baselines.contains_key(&request.track_id) {
+                    return Err(err(
+                        ErrorCode::Busy,
+                        "wait for the bounded trigger burst to restore this track's cadence",
+                    ));
+                }
                 let mut next = run.timeline.clone();
                 if next.update_cadence(&request.track_id, request.cadence, elapsed).map_err(invalid)? {
                     let event = JournalEvent::Configuration {
@@ -438,6 +509,7 @@ impl Recordings {
                 run.timeline.record_observation(&timing.track_id, report, snapshot_us);
                 let payload = match observation {
                     Ok(snapshot) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, Some(&snapshot));
                         run.unavailable.remove(&timing.track_id);
                         let before = run.previous.get(&timing.track_id);
                         let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
@@ -462,6 +534,7 @@ impl Recordings {
                         payload
                     }
                     Err(availability) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, None);
                         run.previous.remove(&timing.track_id);
                         if track.cadence.on_change() && run.unavailable.get(&timing.track_id) == Some(&availability) {
                             run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
@@ -472,10 +545,16 @@ impl Recordings {
                     }
                 };
                 let track_id = timing.track_id.clone();
+                let sample_time = timing.elapsed_us;
+                let sample_seq = timing.sequence;
+                let missed = timing.missed_intervals;
+                let available = new_previous.is_some();
                 match run.writer.enqueue(JournalEvent::Sample {
                     sample: Sample { timing, payload },
                 }) {
                     Enqueue::Queued => {
+                        run.triggers
+                            .note_queued_sample(&track_id, sample_time, sample_seq, available, missed);
                         run.timeline.record_result(&track_id, SampleResult::Queued);
                         if let Some(previous) = new_previous {
                             run.previous.insert(track_id.clone(), previous);
@@ -493,6 +572,12 @@ impl Recordings {
             run.sampling_work.due_frames = run.sampling_work.due_frames.saturating_add(1);
             run.sampling_work.total_us = run.sampling_work.total_us.saturating_add(work_us);
             run.sampling_work.peak_us = run.sampling_work.peak_us.max(work_us);
+            if run.timeline.phase == Phase::Running {
+                let relative = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+                run.triggers.tick(relative);
+                run.sync_bursts(elapsed, relative);
+                run.flush_trigger_markers(relative);
+            }
         }
         for id in deleted {
             if let Some(run) = self.runs.remove(&id) {

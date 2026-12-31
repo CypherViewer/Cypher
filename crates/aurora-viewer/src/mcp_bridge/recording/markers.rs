@@ -186,3 +186,82 @@ impl Recordings {
             "next_after_sequence":if truncated {last} else {None},"last_sequence":last}))
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerArgs {
+    viewer_session: String,
+    recording_id: String,
+    action: String,
+    rules: Option<Vec<folderstorm_mcp_bridge::recording_triggers::ConfigRule>>,
+}
+
+impl Run {
+    pub(super) fn flush_trigger_markers(&mut self, elapsed_us: u64) {
+        for window in &self.triggers.windows()[self.trigger_markers..] {
+            if self.markers.len() >= recording::MAX_MARKERS {
+                break;
+            }
+            let request = MarkArgs {
+                viewer_session: self.manifest.viewer_session.clone(),
+                recording_id: self.manifest.recording_id.clone(),
+                client_request_id: format!("trigger-{}", window.sequence),
+                elapsed_us: Some(window.triggered_us),
+                text: format!("Trigger {}: window {}..{} us", window.rule_id, window.begin_us, window.end_us),
+                tags: vec!["trigger".into(), window.rule_id.clone()],
+                severity: Severity::Info,
+                exclusion_reason: None,
+            };
+            let marker = Marker {
+                sequence: self.markers.len() as u64 + 1,
+                elapsed_us: window.triggered_us,
+                submitted_us: elapsed_us,
+                origin: "trigger".into(),
+                text: request.text.clone(),
+                tags: request.tags.clone(),
+                severity: request.severity,
+                exclusion_reason: None,
+            };
+            if self.writer.enqueue(JournalEvent::Marker { marker: marker.clone() }) != Enqueue::Queued {
+                break;
+            }
+            self.markers.push(SavedMarker { request, marker });
+            self.trigger_markers += 1;
+        }
+    }
+}
+impl Recordings {
+    pub(super) fn trigger_call(&mut self, args: &Value, cx: &Ctx, elapsed: u64) -> Result<Value, ToolError> {
+        let request: TriggerArgs = decode(args)?;
+        session(cx, &request.viewer_session)?;
+        let run = self
+            .runs
+            .get_mut(&request.recording_id)
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found"))?;
+        if run.deletion.is_some() {
+            return Err(err(ErrorCode::Busy, "recording is being deleted"));
+        }
+        match request.action.as_str() {
+            "arm" if matches!(run.timeline.phase, Phase::Created | Phase::Scheduled | Phase::Running) => run
+                .triggers
+                .arm(
+                    request.rules.ok_or_else(|| invalid("trigger rules required"))?,
+                    &run.timeline.config,
+                )
+                .map_err(invalid)?,
+            "arm" => return Err(err(ErrorCode::NotReady, "recording is no longer active")),
+            "disarm" => run.triggers.disarm(),
+            "status" => {}
+            _ => return Err(invalid("unknown trigger action")),
+        }
+        let relative = run
+            .timeline
+            .stopped_us
+            .unwrap_or(elapsed)
+            .saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+        let windows=run.triggers.windows().iter().map(|window|json!({"window":window,"post_available_us":window.end_us.min(relative),"post_complete":relative>=window.end_us,"coverage_basis":"queued_original_samples; verify committed values via query","marker_queued":window.sequence<=run.trigger_markers as u64})).collect::<Vec<_>>();
+        Ok(
+            json!({"recording_id":request.recording_id,"armed":run.triggers.active(),"windows":windows,"dropped_windows":run.triggers.dropped_windows(),"active_burst_baselines":run.burst_baselines,"burst_error":run.burst_error,"storage":run.writer.status(),"retention":"bounded_original_journal"}),
+        )
+    }
+}
