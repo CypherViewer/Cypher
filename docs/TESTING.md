@@ -107,6 +107,42 @@ Contents: [Automated windows](#automated-test-windows-on-windows) ·
 [Forced settings and diagnostics](#forced-settings-and-diagnostics) ·
 [Profiling](#profiling) · [Fuzzing](#fuzzing)
 
+## Isolated MCP demo sessions
+
+Use the task worktree's matching viewer and sidecar binaries built with
+isolated-root support, or the corresponding `cypher-windows-pr-test` artifact. Start each offline demonstration with the
+isolated launcher:
+
+```powershell
+$demo = ./scripts/start-isolated-demo.ps1 -Name 'mcp-test' -ViewerExecutable './target/debug/aurora-viewer.exe' -SidecarExecutable './target/debug/cypher-mcp.exe'
+```
+
+The launcher creates a unique named profile, caps the instance at 30 FPS by
+default, and sets `AURORA_DEMO=1` and `CYPHER_TEST_ROOT` to a fresh directory in
+the current worktree's ignored `.scratch/demo-sessions`. It puts the discovery
+directory and process temporary directory under that same root. Pass
+`-FpsLimit` or a `-Scenario` hashtable when the test explicitly needs them.
+
+The viewer's isolated root separates settings, account data, cache, logs,
+crash artifacts, discovery, and Blender preview tokens from the ordinary
+installation. The offline demo does not access the real account, proxy, or
+cache credential store. Existing user-selected cache locations and deferred
+update-cache cleanup are ignored inside this mode. The root must be an existing
+absolute directory and is available only when running an offline demo.
+
+The launcher checks the exact viewer PID, the unique profile, the demo login
+and compatible MCP capabilities using the same sidecar as the build. It returns
+the verified `viewer_session`, the sidecar arguments and the retained root in
+`session.json`. Send MCP calls through that sidecar with those arguments and
+the confirmed login session. Call `viewer_shutdown` on that target when done.
+Leave the root available as evidence until the task is finished. Clean up
+only the inactive task's root after confirming the process has exited.
+
+This launch path supports separate concurrent desktop demo instances. Live-grid
+tests still use separate authorized accounts and verified profile isolation, or
+exclusive coordinated access to a designated test account. Hosted sessions and
+complete live isolation remain tracked in #43.
+
 ## Automated test windows on Windows
 
 For a test without human intervention, add

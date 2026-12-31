@@ -685,6 +685,9 @@ impl Finishing {
 /// The folder the films go to: `<Videos>/Aurora Viewer`, or the photos'
 /// folder when the system has no videos folder.
 pub fn default_folder() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("recordings");
+    }
     directories::UserDirs::new()
         .and_then(|dirs| dirs.video_dir().map(Path::to_path_buf))
         .map_or_else(crate::snapshot::default_folder, |videos| videos.join("Cypher Viewer"))
