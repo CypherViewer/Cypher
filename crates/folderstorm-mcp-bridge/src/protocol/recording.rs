@@ -69,8 +69,14 @@ fn camera_schema() -> Value {
         {"type":"object","additionalProperties":false,"required":["mode","object_id","radius","height","period_ms","initial_angle_degrees","focus_offset"],"properties":{"mode":{"const":"orbit"},"object_id":{"type":"string"},"radius":{"type":"number","minimum":0.1,"maximum":64},"height":{"type":"number","minimum":-64,"maximum":64},"period_ms":{"type":"integer","minimum":1000,"maximum":600000},"initial_angle_degrees":{"type":"number"},"focus_offset":vector}},
         {"type":"object","additionalProperties":false,"required":["mode","keyframes"],"properties":{"mode":{"const":"keyframed"},"keyframes":{"type":"array","minItems":2,"maxItems":recording::MAX_CAMERA_KEYFRAMES,"items":{"type":"object","additionalProperties":false,"required":["at_ms","position","rotation"],"properties":{"at_ms":{"type":"integer","minimum":0},"position":vector,"rotation":quaternion}}}}}
     ]});
+    let target_loss = json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"const":"gap"}}},
+        {"type":"object","additionalProperties":false,"required":["mode","max_age_ms"],"properties":{
+            "mode":{"const":"hold_last_pose"},"max_age_ms":{"type":"integer","minimum":1,"maximum":5000}
+        }}
+    ],"description":"Optional fallback while the target is currently authorized; gap is the default."});
     json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
-        "view":view,"secondary_view":view,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
+        "view":view,"secondary_view":view,"target_loss":target_loss,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
     }})
 }
 
