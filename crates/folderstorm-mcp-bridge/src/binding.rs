@@ -67,6 +67,7 @@ pub const SCRIPT_TESTING: &str = "script_testing";
 /// Folderstorm: building (mcp-building.md): the `build_*` tools, the
 /// inventory permission tools and the `build` class.
 pub const BUILDING: &str = "building";
+pub const BUILD_FEATURES: &str = "build_features";
 /// Folderstorm: gestures (mcp-gestures.md): the `gesture_*` tools and the
 /// `gestures` class.
 pub const GESTURES: &str = "gestures";
@@ -98,10 +99,11 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 6),       // Shared native primitive shape edits.
-    (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
-    (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
-    (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
+    (BUILD_FEATURES, 1),
+    (BUILDING, 6),    // Shared native primitive shape edits.
+    (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
+    (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
+    (CAMERA_READ, 1), // Folderstorm: camera read (mcp-uploads.md)
     (PREFERENCES, 1),
     (UPLOADS, 1), // Folderstorm: file uploads (mcp-uploads.md)
 ];
@@ -441,6 +443,7 @@ mod tests {
                 OBJECTS,
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
+                BUILD_FEATURES,
                 BUILDING,
                 GESTURES,
                 POSING,

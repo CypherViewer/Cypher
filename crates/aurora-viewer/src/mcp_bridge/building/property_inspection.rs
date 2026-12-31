@@ -494,6 +494,16 @@ fn sample(
                 Some(_) if o.full_update_serial == 0 && (path.starts_with("geometry.") || path.starts_with("motion.")) => {
                     Observation::unavailable(Availability::Unknown)
                 }
+                Some(spec) if path.starts_with("feature.") => {
+                    if o.full_update_serial == 0 {
+                        Observation::unavailable(Availability::Unknown)
+                    } else {
+                        super::features::value(o, path).map_or_else(
+                            || Observation::unavailable(Availability::Unknown),
+                            |value| Observation::available(value, spec.source, Freshness::Cached, None),
+                        )
+                    }
+                }
                 Some(spec) if path.starts_with("geometry.") && path != "geometry.face_count" => shape_value(o, path).map_or_else(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),

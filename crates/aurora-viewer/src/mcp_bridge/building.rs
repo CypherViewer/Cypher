@@ -25,6 +25,7 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod features;
 mod linksets;
 mod property_inspection;
 mod shape;
@@ -42,7 +43,7 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
+    EDIT, FACES_MAX, FEATURE, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
     REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
@@ -313,7 +314,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         if let Some(te) = &o.te {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
         }
-        o.extra.render_materials.hash(&mut h);
+        aurora_prim::extra::pack_extra_params(&o.extra).hash(&mut h);
     }
     h.finish()
 }
@@ -549,6 +550,11 @@ enum Expect {
         position: Option<Vec3>,
         rotation: Option<Quat>,
         scale: Option<Vec3>,
+    },
+    Feature {
+        param_type: u16,
+        expected: Option<Vec<u8>>,
+        previous_serial: u64,
     },
     Shape {
         expected: aurora_prim::RawShape,
@@ -1078,6 +1084,7 @@ impl Building {
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
             SHAPE => self.plan_shape(args, objects, cx, now, at_send),
+            FEATURE => self.plan_feature(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
             REZ_PRIMITIVE => self.plan_rez_primitive(args, cx),
@@ -1815,6 +1822,11 @@ impl Building {
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
+            Expect::Feature {
+                param_type,
+                expected,
+                previous_serial,
+            } => o.full_update_serial != *previous_serial && features::bytes(&o.extra, *param_type).as_ref() == expected.as_ref(),
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
             Expect::Face { face, wanted } => {
                 o.te.as_deref()

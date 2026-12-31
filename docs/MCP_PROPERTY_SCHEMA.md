@@ -118,3 +118,23 @@ or materials. Server face remapping is not inferred, and the offline
 simulator fixture verifies shape readback without emulating server texture
 remapping. Base-type conversion, flexible, sculpted, mesh and noncanonical
 shape editing remain outside this initial #51 delivery.
+
+
+### Native volume features
+
+`build_object_feature` requires a fresh revision from `build_object_get`
+with `permissions=true` and effective Modify rights on the prim. Set `kind`
+and a nonempty `changes` object. For light, patch `enabled`, linear `color`
+(RGB), `intensity`, `radius`, or `falloff`. Existing flexible prims expose
+`softness`, `gravity`, `tension`, `air_friction`, `wind_sensitivity` and
+`user_force`. Projectors expose `enabled`, a full-permission `texture_item`,
+`fov`, `focus` and `ambiance`. The projector's asset identity is never returned.
+Existing non-mirror reflection probes expose `enabled`, `ambiance`,
+`clip_distance` and `dynamic`. The animated mesh flag can be set explicitly
+on an unattached volume root. Native compound flexibility and probe-enabling
+operations still require additional integration because they change shape or
+flags; a reflector's mirror mode is handled by the native compound editor.
+The shared catalogue exposes typed `feature.*` observations with unavailable
+fields when the simulator has not reported the relevant parameter. A mutation
+uses the native packed extra-parameter block and requires a subsequent full
+object report matching the expected block. No other feature is altered.
