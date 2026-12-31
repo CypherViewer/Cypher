@@ -11427,7 +11427,7 @@ impl App {
             || !self.controls_held.is_empty()
             || self.controls_pad_yaw != 0.0
             || self.joystick.motion.player_movement_input()
-            || self.game_control.actions.is_some_and(|a| a.control_flags != 0);
+            || self.game_control_has_movement();
         let mut held =
             crate::mcp_bridge::held_input_frame(self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none());
         // Route through the same captured/seated movement path as the keyboard.
