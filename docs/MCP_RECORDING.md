@@ -370,7 +370,9 @@ or location restrictions prevent capture and retrieval.
 Optionally include `secondary_view` with a separate camera mode. Set aggregate
 `hz` to 2 for two views, interleaved at 1 Hz each on the shared session clock.
 The existing secondary renderer supplies one independent color view at a time,
-without changing the primary camera or the native secondary-camera window. Each
+without changing the primary camera or the native secondary-camera window. Its
+independent color target uses the native second-view rendering path and
+asynchronous GPU readback. Each
 committed frame has a stable one-based `view_index`; filter `recording_camera_frames`
 by that index. Cameras preserve each view's region anchor and target authorization.
 JPEG quality is configurable with `jpeg_quality` from 40 to 90 (default 75). The
