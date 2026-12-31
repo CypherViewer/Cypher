@@ -51,7 +51,22 @@ pub const SCALE_MAX: f32 = 64.0;
 /// The highest position accepted, in region metres.
 pub const HEIGHT_MAX: f32 = 4096.0;
 /// The shapes a primitive rez makes.
-pub const SHAPES: [&str; 4] = ["cube", "sphere", "cylinder", "cone"];
+pub const SHAPES: [&str; 14] = [
+    "cube",
+    "sphere",
+    "cylinder",
+    "cone",
+    "box",
+    "prism",
+    "pyramid",
+    "tetrahedron",
+    "half_cylinder",
+    "half_cone",
+    "half_sphere",
+    "torus",
+    "tube",
+    "ring",
+];
 /// How long a read may wait for the object's owner from the server.
 pub const GET_WAIT: Duration = Duration::from_secs(20);
 
@@ -623,7 +638,7 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         REZ_PRIMITIVE,
-        "Rez a cube, sphere, cylinder or cone at an explicit region position, rotation and scale, within 64 m of your avatar on the parcel you stand on, where you may build. Needs a client_request_id. The new object's id is never guessed: the answer is unconfirmed with candidates; look, then record your choice with object_rez_identify. Never rez again after an unclear answer.",
+        "Rez a native parametric Create-tool shape at an explicit region position, rotation and scale (cube or box, prism, pyramid, tetrahedron, cylinder, half-cylinder, cone, half-cone, sphere, half-sphere, torus, tube or ring), within 64 m of your avatar on the parcel you stand on, where you may build. Needs a client_request_id. The new object's id is never guessed: the answer is unconfirmed with candidates; look, then record your choice with object_rez_identify. Never rez again after an unclear answer.",
         Class::Build,
         rez_primitive_schema,
     ),

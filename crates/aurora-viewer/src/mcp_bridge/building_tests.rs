@@ -595,6 +595,48 @@ fn a_pbr_face_is_left_to_the_material_tool_which_needs_a_full_permission_materia
 }
 
 #[test]
+fn rez_primitive_supports_every_native_parametric_create_shape() {
+    let world = plaza();
+    let now = Instant::now();
+    let at = world.agent.position + Vec3::X;
+    let templates = crate::build::shapes::shapes();
+    for (name, index) in [
+        ("cube", 0),
+        ("box", 0),
+        ("prism", 1),
+        ("pyramid", 2),
+        ("tetrahedron", 3),
+        ("cylinder", 4),
+        ("half_cylinder", 5),
+        ("cone", 6),
+        ("half_cone", 7),
+        ("sphere", 8),
+        ("half_sphere", 9),
+        ("torus", 10),
+        ("tube", 11),
+        ("ring", 12),
+    ] {
+        let mut desk = desk_with(allow_all());
+        let rotation = glam::Quat::from_rotation_z(0.5);
+        let (command, _answer) = call(
+            REZ_PRIMITIVE,
+            json!({
+                "shape": name, "position": at.to_array(), "rotation": rotation.to_array(),
+                "scale": [0.5, 0.6, 0.7], "client_request_id": format!("rez-{name}")
+            }),
+        );
+        desk.take(command, &ctx(&world), now);
+        let sent = sent(run(&mut desk, &world, now));
+        let BuildCmd::Add(prim) = sent.command else {
+            panic!("native ObjectAdd for {name}")
+        };
+        assert_eq!(prim.shape, templates[index].raw(), "{name}");
+        assert!(prim.rotation.dot(rotation).abs() > 0.99999, "{name}");
+        assert_eq!(prim.scale, Vec3::new(0.5, 0.6, 0.7));
+    }
+}
+
+#[test]
 fn a_rez_never_guesses_the_object_and_its_receipt_can_be_identified() {
     let mut world = plaza();
     let mut desk = desk_with(allow_all());
