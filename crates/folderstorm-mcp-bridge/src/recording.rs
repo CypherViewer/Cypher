@@ -125,6 +125,7 @@ fn valid_token(value: &str) -> bool {
 pub const MAX_CAMERA_FRAMES: u64 = 120;
 pub const MAX_CAMERA_EDGE: u32 = 512;
 pub const MAX_CAMERA_KEYFRAMES: usize = 32;
+pub const MAX_CAMERA_VIEWS: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,23 +195,31 @@ impl CameraMode {
 #[serde(deny_unknown_fields)]
 pub struct CameraConfig {
     pub view: CameraMode,
+    #[serde(default)]
+    pub secondary_view: Option<CameraMode>,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
     pub hz: u8,
     pub width: u32,
     pub height: u32,
     pub fov_degrees: f32,
 }
 
-impl CameraConfig {
-    pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
+fn default_jpeg_quality() -> u8 {
+    75
+}
+fn first_camera_view() -> u8 {
+    1
+}
+
+impl CameraMode {
+    fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
         let finite = |point: &[f32; 3]| point.iter().all(|n| n.is_finite());
         let unit = |rotation: &[f32; 4]| {
             rotation.iter().all(|n| n.is_finite()) && (rotation.iter().map(|n| n * n).sum::<f32>() - 1.0).abs() <= 0.001
         };
-        let permitted_target = self
-            .view
-            .target_id()
-            .is_none_or(|id| tracks.iter().any(|track| track.object_id == id));
-        let mode = match &self.view {
+        let permitted_target = self.target_id().is_none_or(|id| tracks.iter().any(|track| track.object_id == id));
+        let mode = match self {
             CameraMode::Fixed { position, focus } => finite(position) && finite(focus) && position != focus,
             CameraMode::FixedGlobal { position, focus } => position.iter().chain(focus).all(|n| n.is_finite()) && position != focus,
             CameraMode::FixedPose { position, rotation } => finite(position) && unit(rotation),
@@ -247,8 +256,32 @@ impl CameraConfig {
                         .all(|key| key.at_ms <= duration_ms && finite(&key.position) && unit(&key.rotation))
             }
         };
-        permitted_target
-            && mode
+        permitted_target && mode
+    }
+}
+
+impl CameraConfig {
+    pub fn view_count(&self) -> usize {
+        1 + usize::from(self.secondary_view.is_some())
+    }
+    pub fn view_at(&self, index: u8) -> Option<&CameraMode> {
+        match index {
+            1 => Some(&self.view),
+            2 => self.secondary_view.as_ref(),
+            _ => None,
+        }
+    }
+    pub fn scheduled_view(&self, elapsed_us: u64) -> u8 {
+        let interval = 1_000_000 / u64::from(self.hz.max(1));
+        (elapsed_us / interval % self.view_count() as u64) as u8 + 1
+    }
+    pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
+        self.view.validate(duration_ms, tracks)
+            && self
+                .secondary_view
+                .as_ref()
+                .is_none_or(|view| self.hz == 2 && view.validate(duration_ms, tracks))
+            && (40..=90).contains(&self.jpeg_quality)
             && (1..=2).contains(&self.hz)
             && (128..=MAX_CAMERA_EDGE).contains(&self.width)
             && (128..=MAX_CAMERA_EDGE).contains(&self.height)
@@ -271,6 +304,8 @@ pub struct CameraPose {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraFrame {
     pub sequence: u64,
+    #[serde(default = "first_camera_view")]
+    pub view_index: u8,
     pub scheduled_us: u64,
     pub requested_us: u64,
     pub readback_us: Option<u64>,

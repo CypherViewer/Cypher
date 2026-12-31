@@ -293,8 +293,13 @@ current region frame. Target-dependent tracks report missing or restricted
 poses and resume on an authorized reacquisition. Both eye and focus remain within 64 m of the avatar. RLVa camera
 or location restrictions prevent capture and retrieval.
 
+Optionally include `secondary_view` with a separate camera mode. Set aggregate
+`hz` to 2 for two views, interleaved at 1 Hz each on the shared session clock.
 The existing secondary renderer supplies one independent color view at a time,
-without changing the primary camera or the native secondary-camera window. The
+without changing the primary camera or the native secondary-camera window. Each
+committed frame has a stable one-based `view_index`; filter `recording_camera_frames`
+by that index. Cameras preserve each view's region anchor and target authorization.
+JPEG quality is configurable with `jpeg_quality` from 40 to 90 (default 75). The
 viewer prioritizes that user window and other active capture work. At most one
 camera image is being rendered or encoded, with up to 120 scheduled images and
 bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are

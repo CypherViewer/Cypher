@@ -51,6 +51,8 @@ struct PortableCameraPage {
 #[serde(deny_unknown_fields)]
 struct PortableFrame {
     sequence: u64,
+    #[serde(default = "default_view_index")]
+    view_index: u8,
     scheduled_us: u64,
     requested_us: u64,
     readback_us: Option<u64>,
@@ -69,6 +71,9 @@ struct PortablePose {
     up: [f32; 3],
     fov_degrees: f32,
 }
+fn default_view_index() -> u8 {
+    1
+}
 impl PortableCameraPage {
     fn validate(&self, start: u64, end: u64) -> Result<(), ToolError> {
         if self.frames.len() > 4 || self.truncated != self.next_after_sequence.is_some() {
@@ -77,6 +82,7 @@ impl PortableCameraPage {
         let mut prior = 0;
         for frame in &self.frames {
             if frame.sequence <= prior
+                || !(1..=2).contains(&frame.view_index)
                 || !(start..=end).contains(&frame.requested_us)
                 || frame.scheduled_us > frame.requested_us
                 || frame.readback_us.is_some_and(|time| time < frame.requested_us)

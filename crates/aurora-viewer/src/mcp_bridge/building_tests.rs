@@ -2395,7 +2395,7 @@ fn recording_camera_tracks_finalize_bounded_jpeg_events_without_world_mutation()
     let p = position(&world);
     let create_args = json!({"viewer_session":session,"client_request_id":"camera-recording","config":{"duration_ms":2000,
         "tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":1}}],
-        "camera":{"view":{"mode":"fixed","position":(p+Vec3::new(3.0,0.0,1.0)).to_array(),"focus":p.to_array()},"hz":1,"width":128,"height":128,"fov_degrees":45.0}}});
+        "camera":{"view":{"mode":"fixed","position":(p+Vec3::new(3.0,0.0,1.0)).to_array(),"focus":p.to_array()},"secondary_view":{"mode":"fixed","position":(p+Vec3::new(0.0,-3.0,1.0)).to_array(),"focus":p.to_array()},"hz":2,"jpeg_quality":60,"width":128,"height":128,"fov_degrees":45.0}}});
     let (create, answer) = call(recording::CREATE, create_args);
     desk.take(create, &view, now);
     let id = answered(&answer).expect("camera create")["recording_id"].clone();
@@ -2434,15 +2434,45 @@ fn recording_camera_tracks_finalize_bounded_jpeg_events_without_world_mutation()
     assert_eq!((image.width(), image.height()), (128, 128));
     assert_eq!(captured["frame"]["size"], json!([128, 128]));
     assert_eq!(captured["frame"]["scheduled_us"], 0);
+    assert_eq!(captured["frame"]["view_index"], 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let second = desk
+        .recording_camera_due(&world, now + Duration::from_millis(500), true)
+        .expect("second independent view due");
+    assert_eq!(second.pose.position, (p + Vec3::new(0.0, -3.0, 1.0)).to_array());
+    desk.recording_camera_drawn(second.tag, Some((128, 128, vec![128; 128 * 128 * 4])));
+    let mut second_written = false;
+    for _ in 0..300 {
+        let _ = desk.recording_camera_due(&world, now + Duration::from_millis(550), true);
+        let (status, answer) = call(recording::STATUS, json!({"viewer_session":session,"recording_id":id}));
+        desk.take(status, &view, now + Duration::from_millis(550));
+        if answered(&answer).expect("second view status")["storage"]["camera_frames_written"] == 2 {
+            second_written = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(second_written);
+    let (frames, answer) = call(
+        recording::CAMERA_FRAMES,
+        json!({"viewer_session":session,"recording_id":id,"view_index":2}),
+    );
+    desk.take(frames, &view, now + Duration::from_millis(600));
+    let frames = answered(&answer).expect("second view page");
+    assert_eq!(frames["frames"].as_array().expect("frames").len(), 1);
+    assert_eq!(frames["frames"][0]["sequence"], 2);
+    assert_eq!(frames["frames"][0]["view_index"], 2);
+    assert_eq!(frames["frames"][0]["scheduled_us"], 500_000);
+    assert_eq!(world.agent.position, agent_before);
     let (stop, answer) = call(recording::STOP, json!({"viewer_session":session,"recording_id":id}));
-    desk.take(stop, &view, now + Duration::from_millis(100));
+    desk.take(stop, &view, now + Duration::from_millis(600));
     assert_eq!(answered(&answer).expect("stop")["phase"], "stopped");
     assert!(!desk.recording_camera_enabled());
     let mut deleted = false;
     for _ in 0..300 {
-        desk.tick_reads(&world, now + Duration::from_millis(100));
+        desk.tick_reads(&world, now + Duration::from_millis(600));
         let (delete, answer) = call(recording::DELETE, json!({"viewer_session":session,"recording_id":id}));
-        desk.take(delete, &view, now + Duration::from_millis(100));
+        desk.take(delete, &view, now + Duration::from_millis(600));
         if answered(&answer).is_ok_and(|value| value["deleted"] == true) {
             deleted = true;
             break;
