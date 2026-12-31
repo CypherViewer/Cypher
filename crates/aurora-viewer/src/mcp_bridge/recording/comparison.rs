@@ -9,9 +9,21 @@ use folderstorm_mcp_bridge::trial_comparison::{self, Alignment, Trial};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Anchor {
-    Elapsed { elapsed_us: u64 },
-    Marker { sequence: u64 },
-    Control { sequence: u64 },
+    Elapsed {
+        elapsed_us: u64,
+    },
+    Marker {
+        sequence: u64,
+    },
+    Control {
+        sequence: u64,
+    },
+    PathDistance {
+        start_us: u64,
+        end_us: u64,
+        distance_m: f64,
+        max_gap_us: u64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -37,12 +49,20 @@ struct CompareArgs {
     minimum_coverage: f64,
 }
 
+struct DistanceAnchor {
+    start_us: u64,
+    end_us: u64,
+    distance_m: f64,
+    max_gap_us: u64,
+}
+
 struct PreparedSide {
     recording_id: String,
     track: TrackConfig,
     anchor_us: u64,
     window: (u64, u64),
     context: Value,
+    distance: Option<DistanceAnchor>,
 }
 
 impl Recordings {
@@ -71,7 +91,31 @@ impl Recordings {
         if !track.fields.iter().any(|path| path == field) {
             return Err(invalid("comparison field must be captured in both tracks"));
         }
-        track.fields = vec![field.into()];
+        let distance = match &side.anchor {
+            Anchor::PathDistance {
+                start_us,
+                end_us,
+                distance_m,
+                max_gap_us,
+            } => {
+                if start_us >= end_us || !distance_m.is_finite() || *distance_m < 0.0 || !(50_000..=5_000_000).contains(max_gap_us) {
+                    return Err(invalid("invalid path-distance anchor bounds"));
+                }
+                if !track.fields.iter().any(|path| path == "transform.region_position") {
+                    return Err(invalid("path-distance anchor requires recorded transform.region_position"));
+                }
+                Some(DistanceAnchor {
+                    start_us: *start_us,
+                    end_us: *end_us,
+                    distance_m: *distance_m,
+                    max_gap_us: *max_gap_us,
+                })
+            }
+            _ => None,
+        };
+        track
+            .fields
+            .retain(|path| path == field || distance.is_some() && path == "transform.region_position");
         track.object_id = Uuid::parse_str(&track.object_id)
             .map_err(|_| invalid("invalid track object identity"))?
             .to_string();
@@ -91,6 +135,7 @@ impl Recordings {
                     .ok_or_else(|| err(ErrorCode::NotFound, "committed control event not found"))?,
                 "control",
             ),
+            Anchor::PathDistance { start_us, .. } => (start_us, "path_distance"),
         };
         let duration = run
             .timeline
@@ -98,12 +143,16 @@ impl Recordings {
             .zip(run.timeline.stopped_us)
             .map(|(start, end)| end.saturating_sub(start))
             .ok_or_else(|| err(ErrorCode::NotReady, "recording has no completed interval"))?;
-        if anchor_us > duration {
+        if anchor_us > duration || distance.as_ref().is_some_and(|distance| distance.end_us > duration) {
             return Err(invalid("anchor exceeds recording duration"));
         }
-        let window = alignment
-            .window(anchor_us)
-            .ok_or_else(|| invalid("alignment falls outside valid elapsed time"))?;
+        let window = if distance.is_some() {
+            (0, 0)
+        } else {
+            alignment
+                .window(anchor_us)
+                .ok_or_else(|| invalid("alignment falls outside valid elapsed time"))?
+        };
         let context = json!({"recording_id":side.recording_id,"track_id":side.track_id,"anchor_us":anchor_us,"anchor_kind":anchor_kind,"duration_us":duration,
             "viewer_version":aurora_version::version(),"configuration_revision":run.timeline.configuration_revision,"cadence":track.cadence,"track_stats":run.timeline.stats().get(&track.track_id),"stop_reason":run.timeline.stop_reason});
         Ok(PreparedSide {
@@ -112,6 +161,7 @@ impl Recordings {
             anchor_us,
             window,
             context,
+            distance,
         })
     }
 
@@ -165,6 +215,47 @@ impl Recordings {
             .name("cypher-trial-comparison".into())
             .spawn(move || {
                 let result = (|| {
+                    let resolve = |side: &mut PreparedSide| -> std::io::Result<()> {
+                        let Some(distance) = &side.distance else { return Ok(()) };
+                        let mut search =
+                            trial_comparison::PathDistanceSearch::new(distance.distance_m, distance.start_us, distance.max_gap_us);
+                        let visit = recording_store::visit_track_window_with_retention(
+                            &root,
+                            &side.recording_id,
+                            &side.track.track_id,
+                            recording_store::WindowRequest {
+                                start_us: distance.start_us,
+                                end_us: distance.end_us,
+                                limit: 4096,
+                                after_sequence: None,
+                            },
+                            |timing, snapshot, _| {
+                                search.observe(timing, snapshot, &side.track.object_id);
+                                Ok(())
+                            },
+                        )?;
+                        if visit.retained_start_us.is_some_and(|start| start > distance.start_us) {
+                            return Err(std::io::Error::other("path-distance anchor begins before retained observations"));
+                        }
+                        let (anchor, observed) = search
+                            .anchor
+                            .ok_or_else(|| std::io::Error::other("path-distance anchor not reached with continuous observed positions"))?;
+                        side.window = alignment
+                            .window(anchor)
+                            .ok_or_else(|| std::io::Error::other("path-distance alignment falls outside elapsed bounds"))?;
+                        side.anchor_us = anchor;
+                        side.context["anchor_us"] = json!(anchor);
+                        side.context["path_distance"] = json!({
+                            "requested_m": distance.distance_m, "observed_m": observed,
+                            "start_us": distance.start_us, "end_us": distance.end_us,
+                            "method": "first_observed_distance_crossing",
+                        });
+                        Ok(())
+                    };
+                    let mut baseline = baseline;
+                    let mut candidate = candidate;
+                    resolve(&mut baseline)?;
+                    resolve(&mut candidate)?;
                     let read = |side: &PreparedSide| {
                         recording_store::read_track_interval(
                             &root,

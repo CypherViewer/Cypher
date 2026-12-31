@@ -854,3 +854,14 @@ particle target identities and media URLs are never returned. Select
 the metadata and passive capture does not issue any contents or asset
 requests. Actual simulator center of mass and inertia are explicitly
 unsupported, alongside measured mass and solver contacts.
+
+
+A trial may also anchor to an observed path distance:
+`{"kind":"path_distance","start_us":0,"end_us":5000000,"distance_m":3.0,"max_gap_us":250000}`.
+Record `transform.region_position` in both tracks. The worker searches at most
+4,096 committed observations per anchor and uses the first original observation
+that reaches the requested accumulated distance from the first sample in the
+specified interval. The report includes observed distance, original elapsed
+anchor and search bounds. Missing samples, excessive gaps, expired history and
+region transitions before the crossing invalidate the anchor. The aligned trial
+grid then uses the existing nearest-observation policy.
