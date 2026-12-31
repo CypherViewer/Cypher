@@ -428,3 +428,14 @@ established. Missing samples remain gaps. The same play, pause, seek and step
 controls apply. Original authorized JPEG frames remain synchronized at their
 archived timestamps when Camera access is available. Closing an archive also
 closes any replay using it.
+
+
+### Historical local control context
+
+For a finalized local recording that opted into control capture, historical
+replay shows the last committed local control observation at or before its
+cursor, within the requested maximum gap. The status exposes the original
+sequence, elapsed time and requested/prepared/captured flags. The overlay
+identifies these as local controls at their original observation time.
+An older or unavailable observation is omitted. Archive replay does not infer
+control data from motion, and replay never emits inputs or simulator commands.

@@ -19585,3 +19585,4 @@ fs-mcp-replay-camera-frame = Recorded track { $track } · view { $view } · { $s
 
 fs-mcp-replay-velocity = Velocity vector · 0.25 s scale
 fs-mcp-replay-acceleration = Acceleration vector · 0.25 s² scale
+fs-mcp-replay-local-controls = Track { $track } · Local controls at { $seconds } s: requested { $requested }, prepared { $prepared }, captured { $captured }

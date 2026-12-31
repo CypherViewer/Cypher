@@ -2,7 +2,7 @@
 use super::*;
 use base64::Engine as _;
 use folderstorm_mcp_bridge::object_properties::{Frame, Observation, Source};
-use folderstorm_mcp_bridge::recording::{CameraFrame, TrackConfig};
+use folderstorm_mcp_bridge::recording::{CameraFrame, ControlEvent, TrackConfig};
 use folderstorm_mcp_bridge::recording_store::{ReconstructedSample, Window};
 use glam::{Quat, Vec3};
 use std::sync::Arc;
@@ -140,6 +140,7 @@ struct LoadedTrack {
     points: Vec<Point>,
     archived: bool,
     archive_images: Vec<CameraFrame>,
+    controls: Vec<ControlEvent>,
 }
 
 struct Prepared {
@@ -147,6 +148,7 @@ struct Prepared {
     track: TrackConfig,
     anchor_us: u64,
     range: (u64, u64),
+    controls: Vec<ControlEvent>,
 }
 
 struct Load {
@@ -160,6 +162,7 @@ pub struct DisplayTrack {
     pub ghost: Option<Ghost>,
     pub path: Vec<[f32; 3]>,
     pub images: [Option<DisplayImage>; 2],
+    pub control: Option<ControlEvent>,
 }
 #[derive(Clone)]
 pub struct DisplayImage {
@@ -279,6 +282,7 @@ fn prepare_points(window: Window, prepared: Prepared, stream: Stream) -> std::io
         points,
         archived: false,
         archive_images: Vec::new(),
+        controls: prepared.controls,
     })
 }
 
@@ -421,10 +425,17 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
         points,
         archived: true,
         archive_images: images,
+        controls: Vec::new(),
     })
 }
 
 impl LoadedTrack {
+    fn observed_control(&self, time: u64, gap: u64) -> Option<&ControlEvent> {
+        let index = self.controls.partition_point(|event| event.elapsed_us <= time).checked_sub(1)?;
+        let event = self.controls.get(index)?;
+        (time - event.elapsed_us <= gap).then_some(event)
+    }
+
     fn archive_frame(&self, time: u64, gap: u64, view: u8, require_image: bool) -> Option<&CameraFrame> {
         self.archive_images
             .iter()
@@ -503,6 +514,7 @@ impl Replay {
                     ghost,
                     path,
                     images: [1, 2].map(|view| self.images.get(&(index, view)).cloned()),
+                    control: time.and_then(|time| track.observed_control(time, self.max_gap_us)).cloned(),
                 }
             })
             .collect();
@@ -515,8 +527,10 @@ impl Replay {
     }
     fn status(&self) -> Value {
         let tracks=self.tracks.iter().map(|track|{
-            let ghost=self.time(track).and_then(|time|track.select(time,self.max_gap_us));
-            json!({"recording_id":track.recording_id,"track_id":track.track.track_id,"archive_anchored":track.archived,"ghost":ghost,"samples":track.points.len(),"available":ghost.is_some()})
+            let time=self.time(track);
+            let ghost=time.and_then(|time|track.select(time,self.max_gap_us));
+            let control=time.and_then(|time|track.observed_control(time,self.max_gap_us));
+            json!({"recording_id":track.recording_id,"track_id":track.track.track_id,"archive_anchored":track.archived,"ghost":ghost,"samples":track.points.len(),"available":ghost.is_some(),"last_observed_local_control":control})
         }).collect::<Vec<_>>();
         json!({"phase":if self.load.is_some(){"loading"}else if self.error.is_some(){"failed"}else if self.playing{"playing"}else{"paused"},"error":self.error,
             "cursor_us":self.offset(),"duration_us":self.duration_us,"start_offset_us":self.start_offset_us,"speed":self.speed,"loop":self.looping,"stream":self.stream,"tracks":tracks,"method":"hold_observed_pose_without_interpolation"})
@@ -873,6 +887,9 @@ impl Recordings {
                         track,
                         anchor_us: anchor,
                         range: (start.saturating_sub(max_gap_us), end),
+                        controls: run
+                            .controls
+                            .committed_window(start.saturating_sub(max_gap_us), end, storage.control_events_written),
                     });
                 }
                 let root = self
@@ -1073,6 +1090,22 @@ mod tests {
             anchor_us: 0,
             archived: false,
             archive_images: Vec::new(),
+            controls: vec![
+                ControlEvent {
+                    sequence: 1,
+                    elapsed_us: 100,
+                    state: recording::ControlState {
+                        requested_flags: 1,
+                        prepared_flags: 1,
+                        ..Default::default()
+                    },
+                },
+                ControlEvent {
+                    sequence: 2,
+                    elapsed_us: 400,
+                    state: recording::ControlState::default(),
+                },
+            ],
             track: TrackConfig {
                 track_id: "child".into(),
                 object_id: "test".into(),
@@ -1099,5 +1132,10 @@ mod tests {
             assert_eq!(track.trail(time, 100, selected).len(), 1);
         }
         assert!(track.select(800, 100).is_none());
+        assert!(track.observed_control(99, 100).is_none());
+        assert_eq!(track.observed_control(150, 100).expect("timed control").state.requested_flags, 1);
+        assert!(track.observed_control(201, 100).is_none());
+        assert_eq!(track.observed_control(450, 100).expect("recorded release").state.prepared_flags, 0);
+        assert!(track.observed_control(501, 100).is_none());
     }
 }
