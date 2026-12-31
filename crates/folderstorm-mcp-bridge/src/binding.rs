@@ -82,6 +82,7 @@ pub const PREFERENCES: &str = "preferences";
 pub const UPLOADS: &str = "uploads";
 pub const RECORDING: &str = "recording";
 pub const RECORDING_TRIGGERS: &str = "recording_triggers";
+pub const RECORDING_SCRIPT_DIAGNOSTICS: &str = "recording_script_diagnostics";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -102,6 +103,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (RECORDING, 4),
     (RECORDING_TRIGGERS, 2),
+    (RECORDING_SCRIPT_DIAGNOSTICS, 1),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -212,6 +214,15 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
     {
         return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
+    if ((spec.name == crate::protocol::recording::CREATE && arguments["config"].get("script_diagnostics").is_some())
+        || (spec.name == crate::protocol::recording::EVENTS && arguments["kind"] == "script_diagnostics"))
+        && viewer.get(RECORDING_SCRIPT_DIAGNOSTICS).is_none_or(|version| *version < 1)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for typed recording script diagnostics",
+        ));
     }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
@@ -451,6 +462,28 @@ mod tests {
     }
 
     #[test]
+    fn script_diagnostics_require_their_independent_capability() {
+        let mut older = capabilities();
+        older.remove(RECORDING_SCRIPT_DIAGNOSTICS);
+        for (name, args) in [
+            (
+                crate::protocol::recording::CREATE,
+                serde_json::json!({"config":{"script_diagnostics":["source"]}}),
+            ),
+            (crate::protocol::recording::EVENTS, serde_json::json!({"kind":"script_diagnostics"})),
+        ] {
+            let spec = protocol::tool(name).expect("tool");
+            assert_eq!(
+                check_arguments(&older, spec, &args).expect_err("unsupported viewer").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        }
+        let spec = protocol::tool(crate::protocol::recording::CREATE).expect("create");
+        assert!(check_arguments(&older, spec, &serde_json::json!({"config":{}})).is_ok());
+    }
+
+    #[test]
     fn this_build_supports_its_own_catalogue() {
         let mine = capabilities();
         assert!(protocol::all().all(|t| supports(&mine, t)), "every tool has a group of this build");
@@ -489,6 +522,7 @@ mod tests {
                 SCRIPT_TESTING,
                 RECORDING,
                 RECORDING_TRIGGERS,
+                RECORDING_SCRIPT_DIAGNOSTICS,
                 BUILDING,
                 GESTURES,
                 POSING,

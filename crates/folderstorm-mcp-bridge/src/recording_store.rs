@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::recording::{Config, ControlEvent, Marker, Sample, VERSION};
+use crate::recording::{Config, ControlEvent, Marker, Sample, ScriptDiagnosticEvent, VERSION};
 
 pub const QUEUE_CAPACITY: usize = 64;
 pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
@@ -36,6 +36,7 @@ pub enum JournalEvent {
     Sample { sample: Sample },
     Marker { marker: Marker },
     Control { event: ControlEvent },
+    ScriptDiagnostic { event: ScriptDiagnosticEvent },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +58,8 @@ pub struct WriterStatus {
     pub markers_written: u64,
     #[serde(default)]
     pub control_events_written: u64,
+    #[serde(default)]
+    pub script_diagnostics_written: u64,
     pub samples_by_track: BTreeMap<String, u64>,
     pub bytes_written: u64,
     pub queue_depth: usize,
@@ -251,6 +254,7 @@ fn write_journal(
             JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
             JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
             JournalEvent::Control { event } => (None, event.elapsed_us, None, false),
+            JournalEvent::ScriptDiagnostic { event } => (None, event.elapsed_us, None, false),
             JournalEvent::Sample { sample } => (
                 Some(sample.timing.sequence),
                 sample.timing.elapsed_us,
@@ -283,6 +287,7 @@ fn write_journal(
             state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
             state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
             state.control_events_written += u64::from(matches!(event, JournalEvent::Control { .. }));
+            state.script_diagnostics_written += u64::from(matches!(event, JournalEvent::ScriptDiagnostic { .. }));
             state.samples_written += u64::from(sequence.is_some());
             if let Some(track) = entry.track_id {
                 *state.samples_by_track.entry(track).or_default() += 1;
@@ -587,6 +592,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                script_diagnostics: Vec::new(),
             },
         }
     }
@@ -645,6 +651,24 @@ mod tests {
             }),
             Enqueue::Queued
         );
+        let diagnostic = crate::recording::ScriptDiagnostic::parse(
+            r#"CYPHER_DIAG_V1 {"version":1,"link_number":1,"source_sequence":3,"source_clock_us":500,"metric":"tick_interval","unit":"microseconds","value":100}"#,
+        ).expect("typed diagnostic");
+        assert_eq!(
+            a.enqueue(JournalEvent::ScriptDiagnostic {
+                event: ScriptDiagnosticEvent {
+                    sequence: 1,
+                    elapsed_us: 2500,
+                    object_id: "fixture".into(),
+                    diagnostic,
+                    missing_source_sequences: Some(1),
+                    sequence_nonmonotonic: false,
+                    source_clock_regressed: false,
+                    feed_lines_lost_before: 0,
+                },
+            }),
+            Enqueue::Queued
+        );
         a.finish(Terminal {
             end_us: 3000,
             reason: "manual".into(),
@@ -658,6 +682,7 @@ mod tests {
         assert_eq!(a.status().samples_written, 2);
         assert_eq!(a.status().markers_written, 1);
         assert_eq!(a.status().control_events_written, 1);
+        assert_eq!(a.status().script_diagnostics_written, 1);
         let status = a.status();
         assert!((1..=QUEUE_CAPACITY).contains(&status.peak_queue_depth));
         assert!(status.total_enqueue_to_index_us >= status.peak_enqueue_to_index_us);

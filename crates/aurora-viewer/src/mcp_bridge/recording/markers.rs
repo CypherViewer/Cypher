@@ -23,6 +23,7 @@ enum EventKind {
     #[default]
     Markers,
     Controls,
+    ScriptDiagnostics,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +164,21 @@ impl Recordings {
             );
             page["recording_id"] = json!(request.recording_id);
             page["capture_enabled"] = json!(run.timeline.config.capture_controls);
+            return Ok(page);
+        }
+        if request.kind == EventKind::ScriptDiagnostics {
+            if request.tag.is_some() || request.severity.is_some() {
+                return Err(invalid("tag and severity filters only apply to markers"));
+            }
+            run.diagnostics.authorize(cx)?;
+            let mut page = run.diagnostics.page(
+                request.start_us,
+                end_us,
+                request.after_sequence,
+                request.limit,
+                run.writer.status().script_diagnostics_written,
+            );
+            page["recording_id"] = json!(request.recording_id);
             return Ok(page);
         }
         let mut matches = run.markers.iter().map(|saved| &saved.marker).filter(|marker| {

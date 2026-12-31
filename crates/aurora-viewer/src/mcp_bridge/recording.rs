@@ -1,6 +1,7 @@
 //! Viewer-owned object-property recordings. The frame thread samples a
 //! bounded number of tracks, while storage runs on separate bounded workers.
 mod controls;
+mod diagnostics;
 mod markers;
 mod query;
 mod summary;
@@ -134,6 +135,7 @@ struct Run {
     markers: Vec<markers::SavedMarker>,
     sampling_work: SamplingWork,
     controls: controls::Trace,
+    diagnostics: diagnostics::Trace,
     triggers: folderstorm_mcp_bridge::recording_triggers::Engine,
     trigger_markers: usize,
     burst_baselines: BTreeMap<String, Cadence>,
@@ -168,7 +170,7 @@ impl Run {
                 ))
             })
             .collect();
-        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"script_diagnostics":self.diagnostics.status(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
     }
     fn sync_bursts(&mut self, now: u64, relative: u64) {
         let active = self.triggers.active_bursts(relative);
@@ -227,6 +229,7 @@ impl Run {
     }
     fn finish(&mut self, now: u64, why: &str) {
         self.timeline.stop(now, why);
+        self.diagnostics.finish();
         self.previous.clear();
         self.unavailable.clear();
         self.writer.finish(Terminal {
@@ -272,7 +275,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
                 )
             }
             tool::CREATE => {
@@ -301,6 +304,7 @@ impl Recordings {
                     Uuid::parse_str(&track.object_id).map_err(|_| invalid("object_id must be a UUID"))?;
                 }
                 let timeline = Timeline::new(request.config.clone()).map_err(invalid)?;
+                let diagnostics = diagnostics::Trace::new(&request.config, cx)?;
                 let recording_id = receipts::new_operation_id()
                     .map_err(|_| err(ErrorCode::Internal, "could not allocate recording id"))?
                     .replacen("op-", "rec-", 1);
@@ -329,6 +333,7 @@ impl Recordings {
                     markers: Vec::new(),
                     sampling_work: SamplingWork::default(),
                     controls: controls::Trace::default(),
+                    diagnostics,
                     triggers: Default::default(),
                     trigger_markers: 0,
                     burst_baselines: BTreeMap::new(),
@@ -393,6 +398,8 @@ impl Recordings {
                             if run.writer.status().error.is_some() {
                                 return Err(err(ErrorCode::Internal, "recording storage failed"));
                             }
+                            run.diagnostics.authorize(cx)?;
+                            run.diagnostics.arm()?;
                             let mut next = run.timeline.clone();
                             next.start(elapsed).map_err(invalid)?;
                             let start_time = unix.saturating_add(next.config.start_delay_ms);
@@ -408,7 +415,16 @@ impl Recordings {
                             run.timeline.start(elapsed).map_err(invalid)?;
                         }
                     }
-                    tool::STOP => run.finish(elapsed, "manual"),
+                    tool::STOP => {
+                        if let Some(world) = cx.objects.world
+                            && run.timeline.phase == Phase::Running
+                            && let Some(start) = run.timeline.started_us
+                        {
+                            run.diagnostics
+                                .poll(world, anchor, start, run.timeline.config.duration_ms * 1000, &run.writer);
+                        }
+                        run.finish(elapsed, "manual");
+                    }
                     tool::DELETE => {
                         if self.query.as_ref().is_some_and(|query| query.recording_id == request.recording_id) {
                             return Err(err(ErrorCode::Busy, "wait for the recording query before deleting"));
@@ -481,6 +497,12 @@ impl Recordings {
             if !allow_read {
                 run.finish(elapsed, "permission_revoked");
                 continue;
+            }
+            if matches!(run.timeline.phase, Phase::Scheduled | Phase::Running)
+                && let Some(start) = run.timeline.started_us.filter(|start| elapsed >= *start)
+            {
+                run.diagnostics
+                    .poll(world, clock, start, run.timeline.config.duration_ms * 1000, &run.writer);
             }
             let due = run.timeline.due(elapsed);
             if run.timeline.phase == Phase::Stopped {
