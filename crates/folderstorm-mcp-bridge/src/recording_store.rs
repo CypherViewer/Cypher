@@ -834,4 +834,107 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn stalled_storage_applies_backpressure_and_stop_releases_sender() {
+        let root = tempfile::tempdir().expect("root");
+        let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let mut writer = Writer {
+            sender: Some(sender),
+            shared: Arc::new(Shared {
+                status: Mutex::new(WriterStatus::default()),
+                queued: AtomicUsize::new(0),
+                peak_queued: AtomicUsize::new(0),
+                terminal: Mutex::new(None),
+            }),
+        };
+        let sample = |sequence| JournalEvent::Sample {
+            sample: Sample {
+                timing: Due {
+                    track_id: "track".into(),
+                    configuration_revision: 1,
+                    sequence,
+                    elapsed_us: sequence * 1000,
+                    scheduled_us: sequence * 1000,
+                    missed_intervals: 0,
+                },
+                payload: Payload::Unavailable {
+                    availability: Availability::Unknown,
+                },
+            },
+        };
+
+        // The worker has made no progress, representing an arbitrarily
+        // stalled local write. Admission and cancellation must not wait.
+        for sequence in 1..=QUEUE_CAPACITY as u64 {
+            assert_eq!(writer.enqueue(sample(sequence)), Enqueue::Queued);
+        }
+        assert_eq!(writer.enqueue(sample(QUEUE_CAPACITY as u64 + 1)), Enqueue::Full);
+        assert_eq!(writer.status().queue_depth, QUEUE_CAPACITY);
+        assert_eq!(writer.status().peak_queue_depth, QUEUE_CAPACITY);
+        writer.finish(Terminal {
+            end_us: 100_000,
+            reason: "user_cancelled".into(),
+        });
+        assert_eq!(writer.enqueue(sample(100)), Enqueue::Closed);
+
+        // The simulated storage worker becomes available after cancellation.
+        write_journal(root.path(), &manifest("rec-ab12"), receiver, &writer.shared, MAX_JOURNAL_BYTES).expect("drain");
+        let status = writer.status();
+        assert!(status.finalized);
+        assert_eq!(status.queue_depth, 0);
+        assert_eq!(status.samples_written, QUEUE_CAPACITY as u64);
+        let window = read_track_interval(root.path(), "rec-ab12", "track", 0, 100_000, QUEUE_CAPACITY).expect("readable drained data");
+        assert_eq!(window.samples.len(), QUEUE_CAPACITY);
+    }
+
+    #[test]
+    fn interrupted_disk_write_keeps_complete_index_prefix() {
+        let root = tempfile::tempdir().expect("root");
+        let mut writer = Writer::open(root.path().into(), manifest("rec-ab13")).expect("writer");
+        assert_eq!(
+            writer.enqueue(JournalEvent::Sample {
+                sample: Sample {
+                    timing: Due {
+                        track_id: "track".into(),
+                        configuration_revision: 1,
+                        sequence: 1,
+                        elapsed_us: 1000,
+                        scheduled_us: 1000,
+                        missed_intervals: 0,
+                    },
+                    payload: Payload::Unavailable {
+                        availability: Availability::Unknown
+                    },
+                },
+            }),
+            Enqueue::Queued
+        );
+        writer.finish(Terminal {
+            end_us: 2000,
+            reason: "manual".into(),
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(writer.status().finalized);
+        let folder = root.path().join("rec-ab13");
+        // Simulate short writes at disk exhaustion without filling the disk.
+        for (file, suffix) in [
+            ("journal.jsonl", b"{\"event\":".as_slice()),
+            ("index.jsonl", b"{\"journal_offset\":".as_slice()),
+        ] {
+            OpenOptions::new()
+                .append(true)
+                .open(folder.join(file))
+                .expect("append")
+                .write_all(suffix)
+                .expect("partial row");
+        }
+        assert_eq!(local_error(&io::Error::from(io::ErrorKind::StorageFull)), "disk_full");
+        let window = read_track_interval(root.path(), "rec-ab13", "track", 0, 2000, 4).expect("read committed prefix");
+        assert_eq!(window.samples.len(), 1);
+        assert_eq!(window.samples[0].timing.sequence, 1);
+    }
 }
