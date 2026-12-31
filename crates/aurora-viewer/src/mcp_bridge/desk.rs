@@ -604,7 +604,8 @@ impl Desk {
             call.tool.as_str(),
             folderstorm_mcp_bridge::protocol::recording::QUERY | folderstorm_mcp_bridge::protocol::recording::EXPORT
         ) {
-            self.recordings.start_query(call, &mut self.objects, cx, now);
+            self.recordings
+                .start_query(call, &mut self.objects, cx, now, self.permissions.check(Class::Camera).is_ok());
             return;
         }
         if call.tool == folderstorm_mcp_bridge::protocol::recording::COMPARE {
@@ -1910,8 +1911,13 @@ impl Desk {
         self.testing.tick(&self.objects, world, &self.permissions, now);
         // Folderstorm: the building reads, watches and rezzes (mcp-building.md)
         self.building.tick(&mut self.objects, world, now);
-        self.recordings
-            .tick(&mut self.objects, world, self.permissions.check(Class::Read).is_ok(), now);
+        self.recordings.tick(
+            &mut self.objects,
+            world,
+            self.permissions.check(Class::Read).is_ok(),
+            self.permissions.check(Class::Camera).is_ok(),
+            now,
+        );
     }
 
     /// Folderstorm: a building change planned again just before the send

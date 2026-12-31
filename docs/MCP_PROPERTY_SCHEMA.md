@@ -211,3 +211,14 @@ available to the inspection layer remains inherited rather than guessed. The
 same native material serializer is used for capability requests and revisions
 include the current override state. Writes require readback of all selected
 faces. Independent occlusion is unavailable in the Second Life material model.
+
+### Terrain diagnostics
+
+Select `spatial.terrain_probes` to read five vertically evaluated points at the
+rotated prim scale-box bottom (four corners and center). Points use the composed
+region pose and global coordinates in metres. Each point reports availability,
+signed height clearance, interpolated received terrain normal and slope, and water
+clearance when the region water level is known. The field shares inspection and
+recording permission checks, including location restrictions. Unloaded regions,
+unreceived patches and incomplete borders produce explicit unknown values. This
+is a terrain-height observation, independent of physics collision geometry.

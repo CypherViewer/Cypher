@@ -68,6 +68,7 @@ pub enum ValueKind {
     ActionDecisions,
     ShapeControls,
     PbrOverride,
+    TerrainProbes,
     Enum,
 }
 
@@ -825,6 +826,15 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Unsupported until actual simulator mass is available; never substitute density or zero."
+    ),
+    field!(
+        "spatial.terrain_probes",
+        TerrainProbes,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Four local scale-box bottom corners and bottom center. Vertical clearance to actually received bilinear terrain, with world positions, normals, slope, and missing-sample status. Not a collision proxy."
     ),
     field!(
         "face.color",

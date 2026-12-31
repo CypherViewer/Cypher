@@ -31,6 +31,7 @@ mod pbr_edit;
 mod physics_edit;
 mod property_inspection;
 mod shape;
+mod terrain_probes;
 
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};

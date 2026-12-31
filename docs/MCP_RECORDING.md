@@ -316,3 +316,66 @@ A conflict leaves the observed newer state and an inconclusive partial report.
 Reports include trial evidence IDs, achieved step timings, configuration,
 observed metrics, assertion outcomes and cleanup details. The raw captures
 remain available through the normal recording tools.
+
+### Reopen a portable page
+
+In a clean isolated viewer session, call `recording_archive` with `action: open`,
+the exact archive JSON `payload` returned by `recording_export`, its `sha256`,
+and the new `viewer_session`. The viewer validates size, digest, schema,
+monotonic sample sequence, elapsed time, anonymous marker timing, face selectors
+and the typed privacy-filtered observation values. The response contains an
+in-memory `archive_id` and the validated historical page; `get` retrieves it and
+`close` releases it. The page contains no link to live object or asset identities.
+The importer accepts at most four open pages, 16 observations per page and a
+512 KiB payload. No filesystem path or network resource is opened.
+
+
+### Triggered capture windows
+
+`recording_triggers` arms up to eight rules on a created or running recording.
+Each has up to four predicates selecting a recorded track, exact field and optional
+face. Conditions are numeric `above`/`below` with hysteresis, numeric `change`,
+and `missing`; combine with `all` or `any`. Specify `debounce_us`, `cooldown_us`,
+`max_age_us`, `pre_us` and `post_us` explicitly. Pre/post and freshness are limited
+to 60 seconds. Status returns the original elapsed-time window, available history
+boundary, post-window elapsed coverage and marker queue status. Trigger markers are
+committed to the normal journal. Query each relevant track for the returned interval,
+retaining gaps and actual marker/sample commit status. Overlapping windows reference
+the same bounded recording and do not duplicate observations. The frame-side ring
+holds up to 5,000 queued sample references; original values remain in the existing
+bounded journal. `disarm` disables new triggers without erasing committed evidence.
+
+
+### Portable camera pages
+
+An archive export may explicitly include `include_camera: metadata` or
+`include_camera: images`, with current Camera Allow and Read access. The
+viewer rechecks camera target authorization before delivery. Up to four
+committed frames are included from the requested elapsed window, stripped
+of target and region identities. The original frame sequence, request,
+readback and completion times, anonymous pose, dimensions and explicit
+availability are preserved. `camera_after_sequence` independently pages
+camera frames. Encoded images are limited to 256 KiB per page and the total
+archive to 512 KiB; `has_image` remains true if the image itself does not fit.
+Reopening validates dimensions, JPEG bytes and frame ordering locally. No
+current scene or live object is bound to imported camera data.
+
+The `spatial.terrain_probes` recording field captures signed terrain clearances at
+five rotated scale-box bottom points, including the world-space origins and
+available terrain normals. Missing terrain remains unknown. Sampling reuses
+received heightmap data without issuing simulator requests; it is subject to the
+same frame and recording budgets as other fields.
+
+
+### Historical diagnostic images and vectors
+
+Replay can display the closest committed camera JPEG for each selected run
+within the requested maximum sample gap. Current Camera/Read and target access
+are checked throughout. A bounded background decode feeds the local UI texture;
+when the selected image changes, goes missing, or loses authorization, its
+previous image disappears. The primary camera remains free for inspection.
+Record root `motion.velocity` and `motion.acceleration` to display historical
+vectors and `spatial.terrain_probes` to display the received terrain observations,
+signed clearance and normals. Missing ground observations display the probe
+origin only. Child velocity without known region frame is not drawn as a world
+vector. Paths retain the region and hierarchy discontinuities.

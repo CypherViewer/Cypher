@@ -6,6 +6,21 @@ use crate::world::World;
 use egui::{Align2, FontId, Id, LayerId, Order, Stroke, Vec2};
 use glam::{Quat, Vec3};
 
+#[derive(Clone)]
+struct ImageTexture {
+    recording_id: String,
+    sequence: u64,
+    texture: egui::TextureHandle,
+}
+fn image_cache_id(index: usize) -> Id {
+    Id::unique(("mcp-recording-replay-image", index))
+}
+pub fn clear(ctx: &egui::Context) {
+    for index in 0..4 {
+        ctx.data_mut(|data| data.remove::<ImageTexture>(image_cache_id(index)));
+    }
+}
+
 pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: &RecordingReplayDisplay) {
     let colors = [p.violet_light, p.teal, p.amber, p.axis_z];
     let painter = ctx
@@ -48,6 +63,44 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
                 painter.line_segment([a, b], Stroke::new(2.0, color));
             }
         }
+        for (vector, color, scale) in [(ghost.velocity, p.teal, 0.25), (ghost.acceleration, p.amber, 0.0625)] {
+            if let Some(vector) = vector {
+                let vector = Vec3::from_array(vector);
+                if let (Some(a), Some(b)) = (project(center), project(center + (vector * scale).clamp_length_max(10.0))) {
+                    painter.arrow(a, b - a, Stroke::new(1.5, color));
+                }
+            }
+        }
+        for probe in &ghost.probes {
+            let origin = Vec3::from_array(probe.origin) + offset;
+            let Some(screen) = project(origin) else {
+                continue;
+            };
+            painter.circle_filled(screen, 2.5, p.teal);
+            if let Some(terrain) = probe.terrain {
+                let terrain = Vec3::from_array(terrain) + offset;
+                if let Some(end) = project(terrain) {
+                    let color = if probe.clearance.is_some_and(|value| value < 0.0) {
+                        p.danger
+                    } else {
+                        p.success
+                    };
+                    painter.line_segment([screen, end], Stroke::new(1.3, color));
+                    if let Some(normal) = probe.normal.and_then(|normal| project(terrain + Vec3::from_array(normal) * 0.5)) {
+                        painter.arrow(end, normal - end, Stroke::new(1.1, p.axis_z));
+                    }
+                    if let Some(clearance) = probe.clearance {
+                        painter.text(
+                            end,
+                            Align2::LEFT_TOP,
+                            format!("{clearance:+.2} m"),
+                            FontId::proportional(10.0),
+                            color,
+                        );
+                    }
+                }
+            }
+        }
         for pair in track.path.windows(2) {
             if let (Some(a), Some(b)) = (
                 project(Vec3::from_array(pair[0]) + offset),
@@ -86,6 +139,58 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
                     count = visible.to_string(),
                     total = replay.tracks.len().to_string()
                 ));
+                if replay
+                    .tracks
+                    .iter()
+                    .any(|track| track.ghost.as_ref().is_some_and(|ghost| ghost.velocity.is_some()))
+                {
+                    ui.colored_label(p.teal, aurora_i18n::tr!("fs-mcp-replay-velocity"));
+                }
+                if replay
+                    .tracks
+                    .iter()
+                    .any(|track| track.ghost.as_ref().is_some_and(|ghost| ghost.acceleration.is_some()))
+                {
+                    ui.colored_label(p.amber, aurora_i18n::tr!("fs-mcp-replay-acceleration"));
+                }
+                for index in 0..4 {
+                    let id = image_cache_id(index);
+                    let Some(image) = replay.tracks.get(index).and_then(|track| track.image.as_ref()) else {
+                        ctx.data_mut(|data| data.remove::<ImageTexture>(id));
+                        continue;
+                    };
+                    let cached = ctx.data(|data| data.get_temp::<ImageTexture>(id));
+                    let texture = if let Some(cached) =
+                        cached.filter(|cached| cached.recording_id == image.recording_id && cached.sequence == image.sequence)
+                    {
+                        cached.texture
+                    } else {
+                        let texture = ctx.load_texture(
+                            format!("historical-camera-{index}"),
+                            (*image.pixels).clone(),
+                            egui::TextureOptions::LINEAR,
+                        );
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                id,
+                                ImageTexture {
+                                    recording_id: image.recording_id.clone(),
+                                    sequence: image.sequence,
+                                    texture: texture.clone(),
+                                },
+                            )
+                        });
+                        texture
+                    };
+                    ui.label(aurora_i18n::tr!(
+                        "fs-mcp-replay-camera-frame",
+                        track = (index + 1).to_string(),
+                        seconds = format!("{:.2}", image.requested_us as f64 / 1e6)
+                    ));
+                    let size = texture.size_vec2();
+                    let factor = (144.0 / size.x.max(size.y)).min(1.0);
+                    ui.add(egui::Image::from_texture((texture.id(), size * factor)));
+                }
             });
         });
     if replay.playing {
