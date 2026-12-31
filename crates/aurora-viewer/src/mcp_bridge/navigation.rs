@@ -61,6 +61,9 @@ pub struct Pointer {
     pub pixels: [i32; 2],
     pub viewport: [u32; 2],
     pub over_ui: bool,
+    pub assistant_buttons: [bool; 2],
+    pub right_orbit: bool,
+    pub mouselook_zoom: bool,
 }
 
 /// What the navigation rules read, gathered by the app each frame.
@@ -1075,7 +1078,7 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
         cx.nav
             .native
             .pointer
-            .map(|pointer| json!({"pixels":pointer.pixels,"viewport":pointer.viewport,"over_ui":pointer.over_ui}))
+            .map(|pointer| json!({"pixels":pointer.pixels,"viewport":pointer.viewport,"over_ui":pointer.over_ui,"assistant_buttons":{"left":pointer.assistant_buttons[0],"right":pointer.assistant_buttons[1]},"right_orbit":pointer.right_orbit,"mouselook_zoom":pointer.mouselook_zoom}))
     );
     out["script_buttons"] = json!({
         "left":{"captured":world.script_controls.left_button_grabbed(false),"exclusive":world.script_controls.is_grabbed(aurora_net::control::LBUTTON_DOWN)},

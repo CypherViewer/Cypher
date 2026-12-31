@@ -11423,11 +11423,12 @@ impl App {
             i.up |= up > 0;
             i.down |= up < 0;
         }
-        let manual_input = crate::mcp_bridge::navigation::manual_input(&i, self.mouse_mode == MouseMode::Steer)
-            || !self.controls_held.is_empty()
-            || self.controls_pad_yaw != 0.0
-            || self.joystick.motion.player_movement_input()
-            || self.game_control_has_movement();
+        let manual_input =
+            crate::mcp_bridge::navigation::manual_input(&i, self.mouse_mode == MouseMode::Steer && !self.assistant_mouse_held())
+                || !self.controls_held.is_empty()
+                || self.controls_pad_yaw != 0.0
+                || self.joystick.motion.player_movement_input()
+                || self.game_control_has_movement();
         let automation_allowed = self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none();
         if !automation_allowed {
             self.assistant_cancel_mouse();
@@ -11435,12 +11436,26 @@ impl App {
         let mut held = crate::mcp_bridge::held_input_frame(automation_allowed);
         // Route through the same captured/seated movement path as the keyboard.
         use crate::mcp_bridge::held_input::Key;
-        let held_mouse = held.contains(&Key::MouseLeft) && self.mcp_left_button_allowed();
-        if (held.contains(&Key::MouseLeft) && !held_mouse) || (held.contains(&Key::Brake) && self.world.agent.is_sitting()) {
+        let left = held.contains(&Key::MouseLeft);
+        let right = held.contains(&Key::MouseRight);
+        if ((left || right) && !self.mcp_left_button_allowed()) || (held.contains(&Key::Brake) && self.world.agent.is_sitting()) {
             held = crate::mcp_bridge::held_input_frame(false);
             self.assistant_cancel_mouse();
         }
-        self.assistant_held_mouse(held_mouse && !held.is_empty());
+        // Release the other button first at a step boundary; native right
+        // drag/zoom stays independent of LSL left-button control events.
+        if !left || held.is_empty() {
+            self.assistant_held_mouse(false);
+        }
+        if !right || held.is_empty() {
+            self.assistant_held_right_mouse(false);
+        }
+        if left && !held.is_empty() {
+            self.assistant_held_mouse(true);
+        }
+        if right && !held.is_empty() {
+            self.assistant_held_right_mouse(true);
+        }
         // A held automation key must never toggle the user's latched crouch.
         let hold_crouch = held.contains(&Key::Down)
             && self.settings.crouch_toggle

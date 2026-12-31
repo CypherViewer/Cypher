@@ -17,6 +17,7 @@ pub enum Key {
     Down,
     Brake,
     MouseLeft,
+    MouseRight,
 }
 
 impl Key {
@@ -32,6 +33,7 @@ impl Key {
             Self::Down => "down",
             Self::Brake => "brake",
             Self::MouseLeft => "mouse_left",
+            Self::MouseRight => "mouse_right",
         }
     }
 
@@ -47,6 +49,7 @@ impl Key {
             Self::Down,
             Self::Brake,
             Self::MouseLeft,
+            Self::MouseRight,
         ]
         .into_iter()
         .find(|key| value.as_str() == Some(key.name()))
@@ -64,7 +67,7 @@ impl Key {
             Self::Up => input.up = true,
             Self::Down => input.down = true,
             Self::Brake => input.stop = true,
-            Self::MouseLeft => {}
+            Self::MouseLeft | Self::MouseRight => {}
         }
     }
 }
@@ -83,7 +86,7 @@ impl Request {
                 "expected distinct keys and duration_ms between 100 and 5000",
             )
         };
-        let values = args["keys"].as_array().filter(|a| a.len() <= 10).ok_or_else(invalid)?;
+        let values = args["keys"].as_array().filter(|a| a.len() <= 11).ok_or_else(invalid)?;
         let mut keys = Vec::new();
         for value in values {
             let key = Key::parse(value)?;
@@ -253,6 +256,21 @@ mod tests {
         assert!(!lease.active(start + Duration::from_millis(900)));
         assert!(parse_sequence(&json!({"steps":vec![json!({"keys":["up"],"duration_ms":5000});7]})).is_err());
         assert!(parse_sequence(&json!({"steps":[{"keys":[],"duration_ms":100,"extra":true}]})).is_err());
+    }
+
+    #[test]
+    fn right_mouse_uses_its_own_native_button_lease() {
+        let mut lease = Lease::default();
+        let now = Instant::now();
+        lease.replace(
+            Request::parse(&json!({"keys":["mouse_right","turn_left"],"duration_ms":200})).unwrap(),
+            now,
+        );
+        assert_eq!(lease.frame(true, now), vec![Key::MouseRight, Key::TurnLeft]);
+        let mut input = MoveInput::default();
+        Key::MouseRight.apply(&mut input);
+        assert!(!input.forward && !input.back && !input.turn_left && !input.turn_right);
+        assert!(lease.frame(false, now).is_empty());
     }
 
     #[test]

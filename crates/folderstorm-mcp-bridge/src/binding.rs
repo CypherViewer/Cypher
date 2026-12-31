@@ -206,6 +206,13 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         let required = match arguments["action"].as_str() {
             Some("pointer_move") => 5,
             Some("input_sequence") => 6,
+            Some("held_input")
+                if arguments["keys"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == "mouse_right")) =>
+            {
+                6
+            }
             _ => 0,
         };
         if required != 0 && viewer.get(NAVIGATION).is_none_or(|version| *version < required) {
@@ -438,6 +445,9 @@ mod tests {
         assert!(check_arguments(&old, spec, &pointer).is_ok());
         assert_eq!(check_arguments(&old, spec, &sequence).unwrap_err().code, ErrorCode::Unsupported);
         assert!(check_arguments(&capabilities(), spec, &sequence).is_ok());
+        let right = serde_json::json!({"action":"held_input","keys":["mouse_right"],"duration_ms":200});
+        assert_eq!(check_arguments(&old, spec, &right).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &right).is_ok());
     }
 
     #[test]

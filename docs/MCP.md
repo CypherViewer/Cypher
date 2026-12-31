@@ -261,6 +261,9 @@ Keys are `forward`, `back`, `turn_left`, `turn_right`, `strafe_left`,
 `strafe_right`, `up`, `down`, `brake` and `mouse_left`. An empty list
 releases the automation controls. For ordered inputs, use `input_sequence` with a
 `steps` array of up to 32 `{ "keys": [...], "duration_ms": ... }` holds (30 s total).
+`mouse_right` uses the native context menu and camera orbit drag in ordinary
+view, or held zoom in mouselook. LSL has separate normal and mouselook left
+button controls.
 Empty steps are timed release intervals; missed steps expire rather than being
 replayed after a delayed frame. Cancellation releases the entire sequence.
 Use `navigation_status.held_input` to
