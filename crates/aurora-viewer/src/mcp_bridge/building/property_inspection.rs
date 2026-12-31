@@ -702,6 +702,9 @@ fn sample(
         } else {
             let observation = match spec {
                 None => Observation::unavailable(Availability::Unsupported),
+                Some(_) if path == "object.seated_avatar_count" && world.rlva.has("shownearby") => {
+                    Observation::unavailable(Availability::PermissionDenied)
+                }
                 Some(_) if path == "object.seated_avatar_count" => Observation::available(
                     json!(
                         world
