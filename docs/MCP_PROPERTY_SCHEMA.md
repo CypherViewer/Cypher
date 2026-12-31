@@ -171,3 +171,65 @@ The response identifies the observed seat prim and linkset root when seated.
 `navigation_status` reports `pending_seat` and `last_seat`; timeout, cancellation,
 and region or permission change report an unconfirmed result. Inspect its actual
 outcome before submitting another seat command.
+        }
+### Native volume features
+
+`build_object_feature` requires a fresh revision from `build_object_get`
+with `permissions=true` and effective Modify rights on the prim. Set `kind`
+and a nonempty `changes` object. For light, patch `enabled`, linear `color`
+(RGB), `intensity`, `radius`, or `falloff`. Flexible prims expose
+`softness`, `gravity`, `tension`, `air_friction`, `wind_sensitivity` and
+`user_force`. Projectors expose `enabled`, a full-permission `texture_item`,
+`fov`, `focus` and `ambiance`. The projector's asset identity is never returned.
+Reflection probes expose `enabled`, `ambiance`, `clip_distance`, `shape`, and
+`mode` (static, dynamic, mirror_environment, mirror_everything). The legacy
+`dynamic` boolean is also accepted. Mirrors require a box and do not permit
+ambiance or clip-distance changes. The animated mesh flag can be set explicitly
+on an unattached volume root. Native compound enable and disable use the same root physics/phantom flags,
+path shape and click-action changes as the Build editor. Enabling a probe
+converts a parametric volume to a box or sphere, sets phantom, and makes all
+resulting faces transparent. Every coupled state must be observed before success.
+Sculpt and mesh conversion is refused when a parametric shape is required.
+The shared catalogue exposes typed `feature.*` observations with unavailable
+fields when the simulator has not reported the relevant parameter. A mutation
+uses the native packed extra-parameter block and requires a subsequent full
+object report matching the expected block. No other feature is altered.
+
+### Native general click action
+
+`build_object_edit` with `action: "click_action"` and a `value` of `touch`,
+`sit`, `buy`, `pay`, `open`, `zoom`, `none`, or `ignore` applies the native
+per-prim click action. The target must be a received volume with a fresh
+permission revision and effective Modify rights. Buy requires an existing sale.
+The result waits for a subsequent full simulator update. Read the numeric
+native action code via `object.click_action` or `build_object_get.click_action`.
+### Native duplicate
+
+`build_object_edit` with `action: "duplicate"` and `offset: [x, y, z]`
+requests a native root/linkset duplicate in region metres. The original needs
+native Copy rights and a current permission revision. The destination must be
+on the current buildable parcel and within normal reach and RLVa limits.
+The simulator does not return an authoritative new root ID for this command;
+use the reported candidate roots and `object_rez_identify` to associate the
+observed duplicate with its operation. Never repeat an unconfirmed duplicate.
+### Fixed pivot rotation
+
+`build_object_transform` accepts `pivot_local: [x, y, z]` with an explicit
+quaternion `rotation`. The pivot is in object-local metres from the prim origin;
+its world point stays fixed as the center moves to compensate for rotation.
+For children the computation and native update use the parent-local frame;
+for roots they use region coordinates and move the whole linkset. Explicit
+position and scale cannot accompany this operation. Both resulting position and
+rotation must be observed in the simulator before the change is confirmed.
+
+### Native selection alignment and grid snap
+
+`build_objects_align` takes an explicit `targets` list of two to sixteen root
+objects, each with a fresh permission revision, `axis: "x"|"y"|"z"`,
+`direction: "min"|"max"`, and boolean `force`. It applies the native Align
+algorithm to the loaded linkset bounds; forced alignment joins the selected
+edge and nonforced alignment packs the boxes without overlap. `build_objects_snap_xy`
+takes one to sixteen explicit roots and `grid_resolution` in metres. It uses
+the native XY grid calculation while preserving Z, scale and rotation. Both
+use one native transform packet for roots in the current region. The result
+reports the resulting positions and waits for every root to be observed.

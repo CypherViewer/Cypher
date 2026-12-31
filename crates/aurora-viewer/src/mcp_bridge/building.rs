@@ -25,6 +25,8 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod arrangement;
+mod features;
 mod linksets;
 mod physics_edit;
 mod property_inspection;
@@ -43,8 +45,8 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, PHYSICS, REACH, REVISION_SECONDS,
-    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SURFACE, TRANSFORM, UNLINK,
+    ALIGN, EDIT, FACES_MAX, FEATURE, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, PHYSICS, REACH,
+    REVISION_SECONDS, REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SNAP, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -285,6 +287,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         o.volume.sculpt.map(|s| (s.sculpt_type, s.texture)).hash(&mut h);
         o.update_flags.hash(&mut h);
         o.prim_material.hash(&mut h);
+        o.click_action.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
         // or recycling its local number must invalidate that revision too.
@@ -315,7 +318,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         if let Some(te) = &o.te {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
         }
-        o.extra.render_materials.hash(&mut h);
+        aurora_prim::extra::pack_extra_params(&o.extra).hash(&mut h);
     }
     h.finish()
 }
@@ -426,6 +429,7 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
         "linked_prims": linked(world, idx),
         "face_count": face_count(world, idx),
         "geometry_controls": shape::supported(o).then(|| crate::build::shape_edit::geometry(&o.volume)),
+        "click_action": (o.full_update_serial != 0).then_some(o.click_action),
         "faces": faces,
         "note": DATA_NOTE,
     })
@@ -469,8 +473,11 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "material":edit(modify),
         "physics":decision(rezzed&&modify,"native_permission_denied"),
         "physics_flags":decision(rezzed&&modify&&target.idx==target.root_idx,"root_modify_required"),
-        "name":edit(modify),
-        "description":edit(modify),
+        "name":decision(rezzed && modify,"native_modify_permission_required"),
+        "description":decision(rezzed && modify,"native_modify_permission_required"),
+        "click_action":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
+        "feature":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
+        "duplicate":decision(rezzed && target.idx == target.root_idx && crate::build::copyable_object(world, target.idx), "native_copy_permission_or_root_required"),
         "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "delete":owner_edit,
@@ -498,6 +505,8 @@ enum EditAuthority {
     Modify,
     Physics,
     Link,
+    Copy,
+    Properties,
 }
 
 /// The server properties relevant to a fresh guarded edit. Raw permission
@@ -549,6 +558,10 @@ enum Expect {
         value: String,
         permission_stamp: PermissionStamp,
     },
+    ClickAction {
+        action: u8,
+        previous_serial: u64,
+    },
     Linkset(linksets::Topology),
     Removed(u64),
     NextOwner(u32),
@@ -565,6 +578,16 @@ enum Expect {
     PhysicsMaterial {
         material: u8,
         previous_serial: u64,
+    },
+    TransformSet {
+        handle: u64,
+        positions: Vec<(Uuid, Vec3)>,
+    },
+    Feature {
+        param_type: u16,
+        expected: Option<Vec<u8>>,
+        previous_serial: u64,
+        coupled: features::CoupledReadback,
     },
     Shape {
         expected: aurora_prim::RawShape,
@@ -654,6 +677,8 @@ pub struct Send {
     pub object: Uuid,
     /// The message the viewer's own tools would send.
     pub command: BuildCmd,
+    /// Further native messages that form the same compound edit.
+    pub followups: Vec<BuildCmd>,
     expect: Expect,
 }
 
@@ -1003,7 +1028,7 @@ impl Building {
         // Do not send a transform, delete, return or any other edit then.
         if self.sent.iter().any(|pending| {
             matches!(&pending.expect,
-            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root))
+            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root)) || matches!(&pending.expect, Expect::TransformSet { positions, .. } if positions.iter().any(|(id,_)|*id==t.object || *id==t.root))
         }) {
             return Err(err(ErrorCode::Busy, "the linkset is waiting for a simulator update"));
         }
@@ -1043,9 +1068,12 @@ impl Building {
         let object = uuid(args, "object_id")?;
         let t = match authority {
             EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
-            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Physics | EditAuthority::Link => {
-                objects.build_prim(&cx.objects, world, object)?
-            }
+            EditAuthority::Transform
+            | EditAuthority::Modify
+            | EditAuthority::Link
+            | EditAuthority::Copy
+            | EditAuthority::Properties
+            | EditAuthority::Physics => objects.build_prim(&cx.objects, world, object)?,
         };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
@@ -1058,10 +1086,13 @@ impl Building {
             EditAuthority::Owner if root.update_flags & flags::OBJECT_MOVE == 0 => {
                 return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
             }
+            EditAuthority::Copy if t.idx != t.root_idx || !crate::build::copyable_object(world, t.idx) => {
+                return Err(not_allowed("duplicate requires a rezzed root with native Copy rights"));
+            }
             EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
                 return Err(not_allowed("the native linked edit permission rules refuse this object"));
             }
-            EditAuthority::Modify | EditAuthority::Physics if !crate::build::can_modify(world, t.idx) => {
+            EditAuthority::Modify | EditAuthority::Properties | EditAuthority::Physics if !crate::build::can_modify(world, t.idx) => {
                 return Err(not_allowed("the simulator does not grant effective Modify on this object"));
             }
             EditAuthority::Transform
@@ -1081,7 +1112,7 @@ impl Building {
             _ => {}
         }
         if root.update_flags & FLAGS_USE_PHYSICS != 0
-            && !matches!(authority, EditAuthority::Physics)
+            && !matches!(authority, EditAuthority::Copy | EditAuthority::Properties | EditAuthority::Physics)
             && !(matches!(authority, EditAuthority::Transform) && t.idx == t.root_idx && !args.contains_key("scale"))
         {
             return Err(not_allowed(
@@ -1101,8 +1132,10 @@ impl Building {
             LINK => self.plan_edit(LINK, args, objects, cx, now, at_send),
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
+            ALIGN | SNAP => self.plan_arrangement(call, objects, cx, now, at_send),
             SHAPE => self.plan_shape(args, objects, cx, now, at_send),
             PHYSICS => physics_edit::plan(self, args, objects, cx, now, at_send),
+            FEATURE => self.plan_feature(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
             REZ_PRIMITIVE => self.plan_rez_primitive(args, cx),
@@ -1130,21 +1163,23 @@ impl Building {
             LINK => (known(args, &["object_id", "revision", "children"])?, "link"),
             UNLINK => (known(args, &["object_id", "revision", "children", "all"])?, "unlink"),
             _ => {
-                let args = known(args, &["object_id", "revision", "action", "value", "children", "all"])?;
+                let args = known(args, &["object_id", "revision", "action", "value", "children", "all", "offset"])?;
                 (args, text(args, "action")?)
             }
         };
-        if args.contains_key("value") != matches!(action, "name" | "description")
+        if args.contains_key("value") != matches!(action, "name" | "description" | "click_action")
+            || (args.contains_key("offset") != (action == "duplicate"))
             || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
             || (args.contains_key("all") && (action != "unlink" || !boolean(args, "all")? || args.contains_key("children")))
         {
             return Err(invalid(
-                "use value for text edits, children for selected links, or all=true to unlink an entire linkset",
+                "use value for text or click action edits, offset for duplicate, children for selected links, or all=true to unlink an entire linkset",
             ));
         }
         let authority = match action {
-            "name" | "description" => EditAuthority::Modify,
+            "name" | "description" | "click_action" => EditAuthority::Properties,
             "link" | "unlink" => EditAuthority::Link,
+            "duplicate" => EditAuthority::Copy,
             "delete" | "return" => EditAuthority::Owner,
             _ => return Err(invalid("unknown edit action")),
         };
@@ -1206,6 +1241,42 @@ impl Building {
                     },
                 )
             }
+            "click_action" => {
+                let value = text(args, "value")?;
+                let click = match value {
+                    "touch" => 0,
+                    "sit" => 1,
+                    "buy" => 2,
+                    "pay" => 3,
+                    "open" => 4,
+                    "zoom" => 7,
+                    "none" => 8,
+                    "ignore" => 9,
+                    _ => return Err(invalid("unknown native click action")),
+                };
+                let o = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                if o.full_update_serial == 0 || o.pcode != aurora_prim::params::LL_PCODE_VOLUME {
+                    return Err(not_allowed("click action requires a received volume prim"));
+                }
+                if click == crate::build::edits::CLICK_ACTION_BUY && props.sale_type == 0 {
+                    return Err(not_allowed("Buy requires an object already for sale"));
+                }
+                let command = BuildCmd::SetClickAction {
+                    handle,
+                    local_ids,
+                    action: click,
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses click action edit"));
+                }
+                (
+                    command,
+                    Expect::ClickAction {
+                        action: click,
+                        previous_serial: o.full_update_serial,
+                    },
+                )
+            }
             "link" | "unlink" => {
                 let mut targets = Vec::new();
                 if let Some(values) = args.get("children") {
@@ -1242,6 +1313,29 @@ impl Building {
                     }
                 }
                 (command, expect)
+            }
+            "duplicate" => {
+                let offset = Vec3::from_array(
+                    numbers::<3>(args, "offset", -REACH, REACH)?.ok_or_else(|| invalid("duplicate requires a region-space offset"))?,
+                );
+                let source = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                let mut destination = Map::new();
+                destination.insert("position".into(), vec3(source.position + offset));
+                let (rez_handle, position) = Self::rez_place(world, &destination)?;
+                if rez_handle != handle || !world.rlva_can_rez(None) {
+                    return Err(not_allowed("native duplicate destination is not permitted"));
+                }
+                let command = BuildCmd::Duplicate {
+                    handle,
+                    local_ids,
+                    offset,
+                    flags: 0,
+                    group_id: world.group_for_rez(true),
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses duplicate"));
+                }
+                (command, Expect::Rez { position })
             }
             "delete" | "return" => {
                 if t.idx != t.root_idx
@@ -1300,6 +1394,7 @@ impl Building {
                 tool,
                 object: t.object,
                 command,
+                followups: Vec::new(),
                 expect,
             },
             summary.to_string(),
@@ -1309,11 +1404,25 @@ impl Building {
 
     fn plan_transform(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "position", "rotation", "scale"])?;
-        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Transform)?;
+        let mut args = known(args, &["object_id", "revision", "position", "rotation", "scale", "pivot_local"])?.clone();
+        let t = self.editable(objects, cx, &args, now, at_send, EditAuthority::Transform)?;
+        let rotation = rotation(&args)?;
+        let scale = size(world, &args)?;
+        let pivot = numbers::<3>(&args, "pivot_local", -REACH, REACH)?.map(Vec3::from_array);
+        if let Some(pivot) = pivot {
+            if args.contains_key("position") || scale.is_some() {
+                return Err(invalid("a fixed pivot rotation cannot also set position or scale"));
+            }
+            let new_rotation = rotation.ok_or_else(|| invalid("pivot_local requires rotation"))?;
+            let object = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+            // Preserve the chosen object-local point in the same parent frame.
+            // Root fields are region-local; child fields are parent-local.
+            let center = object.position + object.rotation * pivot - new_rotation * pivot;
+            args.insert("position".into(), vec3(center));
+        }
         let position = if t.idx == t.root_idx {
-            place(world, args)?
-        } else if let Some(offset) = numbers::<3>(args, "position", -REACH, REACH)? {
+            place(world, &args)?
+        } else if let Some(offset) = numbers::<3>(&args, "position", -REACH, REACH)? {
             let root = world.objects.get(t.root_idx).ok_or_else(|| stale("missing root"))?;
             let local = Vec3::from_array(offset);
             let absolute = root.position + root.rotation * local;
@@ -1324,8 +1433,6 @@ impl Building {
         } else {
             None
         };
-        let rotation = rotation(args)?;
-        let scale = size(world, args)?;
         if position.is_none() && rotation.is_none() && scale.is_none() {
             return Err(invalid("give `position`, `rotation` or `scale`"));
         }
@@ -1358,6 +1465,9 @@ impl Building {
         {
             reply["physical_motion"] = json!({"method":"native_transform","momentum":"unknown","seat":"unchanged_by_request"});
         }
+        if let Some(pivot) = pivot {
+            reply["pivot_local"] = vec3(pivot);
+        }
         if let Some(p) = position {
             reply["position"] = vec3(p);
         }
@@ -1382,6 +1492,7 @@ impl Building {
                         uniform: false,
                     }],
                 },
+                followups: Vec::new(),
                 expect: Expect::Transform { position, rotation, scale },
             },
             summary.to_string(),
@@ -1503,6 +1614,7 @@ impl Building {
                     media_url: o.media_url.clone(),
                     texture_entry: aurora_prim::te::pack_texture_entry(&te, face_count(world, t.idx)),
                 },
+                followups: Vec::new(),
                 expect: Expect::Face { face, wanted },
             },
             summary.to_string(),
@@ -1542,6 +1654,7 @@ impl Building {
                     body,
                     tag: MATERIAL_TAG + self.tags,
                 },
+                followups: Vec::new(),
                 expect: Expect::Material { face, asset },
             },
             summary.to_string(),
@@ -1622,6 +1735,7 @@ impl Building {
                     rotation,
                     state: 0,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1672,6 +1786,7 @@ impl Building {
                     from_task: Uuid::nil(),
                     notecard: None,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1724,6 +1839,7 @@ impl Building {
                     modify,
                     transfer,
                 },
+                followups: Vec::new(),
                 expect: Expect::NextOwner(wanted),
             },
             summary,
@@ -1820,6 +1936,10 @@ impl Building {
                     for id in change.affected() {
                         *self.edits.entry(id).or_default() += 1;
                     }
+                } else if let Expect::TransformSet { positions, .. } = expect {
+                    for (id, _) in positions {
+                        *self.edits.entry(*id).or_default() += 1;
+                    }
                 } else {
                     *self.edits.entry(send.object).or_default() += 1;
                 }
@@ -1851,6 +1971,27 @@ impl Building {
             Expect::PhysicsFlags { flags, previous_serial } => physics_edit::flags_seen(world, idx, *flags, *previous_serial),
             Expect::PhysicsMaterial { material, previous_serial } => {
                 o.full_update_serial != *previous_serial && o.prim_material == *material
+            }
+            Expect::TransformSet { handle, positions } => {
+                world.main_region == Some(*handle)
+                    && positions.iter().all(|(id, position)| {
+                        world
+                            .objects
+                            .index_of_uuid(id)
+                            .and_then(|idx| world.objects.get(idx))
+                            .is_some_and(|o| o.key.region == *handle && o.parent_id == 0 && o.position.distance(*position) <= 0.01)
+                    })
+            }
+            Expect::ClickAction { action, previous_serial } => o.full_update_serial != *previous_serial && o.click_action == *action,
+            Expect::Feature {
+                param_type,
+                expected,
+                previous_serial,
+                coupled,
+            } => {
+                o.full_update_serial != *previous_serial
+                    && features::bytes(&o.extra, *param_type).as_ref() == expected.as_ref()
+                    && coupled.seen(world, o)
             }
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
             Expect::Face { face, wanted } => {

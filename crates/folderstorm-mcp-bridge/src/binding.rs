@@ -69,6 +69,7 @@ pub const SCRIPT_TESTING: &str = "script_testing";
 pub const BUILDING: &str = "building";
 /// Guarded per-link physics writes.
 pub const PHYSICS: &str = "physics";
+pub const BUILD_FEATURES: &str = "build_features";
 /// Folderstorm: gestures (mcp-gestures.md): the `gesture_*` tools and the
 /// `gestures` class.
 pub const GESTURES: &str = "gestures";
@@ -100,7 +101,8 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 6),       // Shared native primitive shape edits.
+    (BUILD_FEATURES, 2),
+    (BUILDING, 6), // Shared native primitive shape edits.
     (PHYSICS, 1),
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -130,6 +132,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
         building::LINKSET_INSPECT => 5,
         building::SHAPE => 6,
+        building::ALIGN | building::SNAP => 2,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -444,6 +447,7 @@ mod tests {
                 OBJECTS,
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
+                BUILD_FEATURES,
                 BUILDING,
                 PHYSICS,
                 GESTURES,
