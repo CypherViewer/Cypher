@@ -1,5 +1,6 @@
 //! Viewer-owned object-property recordings. The frame thread samples a
 //! bounded number of tracks, while storage runs on separate bounded workers.
+mod archive;
 pub(crate) mod camera_track;
 mod comparison;
 mod controls;
@@ -137,6 +138,8 @@ struct Run {
     sampling_work: SamplingWork,
     controls: controls::Trace,
     camera: camera_track::Track,
+    triggers: folderstorm_mcp_bridge::recording_triggers::Engine,
+    trigger_markers: usize,
 }
 impl Run {
     fn answer(&self, now_us: u64) -> Value {
@@ -186,6 +189,7 @@ pub(crate) struct Recordings {
     clock: Option<ClockAnchor>,
     root: Option<PathBuf>,
     runs: BTreeMap<String, Run>,
+    archives: BTreeMap<String, Value>,
     deleted: VecDeque<(String, String)>,
     round_robin: usize,
     query: Option<query::QueryWait>,
@@ -217,7 +221,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":{"modes":["fixed","tracked"],"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"},"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":{"modes":["fixed","tracked"],"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"},"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false}}),
                 )
             }
             tool::CREATE => {
@@ -275,6 +279,8 @@ impl Recordings {
                     sampling_work: SamplingWork::default(),
                     controls: controls::Trace::default(),
                     camera: camera_track::Track::default(),
+                    triggers: Default::default(),
+                    trigger_markers: 0,
                 };
                 let result = run.answer(elapsed);
                 self.runs.insert(recording_id, run);
@@ -287,6 +293,8 @@ impl Recordings {
                     json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>() }),
                 )
             }
+            tool::ARCHIVE => self.archive_call(args, cx),
+            tool::TRIGGERS => self.trigger_call(args, cx, elapsed),
             tool::MARK => self.mark(args, cx, elapsed),
             tool::EVENTS => self.events(args, cx),
             tool::UPDATE => {
@@ -442,7 +450,7 @@ impl Recordings {
                 run.finish(elapsed, "duration_complete");
                 continue;
             }
-            if due.is_empty() {
+            if due.is_empty() && !run.triggers.active() {
                 continue;
             }
             let run_started = Instant::now();
@@ -464,6 +472,7 @@ impl Recordings {
                 run.timeline.record_observation(&timing.track_id, report, snapshot_us);
                 let payload = match observation {
                     Ok(snapshot) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, Some(&snapshot));
                         run.unavailable.remove(&timing.track_id);
                         let before = run.previous.get(&timing.track_id);
                         let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
@@ -488,6 +497,7 @@ impl Recordings {
                         payload
                     }
                     Err(availability) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, None);
                         run.previous.remove(&timing.track_id);
                         if track.cadence.on_change() && run.unavailable.get(&timing.track_id) == Some(&availability) {
                             run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
@@ -498,10 +508,13 @@ impl Recordings {
                     }
                 };
                 let track_id = timing.track_id.clone();
+                let sample_time = timing.elapsed_us;
+                let sample_seq = timing.sequence;
                 match run.writer.enqueue(JournalEvent::Sample {
                     sample: Sample { timing, payload },
                 }) {
                     Enqueue::Queued => {
+                        run.triggers.note_queued_sample(sample_time, sample_seq);
                         run.timeline.record_result(&track_id, SampleResult::Queued);
                         if let Some(previous) = new_previous {
                             run.previous.insert(track_id.clone(), previous);
@@ -514,6 +527,11 @@ impl Recordings {
                         run.timeline.record_result(&track_id, SampleResult::QueueDropped);
                     }
                 }
+            }
+            if run.timeline.phase == Phase::Running {
+                let relative = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+                run.triggers.tick(relative);
+                run.flush_trigger_markers(relative);
             }
             let work_us = micros(run_started.elapsed());
             run.sampling_work.due_frames = run.sampling_work.due_frames.saturating_add(1);
