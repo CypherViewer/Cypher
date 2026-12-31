@@ -407,7 +407,10 @@ impl Recordings {
                 let request: RecordingArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 self.recovery.poll();
-                let query_busy = self.query.as_ref().is_some_and(|query| query.recording_id == request.recording_id);
+                let query_busy = self
+                    .query
+                    .as_ref()
+                    .is_some_and(|query| query.recording_ids.contains(&request.recording_id));
                 if !self.runs.contains_key(&request.recording_id)
                     && let Some(result) = self.recovery.call(name, &request.recording_id, &request.viewer_session, query_busy)
                 {

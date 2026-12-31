@@ -199,7 +199,14 @@ impl Recordings {
         {
             return Err(invalid("invalid recording query window or page limit"));
         }
-        let (root, mut track, finalized) = if let Some(run) = self.runs.get(&request.recording_id) {
+        let run = self.runs.get(&request.recording_id);
+        if run.is_none() && (exporting || request.include_events) {
+            return Err(err(
+                ErrorCode::NotAllowed,
+                "recovered recordings support authorized property and summary queries only",
+            ));
+        }
+        let (root, mut track, finalized) = if let Some(run) = run {
             if run.deletion.is_some() || !run.writer.status().ready {
                 return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
             }
@@ -248,10 +255,13 @@ impl Recordings {
         let recording_id = request.recording_id.clone();
         let worker_track = track.clone();
         let format = request.format;
-        let committed_markers = run.writer.status().markers_written;
-        let mut context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
-            "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() }));
+        let mut context = run.filter(|_| exporting).map(|run| {
+            let committed_markers = run.writer.status().markers_written;
+            json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
+            "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() })
+        });
         let diagnostic_source = if request.include_events {
+            let run = run.ok_or_else(|| err(ErrorCode::NotAllowed, "recovered event export is unavailable"))?;
             let source = Uuid::parse_str(&track.object_id).map_err(|_| invalid("invalid recorded diagnostic source"))?;
             let diagnostic_source = run.diagnostics.selected(source).then_some(source);
             if let Some(source) = diagnostic_source {
