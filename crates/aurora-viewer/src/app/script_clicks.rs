@@ -161,6 +161,17 @@ impl App {
         self.script_clicks.direct_capture_by_mcp || self.ordinary_script_capture() || self.mcp_left_button_allowed()
     }
 
+    // A native right drag owns the pointer after its viewport press. The
+    // camera can capture or redirect the cursor as the drag begins, so a
+    // later UI hit test must not revoke the already admitted native gesture.
+    pub(super) fn mcp_held_right_button_allowed(&self) -> bool {
+        if crate::mcp_bridge::camera::rlva_locked(&self.world.rlva) || self.alt_cursor.free() {
+            return false;
+        }
+        (self.script_clicks.right_held_by_mcp.is_some() && (self.right_drag || self.camera.mouselook_zoom_held()))
+            || self.mcp_left_button_allowed()
+    }
+
     pub(super) fn mcp_left_button_allowed(&self) -> bool {
         if crate::mcp_bridge::camera::rlva_locked(&self.world.rlva) || self.alt_cursor.free() {
             return false;
