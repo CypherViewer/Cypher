@@ -597,6 +597,7 @@ fn sample(
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
                 ),
                 Some(_) if path == "spatial.terrain_probes" => super::terrain_probes::sample(world, target, region_pose),
+                Some(_) if path == "spatial.configured_probes" => Observation::unavailable(Availability::Unsupported),
                 Some(spec) if path.starts_with("timing.") => timing_observation(world, o, spec, moment.now),
                 Some(spec) if path.starts_with("motion.") => motion_value(world, o, path, frame, predicted).map_or_else(
                     || Observation::unavailable(Availability::Unknown),
@@ -688,6 +689,11 @@ fn sample_time() -> u64 {
     u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(u64::MAX)
 }
 
+enum RecordingRead<'a> {
+    Authorization,
+    Capture(Option<&'a crate::scene::Scene>),
+}
+
 impl Building {
     /// Sample a recording track without inserting an edit revision or
     /// refreshing properties for every frame. Permission and region checks
@@ -695,6 +701,50 @@ impl Building {
     pub(crate) fn recording_snapshot(
         objects: &mut Objects,
         world: &World,
+        track: &folderstorm_mcp_bridge::recording::TrackConfig,
+        revision: &str,
+        sampled_at_ms: u64,
+        now: Instant,
+    ) -> Result<Snapshot, Availability> {
+        Self::recording_snapshot_inner(objects, world, RecordingRead::Authorization, track, revision, sampled_at_ms, now)
+    }
+
+    pub(crate) fn recording_snapshot_with_scene(
+        objects: &mut Objects,
+        world: &World,
+        renderer: Option<&crate::scene::Scene>,
+        track: &folderstorm_mcp_bridge::recording::TrackConfig,
+        revision: &str,
+        sampled_at_ms: u64,
+        now: Instant,
+    ) -> Result<Snapshot, Availability> {
+        Self::recording_snapshot_inner(
+            objects,
+            world,
+            RecordingRead::Capture(renderer),
+            track,
+            revision,
+            sampled_at_ms,
+            now,
+        )
+    }
+
+    pub(crate) fn recording_probe_targets_authorized(
+        objects: &mut Objects,
+        world: &World,
+        track: &folderstorm_mcp_bridge::recording::TrackConfig,
+    ) -> bool {
+        track.probes.iter().all(|probe| {
+            super::configured_probes::resolve_targets(objects, world, probe)
+                .iter()
+                .all(Option::is_some)
+        })
+    }
+
+    fn recording_snapshot_inner(
+        objects: &mut Objects,
+        world: &World,
+        read: RecordingRead<'_>,
         track: &folderstorm_mcp_bridge::recording::TrackConfig,
         revision: &str,
         sampled_at_ms: u64,
@@ -720,7 +770,7 @@ impl Building {
             revision,
             Some(&track.fields),
         );
-        sample(
+        let mut snapshot = sample(
             world,
             &target,
             &legacy,
@@ -732,7 +782,14 @@ impl Building {
                 unix_ms: sampled_at_ms,
             },
         )
-        .map_err(|_| Availability::Unknown)
+        .map_err(|_| Availability::Unknown)?;
+        if let RecordingRead::Capture(renderer) = read
+            && !track.probes.is_empty()
+        {
+            let observation = super::configured_probes::sample(objects, world, renderer, &target, &track.probes, now);
+            snapshot.fields.insert("spatial.configured_probes".into(), observation);
+        }
+        Ok(snapshot)
     }
 }
 

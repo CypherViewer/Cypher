@@ -23,6 +23,7 @@ impl App {
     fn local_assistant_view(&self) -> View<'_> {
         View {
             world: &self.world,
+            recording_scene: Some(&self.scene),
             demo: self.demo,
             protected: &self.settings.inventory.protected,
             // as RLVa reads it (app/rlva.rs): the outfit write, then its

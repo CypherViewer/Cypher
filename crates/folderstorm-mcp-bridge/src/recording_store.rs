@@ -577,6 +577,7 @@ mod tests {
                     object_id: "00000000-0000-0000-0000-000000000001".into(),
                     fields: vec!["transform.position".into()],
                     faces: vec![],
+                    probes: vec![],
                     cadence: Cadence::Hz { hz: 10 },
                 }],
                 duration_ms: 1000,

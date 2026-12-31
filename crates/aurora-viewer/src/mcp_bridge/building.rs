@@ -25,6 +25,7 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod configured_probes;
 mod linksets;
 mod property_inspection;
 mod terrain_probes;

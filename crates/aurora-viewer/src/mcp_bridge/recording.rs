@@ -270,7 +270,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"spatial_probes":{"frames":["prim_local","global"],"sources":["terrain","water","viewer_geometry"],"max_probes":recording::MAX_PROBES,"max_targets_per_probe":recording::MAX_PROBE_TARGETS,"max_range_mm":recording::MAX_PROBE_RANGE_MM,"max_sweep_radius_mm":recording::MAX_SWEEP_RADIUS_MM,"max_sampled_rays":10,"max_hz":5,"solver_contacts":false},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
                 )
             }
             tool::CREATE => {
@@ -440,7 +440,7 @@ impl Recordings {
         }
     }
 
-    pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
+    pub fn tick(&mut self, objects: &mut Objects, world: &World, scene: Option<&crate::scene::Scene>, allow_read: bool, now: Instant) {
         self.poll_query(objects, world, allow_read, now);
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {
@@ -500,7 +500,7 @@ impl Recordings {
                 let mut new_previous = None;
                 let mut unavailable = None;
                 let sampling_started = Instant::now();
-                let observation = Building::recording_snapshot(objects, world, &track, &revision, unix, now);
+                let observation = Building::recording_snapshot_with_scene(objects, world, scene, &track, &revision, unix, now);
                 let snapshot_us = micros(sampling_started.elapsed());
                 let report = observation.is_ok().then(|| network_report(world, &track.object_id)).flatten();
                 run.timeline.record_observation(&timing.track_id, report, snapshot_us);

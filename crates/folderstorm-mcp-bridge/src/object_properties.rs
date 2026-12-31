@@ -699,6 +699,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Main agent count in the matching main-region report."
     ),
     field!(
+        "spatial.configured_probes",
+        TerrainProbes,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Configured local/global diagnostic rays against received terrain, water, and selected current viewer geometry. Sweeps are finite parallel-ray estimates, not simulator collision results. Recording only."
+    ),
+    field!(
         "spatial.terrain_probes",
         TerrainProbes,
         "m",

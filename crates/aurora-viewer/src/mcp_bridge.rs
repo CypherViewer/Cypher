@@ -332,6 +332,7 @@ fn demo_world() -> bool {
 /// What the frame thread reads for the calls, gathered by the app.
 pub struct View<'a> {
     pub world: &'a World,
+    pub recording_scene: Option<&'a crate::scene::Scene>,
     pub demo: bool,
     /// The folders locked in the inventory window.
     pub protected: &'a HashSet<Uuid>,
@@ -941,7 +942,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         if rt.desk.uploads().busy() {
             rt.desk.tick_uploads(cx.get_or_insert_with(context), now);
         }
-        rt.desk.tick_reads(view.world, now);
+        rt.desk.tick_reads_with_scene(view.world, view.recording_scene, now);
         // Folderstorm: the gesture and pose tools' waits, playback and session
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);

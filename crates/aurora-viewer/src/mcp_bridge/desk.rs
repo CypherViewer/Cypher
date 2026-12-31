@@ -1685,7 +1685,12 @@ impl Desk {
 
     /// Folderstorm: once per frame, the reads that wait or follow the
     /// inventory (phase 3).
+    #[cfg(test)]
     pub fn tick_reads(&mut self, world: &crate::world::World, now: Instant) {
+        self.tick_reads_with_scene(world, None, now);
+    }
+
+    pub fn tick_reads_with_scene(&mut self, world: &crate::world::World, scene: Option<&crate::scene::Scene>, now: Instant) {
         self.journal.follow(&world.inventory, now);
         landmark::tick(&mut self.landmarks, world, now);
         // Folderstorm: content reads, checked again with what is in force
@@ -1707,7 +1712,7 @@ impl Desk {
         // Folderstorm: the building reads, watches and rezzes (mcp-building.md)
         self.building.tick(&mut self.objects, world, now);
         self.recordings
-            .tick(&mut self.objects, world, self.permissions.check(Class::Read).is_ok(), now);
+            .tick(&mut self.objects, world, scene, self.permissions.check(Class::Read).is_ok(), now);
     }
 
     /// Folderstorm: a building change planned again just before the send

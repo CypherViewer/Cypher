@@ -263,3 +263,42 @@ actual cadence transition with its original elapsed time and configuration
 revision. Existing burst windows finish when disarming; normal edits to an
 actively overridden track wait for automatic restoration. `recording_triggers`
 reports the active baseline rates and any refused or unqueued burst transition.
+
+### Configured diagnostic rays and sampled sweeps
+
+A track selecting `spatial.configured_probes` may define up to five `probes`
+at its own cadence (maximum 5 Hz, at most ten sampled rays per observation).
+Each `probe_id` is a stable local identifier. `frame` is `prim_local` or
+`global`, `origin_mm` is three integer millimetre coordinates, `direction`
+is a nonzero three-integer vector normalized by the viewer, and `range_mm`
+is from 1 to 64,000. Origins must be within 64 m of the selected subject.
+Select `terrain`, `water` and/or `viewer_geometry` in `sources`.
+`viewer_geometry` requires 1–4 distinct UUIDs of other explicitly recorded
+track targets. The viewer excludes every member of the subject's own
+linkset even when separately selected. `sweep_radius_mm` (0–500) opts into
+five parallel rays, a center and four offset rays. This is a sampled
+clearance estimate, not a continuous swept volume or simulator collision.
+
+```json
+{"track_id":"chassis","object_id":"00000000-0000-0000-0000-000000000001","fields":["transform.region_position","spatial.configured_probes"],"cadence":{"mode":"hz","hz":5},"probes":[{"probe_id":"belly","frame":"prim_local","origin_mm":[0,0,-300],"direction":[0,0,-1],"range_mm":4000,"sweep_radius_mm":100,"sources":["terrain","water","viewer_geometry"],"targets":["00000000-0000-0000-0000-000000000002"]}]}
+```
+
+Record the selected surface as another track in the same configuration. The
+field contains every sampled ray origin and normalized global direction,
+range, source results, and hit positions, distances and normals when known.
+Vertical terrain rays use received bilinear heights; nonvertical terrain
+rays sample at most every 0.25 m and refine a sign change. A `no_sampled_crossing`
+is not proof that a tangent or narrow crossing was absent. Incomplete terrain
+or a water ray crossing an unresolved region remains unknown. Water is a
+received horizontal plane. Selected prim intersections use the viewer's
+current native triangle picker, including the geometry's actual LOD and
+stand-in status, independent of texture alpha. Hidden, unloaded or unsupported
+geometry returns unknown. Relative speed, where available, uses received
+same-region root velocities; it is not a contact velocity. Material code is
+the reported prim preset, with no texture, mesh or material UUIDs exposed.
+The selected source object and all configured surface targets must remain
+currently authorized for historical query. The nested observation is not a
+portable numeric export field. No server physics hull, solver contact, force,
+or impulse is inferred from these rays.
+
+Optional configured sources use a 2 ms soft observation budget after motion extraction. Later rays retain their original positions and directions but report `probe_cpu_budget` when work is shed. A native triangle query already executing cannot be preempted.

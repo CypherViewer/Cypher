@@ -19,6 +19,11 @@ pub const MAX_AGGREGATE_HZ: u64 = 80;
 pub const KEYFRAME_INTERVAL: u64 = 30;
 pub const MAX_MARKERS: usize = 256;
 pub const MAX_MARKER_TEXT: usize = 512;
+/// Bound optional diagnostic rays independently of the property cadence.
+pub const MAX_PROBES: usize = 5;
+pub const MAX_PROBE_TARGETS: usize = 4;
+pub const MAX_PROBE_RANGE_MM: u32 = 64_000;
+pub const MAX_SWEEP_RADIUS_MM: u32 = 500;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +75,39 @@ impl Cadence {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeFrame {
+    PrimLocal,
+    Global,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeSource {
+    Terrain,
+    Water,
+    ViewerGeometry,
+}
+
+/// Geometry queries use integer millimetres for stable config comparison.
+/// Directions are normalized by the viewer; a sampled sweep is an explicit
+/// finite set of parallel rays and is never a simulator collision query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeConfig {
+    pub probe_id: String,
+    pub frame: ProbeFrame,
+    pub origin_mm: [i64; 3],
+    pub direction: [i32; 3],
+    pub range_mm: u32,
+    #[serde(default)]
+    pub sweep_radius_mm: u32,
+    pub sources: Vec<ProbeSource>,
+    #[serde(default)]
+    pub targets: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackConfig {
@@ -78,6 +116,8 @@ pub struct TrackConfig {
     pub fields: Vec<String>,
     #[serde(default)]
     pub faces: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<ProbeConfig>,
     pub cadence: Cadence,
 }
 
@@ -125,6 +165,39 @@ impl Config {
                 || uses_faces && track.faces.is_empty()
             {
                 return Err("recorded face fields require 1 to 8 distinct explicit face indices");
+            }
+            let configured = track.fields.iter().any(|path| path == "spatial.configured_probes");
+            if configured == track.probes.is_empty() || track.probes.len() > MAX_PROBES {
+                return Err("configured probe field requires 1 to 5 probe definitions");
+            }
+            let mut probe_ids = BTreeSet::new();
+            let mut rays = 0;
+            for probe in &track.probes {
+                if !valid_token(&probe.probe_id)
+                    || !probe_ids.insert(&probe.probe_id)
+                    || probe.direction == [0; 3]
+                    || probe.direction.iter().any(|v| v.unsigned_abs() > 1_000_000)
+                    || !(1..=MAX_PROBE_RANGE_MM).contains(&probe.range_mm)
+                    || probe.sweep_radius_mm > MAX_SWEEP_RADIUS_MM
+                    || probe.origin_mm.iter().any(|v| v.unsigned_abs() > 4_294_967_295_000)
+                    || probe.frame == ProbeFrame::PrimLocal && probe.origin_mm.iter().any(|v| v.unsigned_abs() > 64_000)
+                    || probe.sources.is_empty()
+                    || probe.sources.len() > 3
+                    || probe.sources.iter().collect::<BTreeSet<_>>().len() != probe.sources.len()
+                    || probe.targets.len() > MAX_PROBE_TARGETS
+                    || probe.targets.iter().collect::<BTreeSet<_>>().len() != probe.targets.len()
+                    || probe.sources.contains(&ProbeSource::ViewerGeometry) == probe.targets.is_empty()
+                    || probe
+                        .targets
+                        .iter()
+                        .any(|id| id == &track.object_id || !self.tracks.iter().any(|other| &other.object_id == id))
+                {
+                    return Err("invalid spatial probe geometry, source or tracked target selector");
+                }
+                rays += if probe.sweep_radius_mm == 0 { 1 } else { 5 };
+            }
+            if rays > 10 || configured && track.cadence.interval_us()? < 200_000 {
+                return Err("configured probes permit at most 10 sampled rays per observation and 5 Hz");
             }
             rate += 1_000_000_u64.div_ceil(track.cadence.interval_us()?);
         }
@@ -511,8 +584,43 @@ mod tests {
             object_id: "00000000-0000-0000-0000-000000000001".into(),
             fields: vec!["transform.position".into()],
             faces: vec![],
+            probes: vec![],
             cadence,
         }
+    }
+
+    #[test]
+    fn configured_probe_limits_require_explicit_tracked_targets_and_bounded_sampling() {
+        let mut source = track("subject", Cadence::Hz { hz: 5 });
+        let mut target = track("surface", Cadence::Hz { hz: 5 });
+        target.object_id = "00000000-0000-0000-0000-000000000002".into();
+        source.fields.push("spatial.configured_probes".into());
+        source.probes.push(ProbeConfig {
+            probe_id: "belly".into(),
+            frame: ProbeFrame::PrimLocal,
+            origin_mm: [0, 0, -500],
+            direction: [0, 0, -1],
+            range_mm: 5000,
+            sweep_radius_mm: 100,
+            sources: vec![ProbeSource::Terrain, ProbeSource::ViewerGeometry],
+            targets: vec![target.object_id.clone()],
+        });
+        let mut config = Config {
+            tracks: vec![source, target],
+            duration_ms: 1000,
+            start_delay_ms: 0,
+        };
+        assert!(config.validate().is_ok());
+        let encoded = serde_json::to_value(&config).expect("config");
+        assert_eq!(serde_json::from_value::<Config>(encoded).expect("decode"), config);
+        config.tracks[0].cadence = Cadence::Hz { hz: 6 };
+        assert!(config.validate().is_err());
+        config.tracks[0].cadence = Cadence::Hz { hz: 5 };
+        config.tracks[0].probes[0].targets[0] = config.tracks[0].object_id.clone();
+        assert!(config.validate().is_err());
+        config.tracks[0].probes[0].targets[0] = config.tracks[1].object_id.clone();
+        config.tracks[0].probes[0].direction = [0; 3];
+        assert!(config.validate().is_err());
     }
 
     #[test]

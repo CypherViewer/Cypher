@@ -46,6 +46,12 @@ fn authorize(objects: &mut Objects, world: &World, track: &TrackConfig, now: Ins
             "location privacy restriction prevents recording retrieval",
         ));
     }
+    if !Building::recording_probe_targets_authorized(objects, world, track) {
+        return Err(err(
+            ErrorCode::PermissionDenied,
+            "one or more recorded probe targets are no longer authorized",
+        ));
+    }
     let current = Building::recording_snapshot(objects, world, track, "query-auth", 0, now).map_err(|availability| match availability {
         Availability::Pending => err(ErrorCode::NotReady, "current object properties are pending"),
         _ => err(ErrorCode::PermissionDenied, "recorded object is no longer available to this viewer"),
