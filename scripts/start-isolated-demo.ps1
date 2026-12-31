@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Launch a dedicated offline Cypher demo from a task's matching binaries.
+    Launch an isolated offline demo or explicitly authorized live Cypher account from a task's matching binaries.
     Returns a manifest of the verified MCP target and its isolated state root.
 #>
 [CmdletBinding()]
@@ -10,10 +10,14 @@ param(
     [Parameter(Mandatory)][string]$SidecarExecutable,
     [ValidateRange(1,500)][int]$FpsLimit = 30,
     [ValidateRange(10,300)][int]$ReadyTimeoutSeconds = 90,
-    [hashtable]$Scenario = @{}
+    [hashtable]$Scenario = @{},
+    [ValidatePattern('^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)?$')][string]$LiveAccount
 )
 
 $ErrorActionPreference = 'Stop'
+$live = -not [string]::IsNullOrWhiteSpace($LiveAccount)
+if ($live -and $Scenario.Count -gt 0) { throw 'Offline scenario options cannot be used for a live session.' }
+$expectedSession = if ($live) { 'logged_in' } else { 'demo' }
 $PSNativeCommandUseErrorActionPreference = $false
 $viewerPath = (Resolve-Path -LiteralPath $ViewerExecutable).Path
 $sidecarPath = (Resolve-Path -LiteralPath $SidecarExecutable).Path
@@ -27,7 +31,7 @@ if (-not $slug) { $slug = 'demo' }
 $slug = $slug.Substring(0, [Math]::Min(12, $slug.Length))
 $profile = "test-$slug-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
 $worktree = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$sessions = Join-Path $worktree '.scratch/demo-sessions'
+$sessions = Join-Path $worktree $(if ($live) { '.scratch/live-sessions' } else { '.scratch/demo-sessions' })
 New-Item -ItemType Directory -Path $sessions -Force | Out-Null
 $root = (New-Item -ItemType Directory -Path (Join-Path $sessions $profile)).FullName
 $discovery = (New-Item -ItemType Directory -Path (Join-Path $root 'discovery')).FullName
@@ -43,7 +47,7 @@ foreach ($argument in @('--profile', $profile, '--title', "Test $profile [AUTOMA
 
 # Do not inherit another task's scenario or capture destination.
 foreach ($variable in @($launch.Environment.Keys)) {
-    if ($variable -like 'AURORA_DEMO_*' -or $variable -like 'AURORA_CAPTURE*' -or $variable -like 'AURORA_UPDATE_*') {
+    if ($variable -eq 'AURORA_DEMO' -or $variable -eq 'CYPHER_TEST_ACCOUNT' -or $variable -like 'AURORA_DEMO_*' -or $variable -like 'AURORA_CAPTURE*' -or $variable -like 'AURORA_UPDATE_*') {
         $null = $launch.Environment.Remove($variable)
     }
 }
@@ -53,7 +57,17 @@ foreach ($variable in $Scenario.Keys) {
     }
     $launch.Environment[$variable] = [string]$Scenario[$variable]
 }
-$launch.Environment['AURORA_DEMO'] = '1'
+if ($live) {
+    $parts = $LiveAccount.Split(' ', 2)
+    $first = $parts[0]
+    $last = if ($parts.Count -eq 2) { $parts[1] } else { 'Resident' }
+    $savedAccount = if ($last -ieq 'Resident') { $first } else { "$first $last" }
+    [IO.File]::WriteAllText((Join-Path $root '.cypher-live-test'), $savedAccount)
+    $launch.Environment['CYPHER_TEST_ACCOUNT'] = $savedAccount
+    foreach ($argument in @('--login', $first, $last, '--loginuri', 'https://login.agni.lindenlab.com/cgi-bin/login.cgi')) { $launch.ArgumentList.Add($argument) }
+} else {
+    $launch.Environment['AURORA_DEMO'] = '1'
+}
 $launch.Environment['CYPHER_TEST_ROOT'] = $root
 $launch.Environment['CYPHER_MCP_DISCOVERY'] = $discovery
 foreach ($variable in @('TEMP', 'TMP', 'TMPDIR')) {
@@ -72,7 +86,7 @@ try {
             if ($LASTEXITCODE -eq 0) {
                 $diagnosis = $raw | ConvertFrom-Json
                 if ($diagnosis.ok -and $diagnosis.viewer_pid -eq $viewer.Id -and
-                    $diagnosis.profile -eq $profile -and $diagnosis.session -eq 'demo' -and
+                    $diagnosis.profile -eq $profile -and $diagnosis.session -eq $expectedSession -and
                     $diagnosis.login_bound -and $diagnosis.inventory_usable -and
                     @($diagnosis.missing_capabilities).Count -eq 0) {
                     break
@@ -82,14 +96,15 @@ try {
         $diagnosis = $null
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $diagnosis) { throw 'Timed out waiting for a matching, logged-in offline demo MCP target.' }
+    if (-not $diagnosis) { throw 'Timed out waiting for the matching isolated MCP session.' }
 
     $request = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"viewer_status","arguments":{}}}'
     $reply = $request | & $sidecarPath @sidecarArguments | ConvertFrom-Json
     $status = $reply.result.structuredContent
-    if ($reply.result.isError -or $status.session -ne 'demo' -or $status.profile -ne $profile -or
-        -not $status.viewer_session -or -not $status.isolated_demo) {
-        throw 'MCP did not confirm the isolated demo session.'
+    if ($reply.result.isError -or $status.session -ne $expectedSession -or $status.profile -ne $profile -or
+        -not $status.viewer_session -or ($live -and (-not $status.isolated_live -or $status.character -ine $savedAccount)) -or
+        (-not $live -and -not $status.isolated_demo)) {
+        throw 'MCP did not confirm the exact isolated session and account.'
     }
 
     $manifest = [ordered]@{

@@ -1730,7 +1730,15 @@ struct KeyringBackend;
 
 impl Backend for KeyringBackend {
     fn get(&self, service: &str, grid: &str, username: &str) -> Read<String> {
-        let entry = match service_entry_or_refused(service, grid, username) {
+        let entry = if crate::test_root::saved_account_read_allowed(grid, username) && matches!(service, SERVICE | MFA_SERVICE) {
+            match keyring::Entry::new(service, &account(grid, username)) {
+                Ok(entry) => Ok(Some(entry)),
+                Err(_) => Err(()),
+            }
+        } else {
+            service_entry_or_refused(service, grid, username)
+        };
+        let entry = match entry {
             Ok(Some(entry)) => entry,
             Ok(None) => return Read::Missing,
             Err(()) => return Read::Refused,
