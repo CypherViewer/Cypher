@@ -19572,3 +19572,5 @@ folderstorm-controller-ask-restart = Restart “{ $name }” (character { $numbe
 folderstorm-controller-ask-logout = Log “{ $name }” (character { $number }) out and close its viewer
 folderstorm-controller-ask-stop = Stop managing “{ $name }” (character { $number }): its viewer goes on by itself
 folderstorm-controller-ask-note = Closing this window refuses. You can change what is asked in the host's settings › MCP controller.
+
+fs-mcp-ask-build-legacy-material = Edit legacy material on { $object }, face(s) { $face }

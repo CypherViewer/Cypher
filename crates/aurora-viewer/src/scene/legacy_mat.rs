@@ -29,7 +29,7 @@
 use aurora_llsd::Llsd;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -259,11 +259,26 @@ pub struct RegionCap<'a> {
     pub limits: RegionLimits,
 }
 
+/// Immutable received material definitions shared with the permission-aware Build observer.
+/// Material IDs are internal cache keys; callers must authorize the current face.
+#[derive(Clone, Default)]
+pub(crate) struct ReadyMaterials(Arc<RwLock<HashMap<Uuid, Arc<LegacyMaterial>>>>);
+impl ReadyMaterials {
+    pub(crate) fn peek(&self, id: &Uuid) -> Option<Arc<LegacyMaterial>> {
+        self.0.read().ok()?.get(id).cloned()
+    }
+    pub(crate) fn insert(&self, id: Uuid, material: LegacyMaterial) {
+        if let Ok(mut ready) = self.0.write() {
+            ready.insert(id, Arc::new(material));
+        }
+    }
+}
+
 enum State {
     /// Queued on its region.
     Wanted,
     Fetching,
-    Ready(Arc<LegacyMaterial>),
+    Ready,
     /// Forgotten at `retry_at` (the next `get` asks again).
     Failed {
         retry_at: Instant,
@@ -299,6 +314,7 @@ type Answer = (Request, Result<Vec<(Uuid, LegacyMaterial)>, String>);
 
 pub struct LegacyMaterials {
     entries: HashMap<Uuid, State>,
+    ready: ReadyMaterials,
     regions: HashMap<String, RegionQueue>,
     tx: crossbeam_channel::Sender<Answer>,
     rx: crossbeam_channel::Receiver<Answer>,
@@ -319,6 +335,7 @@ impl Default for LegacyMaterials {
         let (tx, rx) = crossbeam_channel::unbounded();
         LegacyMaterials {
             entries: HashMap::new(),
+            ready: ReadyMaterials::default(),
             regions: HashMap::new(),
             tx,
             rx,
@@ -336,7 +353,7 @@ impl LegacyMaterials {
         let mut c = (0, 0, 0);
         for s in self.entries.values() {
             match s {
-                State::Ready(_) => c.0 += 1,
+                State::Ready => c.0 += 1,
                 State::Wanted | State::Fetching => c.1 += 1,
                 State::Failed { .. } => c.2 += 1,
             }
@@ -346,7 +363,8 @@ impl LegacyMaterials {
 
     /// A material known locally (offline demo).
     pub fn insert(&mut self, id: Uuid, m: LegacyMaterial) {
-        self.entries.insert(id, State::Ready(Arc::new(m)));
+        self.entries.insert(id, State::Ready);
+        self.ready.insert(id, m);
         self.changed.push(id);
     }
 
@@ -357,18 +375,20 @@ impl LegacyMaterials {
 
     /// The material if already known (no request).
     pub fn peek(&self, id: &Uuid) -> Option<Arc<LegacyMaterial>> {
-        match self.entries.get(id) {
-            Some(State::Ready(m)) => Some(m.clone()),
-            _ => None,
-        }
+        self.ready.peek(id)
+    }
+
+    pub(crate) fn shared_ready(&self) -> ReadyMaterials {
+        self.ready.clone()
     }
 
     /// The material if known; otherwise queue it on the region's cap.
     pub fn get(&mut self, id: &Uuid, region: Option<RegionCap>) -> Option<Arc<LegacyMaterial>> {
-        match self.entries.get(id) {
-            Some(State::Ready(m)) => return Some(m.clone()),
-            Some(_) => return None,
-            None => {}
+        if let Some(material) = self.ready.peek(id) {
+            return Some(material);
+        }
+        if self.entries.contains_key(id) {
+            return None;
         }
         if let Some(region) = region {
             self.entries.insert(*id, State::Wanted);
@@ -422,7 +442,8 @@ impl LegacyMaterials {
                     log::info!("RenderMaterials: {} materials from the region (GET all)", list.len());
                 }
                 for (id, m) in list {
-                    self.entries.insert(id, State::Ready(Arc::new(m)));
+                    self.entries.insert(id, State::Ready);
+                    self.ready.insert(id, m);
                     self.changed.push(id);
                     arrived = true;
                 }

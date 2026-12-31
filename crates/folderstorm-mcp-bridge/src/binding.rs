@@ -98,7 +98,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 7),       // Face masks and PBR override patches.
+    (BUILDING, 8),       // Face masks and PBR override patches.
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
@@ -202,6 +202,15 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == building::MATERIAL
+        && (arguments.get("legacy").is_some() || arguments.get("reset_legacy").is_some())
+        && viewer.get(BUILDING).is_none_or(|version| *version < 8)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for native legacy material edits",
+        ));
+    }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
     if spec.name == "navigation_control"

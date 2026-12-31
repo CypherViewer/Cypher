@@ -326,6 +326,7 @@ fn demo_world() -> bool {
 
 /// What the frame thread reads for the calls, gathered by the app.
 pub struct View<'a> {
+    pub legacy_textures: &'a crate::scene::textures::TextureStreamer,
     pub world: &'a World,
     pub demo: bool,
     /// The folders locked in the inventory window.
@@ -366,6 +367,7 @@ impl View<'_> {
             tools::Session::LoggedOut
         };
         tools::Ctx {
+            legacy_textures: Some(self.legacy_textures),
             inv: &world.inventory,
             session,
             worn: worn_items(world),

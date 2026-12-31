@@ -96,6 +96,7 @@ fn ctx(world: &World) -> Ctx<'_> {
 
 fn ctx_with(world: &World, open: HashSet<Uuid>) -> Ctx<'_> {
     Ctx {
+        legacy_textures: None,
         inv: &world.inventory,
         session: Session::Demo,
         worn: HashSet::new(),

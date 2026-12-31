@@ -25,6 +25,7 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod legacy_edit;
 mod linksets;
 mod pbr_edit;
 mod property_inspection;
@@ -401,7 +402,7 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
                     .take(face_count(world, idx).min(FACES_MAX))
                     .enumerate()
                     .map(|(n, f)| {
-                        json!({
+                        let mut face = json!({
                             "face": n,
                             "color": f.color,
                             "glow": f.glow,
@@ -417,7 +418,9 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
                             "texture": texture_kind(f.texture),
                             "pbr_material": pbr(world, idx, n as u8).is_some(),
                             "pbr_override": pbr(world, idx, n as u8).map(|_| pbr_edit::describe(&crate::build::BuildTool::gltf_override(world, idx, n as u8))),
-                        })
+                        });
+                        if let Some(fields) = face.as_object_mut() { fields.extend(legacy_edit::describe(world,f.material_id)); }
+                        face
                     })
                     .collect()
             })
@@ -573,6 +576,9 @@ enum Expect {
     },
     Material {
         faces: Vec<(u8, Uuid, aurora_assets::material::PbrOverride)>,
+    },
+    LegacyMaterial {
+        faces: Vec<(u8, Option<crate::scene::legacy_mat::LegacyMaterial>)>,
     },
     Rez {
         position: Vec3,
@@ -1581,15 +1587,22 @@ impl Building {
                 "material_item",
                 "overrides",
                 "reset_overrides",
+                "legacy",
+                "reset_legacy",
             ],
         )?;
-        if ["material_item", "overrides", "reset_overrides"]
+        if ["material_item", "overrides", "reset_overrides", "legacy", "reset_legacy"]
             .iter()
             .filter(|key| args.contains_key(**key))
             .count()
             != 1
         {
-            return Err(invalid("give exactly one of material_item, overrides or reset_overrides"));
+            return Err(invalid(
+                "give exactly one of material_item, overrides, reset_overrides, legacy or reset_legacy",
+            ));
+        }
+        if args.contains_key("legacy") || args.contains_key("reset_legacy") {
+            return legacy_edit::plan(self, args, objects, cx, now, at_send);
         }
         if args.contains_key("reset_overrides") && args["reset_overrides"] != true {
             return Err(invalid("reset_overrides must be true"));
@@ -1963,6 +1976,7 @@ impl Building {
                     .iter()
                     .all(|face| te.faces.get(usize::from(*face)).is_some_and(|f| wanted.seen(f)))
             }),
+            Expect::LegacyMaterial { faces } => legacy_edit::seen(world, o, faces),
             Expect::Material { faces } => faces.iter().all(|(face, asset, over)| {
                 pbr(world, idx, *face) == Some(*asset) && pbr_edit::seen(over, &crate::build::BuildTool::gltf_override(world, idx, *face))
             }),

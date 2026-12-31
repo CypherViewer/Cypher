@@ -689,6 +689,8 @@ pub struct SkyBodies {
 }
 
 pub struct World {
+    /// Received legacy materials; IDs are internal and face access is checked by Build.
+    pub(crate) legacy_materials: crate::scene::legacy_mat::ReadyMaterials,
     /// mScreen's Y scale (LLVOAvatarSelf::updateCharacter).
     pub hud_aspect: f32,
     /// Where the HUDs are laid out in the window (left, top, right, bottom
@@ -1362,6 +1364,7 @@ impl World {
     pub fn new(avatar_lib: Arc<AvatarLibrary>) -> World {
         World {
             hud_aspect: 1.0,
+            legacy_materials: Default::default(),
             hud_area: None,
             hud_zoom: 1.0,
             hud_scales: Default::default(),

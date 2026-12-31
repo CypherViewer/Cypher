@@ -331,6 +331,18 @@ fn material_schema() -> Value {
             "all_faces":{"const":true},
             "material_item":id("A PBR material inventory item with full permissions; replaces the asset and clears overrides."),
             "reset_overrides":{"const":true},
+            "reset_legacy":{"const":true},
+            "legacy":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+                "normal_item":{"anyOf":[id("Full-permission texture inventory item."),{"type":"null"}]},
+                "specular_item":{"anyOf":[id("Full-permission texture inventory item."),{"type":"null"}]},
+                "normal_scale":vector(2,-100.0,100.0,"Normal map repeats."),"normal_offset":vector(2,-1.0,1.0,"Normal map offset."),
+                "normal_rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186},
+                "specular_scale":vector(2,-100.0,100.0,"Specular map repeats."),"specular_offset":vector(2,-1.0,1.0,"Specular map offset."),
+                "specular_rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186},
+                "specular_color":vector(4,0.0,1.0,"Normalized sRGB RGBA specular color."),
+                "glossiness":{"type":"integer","minimum":0,"maximum":255},"environment":{"type":"integer","minimum":0,"maximum":255},
+                "alpha_mode":{"enum":["opaque","blend","mask","emissive"]},"alpha_cutoff":{"type":"integer","minimum":0,"maximum":255}
+            }},
             "overrides":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
                 "base_color":optional(vector(4,0.0,1.0,"Linear RGBA factor.")),
                 "emissive":optional(vector(3,0.0,1.0,"Linear emissive factor.")),
@@ -342,7 +354,7 @@ fn material_schema() -> Value {
         },
         "required":["object_id","revision"],
         "allOf":[{"oneOf":[{"required":["face"]},{"required":["faces"]},{"required":["all_faces"]}]},
-            {"oneOf":[{"required":["material_item"]},{"required":["overrides"]},{"required":["reset_overrides"]}]}],
+            {"oneOf":[{"required":["material_item"]},{"required":["overrides"]},{"required":["reset_overrides"]},{"required":["legacy"]},{"required":["reset_legacy"]}]}],
         "additionalProperties":false
     })
 }
@@ -473,7 +485,7 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         MATERIAL,
-        "Apply a full-permission inventory PBR material, patch existing face overrides, or reset overrides. Select face, faces or all_faces at a current revision; null override values inherit, texture slots accept an inventory item, null or remove. Needs a client_request_id. Look at the object again before any other change.",
+        "Apply a full-permission inventory PBR material, patch existing face overrides, or reset overrides. Select face, faces or all_faces at a current revision; null override values inherit, texture slots accept an inventory item, null or remove. Needs a client_request_id. Look at the object again before any other change. Use legacy for guarded Blinn-Phong normal/specular maps and scalars, or reset_legacy to restore inherited material.",
         Class::Build,
         material_schema,
     ),

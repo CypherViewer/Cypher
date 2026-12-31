@@ -1158,6 +1158,56 @@ impl DemoSim {
                 }
                 None => Vec::new(),
             },
+            BuildCmd::Cap {
+                handle,
+                cap,
+                put: true,
+                body,
+                tag,
+            } if cap == "RenderMaterials" => {
+                use crate::scene::legacy_mat::{LegacyMaterial, unzip_llsd};
+                let Some(decoded) = unzip_llsd(body["Zipped"].as_binary()) else {
+                    return Vec::new();
+                };
+                let mut updates = HashMap::<u32, aurora_net::objects::ObjectUpdate>::new();
+                for material in decoded["FullMaterialsPerFace"].as_array() {
+                    let Ok(local_id) = u32::try_from(material["ID"].as_i32()) else {
+                        continue;
+                    };
+                    let Ok(face) = usize::try_from(material["Face"].as_i32()) else {
+                        continue;
+                    };
+                    let Some(object) = world
+                        .objects
+                        .index_of(&crate::world::objects::ObjKey { region: *handle, local_id })
+                        .and_then(|idx| world.objects.get(idx))
+                    else {
+                        continue;
+                    };
+                    let update = updates.entry(local_id).or_insert_with(|| super::replace::demo_update(object));
+                    let Some(te) = update.texture_entry.as_mut() else { continue };
+                    let Some(surface) = std::sync::Arc::make_mut(te).faces.get_mut(face) else {
+                        continue;
+                    };
+                    surface.material_id = if matches!(&material["Material"], Llsd::Map(_)) {
+                        let id = Uuid::new_v4();
+                        world.legacy_materials.insert(id, LegacyMaterial::from_llsd(&material["Material"]));
+                        id
+                    } else {
+                        Uuid::nil()
+                    };
+                }
+                vec![
+                    NetEvent::CapReply {
+                        tag: *tag,
+                        result: Ok(llsd_map! {"success"=>true}),
+                    },
+                    NetEvent::ObjectUpdates {
+                        handle: *handle,
+                        objects: updates.into_values().collect(),
+                    },
+                ]
+            }
             BuildCmd::Cap { cap, body, tag, .. } => vec![NetEvent::CapReply {
                 tag: *tag,
                 result: Ok(self.cap_reply(world, cap, body)),

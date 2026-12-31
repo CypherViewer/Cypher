@@ -22,6 +22,7 @@ use uuid::Uuid;
 impl App {
     fn local_assistant_view(&self) -> View<'_> {
         View {
+            legacy_textures: &self.scene.textures,
             world: &self.world,
             demo: self.demo,
             protected: &self.settings.inventory.protected,
@@ -84,6 +85,7 @@ impl App {
 
     /// Once per frame: the bridge's calls, then the changes due now.
     pub(super) fn local_assistant_frame(&mut self) {
+        self.world.legacy_materials = self.scene.legacy_mats.shared_ready();
         self.assistant_release_due();
         // Folderstorm: content editing: the demo's fixtures, and the scripts
         // the assistant saved (their new asset held on the inventory)
