@@ -305,6 +305,7 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
     let key = match spec.path {
         "object.name" => "name",
         "object.description" => "description",
+        "object.click_action" => "click_action",
         "object.root_id" => "root_id",
         "object.creator_id" => "creator_id",
         "object.owner_id" => "owner_id",
@@ -497,6 +498,16 @@ fn sample(
                 }
                 Some(_) if path.starts_with("physics.") => serde_json::from_value(legacy["physics_fields"][path].clone())
                     .unwrap_or_else(|_| Observation::unavailable(Availability::Unknown)),
+                Some(spec) if path.starts_with("feature.") => {
+                    if o.full_update_serial == 0 {
+                        Observation::unavailable(Availability::Unknown)
+                    } else {
+                        super::features::value(o, path).map_or_else(
+                            || Observation::unavailable(Availability::Unknown),
+                            |value| Observation::available(value, spec.source, Freshness::Cached, None),
+                        )
+                    }
+                }
                 Some(spec) if path.starts_with("geometry.") && path != "geometry.face_count" => shape_value(o, path).map_or_else(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),

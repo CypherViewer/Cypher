@@ -19,6 +19,9 @@ pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
+pub const FEATURE: &str = "build_object_feature";
+pub const ALIGN: &str = "build_objects_align";
+pub const SNAP: &str = "build_objects_snap_xy";
 pub const SHAPE: &str = "build_object_shape";
 pub const PHYSICS: &str = "build_object_physics";
 pub const BATCH_PREVIEW: &str = "build_batch_preview";
@@ -244,14 +247,25 @@ fn edit_schema() -> Value {
         "properties":{
             "object_id": id(OBJECT_ID),
             "revision":id(EDIT_REVISION),
-            "action":{"type":"string","enum":["name","description","link","unlink","delete","return"]},
-            "value":{"type":"string","maxLength":127,"description":"Required only for name or description."},
+            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return"]},
+            "value":{"type":"string","maxLength":127,"description":"Name or description text, or one of touch, sit, buy, pay, open, zoom, none, ignore for click_action."},
+            "offset":vector(3,-64.0,64.0,"For duplicate only, native region-space displacement in metres."),
             "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
             "all":all_children()
         },
         "not":{"required":["children","all"]},
         "required":["object_id","revision","action"],"additionalProperties":false
     })
+}
+
+fn arrangement_targets(min: usize) -> Value {
+    json!({"type":"array","minItems":min,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{"object_id":id(OBJECT_ID),"revision":id(REVISION)}}})
+}
+fn align_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["targets","axis","direction","force"],"properties":{"targets":arrangement_targets(2),"axis":{"enum":["x","y","z"]},"direction":{"enum":["min","max"]},"force":{"type":"boolean","description":"True aligns bounding edges directly; false packs without overlapping earlier boxes, as the native Align tool."}}})
+}
+fn snap_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["targets","grid_resolution"],"properties":{"targets":arrangement_targets(1),"grid_resolution":{"type":"number","minimum":0.001,"maximum":64}}})
 }
 
 fn transform_schema() -> Value {
@@ -262,7 +276,8 @@ fn transform_schema() -> Value {
             "revision": id(REVISION),
             "position": vector(3,-1.0e9,1.0e9,"Region metres for a root, parent-local metres for a child. The final position must be in your region and within 64 m of your avatar."),
             "rotation": rotation(),
-            "scale": scale()
+            "scale": scale(),
+            "pivot_local": vector(3,-64.0,64.0,"Fixed point in object-local metres from the prim origin. Requires rotation and excludes position or scale.")
         },
         "required": ["object_id", "revision"],
         "additionalProperties": false
@@ -520,6 +535,33 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
         Class::Build,
         transform_schema,
     ),
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            ALIGN,
+            "Align explicit rezzed root/linkset selection using the native region-space bounds, at fresh permission revisions. Force aligns edges; nonforce packs the boxes without overlap. Wait for all root positions to be observed.",
+            Class::Build,
+            align_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            SNAP,
+            "Snap explicit rezzed roots to the native XY grid, preserving Z, rotation and scale. Supply current permission revisions and grid resolution in metres. Wait for all root positions to be observed.",
+            Class::Build,
+            snap_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            FEATURE,
+            "Patch one native volume feature (light, flexible settings on an enabled flexible prim, projector, existing reflection probe or animated mesh root). Requires fresh effective Modify rights, an object revision from permissions=true and simulator readback. Projector texture selection uses a full-permission inventory item.",
+            Class::Build,
+            || json!({"type":"object","additionalProperties":false,"required":["object_id","revision","kind","changes"],"properties":{"object_id":{"type":"string","format":"uuid"},"revision":{"type":"string"},"kind":{"enum":["light","flexible","projector","reflection_probe","animated_mesh"]},"changes":{"type":"object"}}}),
+        )
+    },
     change(
         SHAPE,
         "Edit native numeric shape controls on one standard non-flexible parametric prim with effective Modify permission. Read build_object_get with permissions=true first; geometry_controls shows the current native UI values. Face topology may change; reinspect after confirmation. Needs a client_request_id.",
@@ -612,7 +654,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 22);
+        assert_eq!(BUILDING_TOOLS.len(), 25);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
@@ -667,6 +709,9 @@ mod tests {
             UNLINK,
             TRANSFORM,
             SHAPE,
+            FEATURE,
+            ALIGN,
+            SNAP,
             SURFACE,
             MATERIAL,
             REZ_PRIMITIVE,
