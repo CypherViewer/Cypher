@@ -27,6 +27,7 @@ pub mod protocol;
 pub mod receipts;
 pub mod recording;
 pub mod recording_store;
+pub mod recording_triggers;
 pub mod server;
 pub mod tailslide;
 pub mod token;
