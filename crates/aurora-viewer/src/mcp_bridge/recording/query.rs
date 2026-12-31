@@ -25,6 +25,7 @@ struct QueryArgs {
     limit: usize,
     fields: Option<Vec<String>>,
     format: Option<super::export::Format>,
+    summary: Option<super::summary::Request>,
 }
 
 fn default_limit() -> usize {
@@ -88,6 +89,17 @@ pub(super) fn authorize(objects: &mut Objects, world: &World, track: &TrackConfi
 }
 
 fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: bool) -> io::Result<Value> {
+    if let Some(summary) = &request.summary {
+        return super::summary::read(
+            &root,
+            &request.recording_id,
+            &track,
+            request.start_us,
+            request.end_us,
+            summary,
+            finalized,
+        );
+    }
     let window = recording_store::read_track_window(
         &root,
         &request.recording_id,
@@ -200,6 +212,16 @@ impl Recordings {
         }
         if exporting && (track.fields.iter().any(|field| !super::export::safe_field(field)) || request.fields.is_none()) {
             return Err(invalid("export requires an explicit numeric, vector or boolean field subset"));
+        }
+        if let Some(summary) = &request.summary {
+            if request.fields.is_some() || request.after_sequence.is_some() {
+                return Err(invalid("summary cannot be combined with raw page field or cursor selections"));
+            }
+            summary.validate(&track, request.start_us, request.end_us)?;
+            track.fields = vec![summary.field.clone()];
+            if let Some(face) = summary.face {
+                track.faces = vec![face];
+            }
         }
         let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
         authorize(objects, world, &track, now)?;

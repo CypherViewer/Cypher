@@ -270,9 +270,9 @@ impl Recordings {
             .stopped_us
             .unwrap_or(elapsed)
             .saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
-        let windows=run.triggers.windows().iter().map(|window|json!({"window":window,"post_available_us":window.end_us.min(relative),"post_complete":relative>=window.end_us,"marker_queued":window.sequence<=run.trigger_markers as u64})).collect::<Vec<_>>();
+        let windows=run.triggers.windows().iter().map(|window|json!({"window":window,"post_available_us":window.end_us.min(relative),"post_complete":relative>=window.end_us,"coverage_basis":"queued_original_samples; verify committed values via query","marker_queued":window.sequence<=run.trigger_markers as u64})).collect::<Vec<_>>();
         Ok(
-            json!({"recording_id":request.recording_id,"armed":run.triggers.active(),"windows":windows,"dropped_windows":run.triggers.dropped_windows(),"storage":run.writer.status(),"retention":"bounded_original_journal"}),
+            json!({"recording_id":request.recording_id,"armed":run.triggers.active(),"windows":windows,"dropped_windows":run.triggers.dropped_windows(),"active_burst_baselines":run.burst_baselines,"burst_error":run.burst_error,"storage":run.writer.status(),"retention":"bounded_original_journal"}),
         )
     }
 }
