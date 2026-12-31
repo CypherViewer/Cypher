@@ -352,7 +352,7 @@ impl Track {
 
     pub(super) fn status(&self) -> Value {
         json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.frames.len(),
-            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":[1,2].map(|index|self.frames.iter().filter(|frame|frame.view_index==index).count()),"pending":self.pending.is_some()})
+            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":([1,2].map(|index|self.frames.iter().filter(|frame|frame.view_index==index).count())),"pending":self.pending.is_some()})
     }
 }
 
