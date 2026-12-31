@@ -610,7 +610,7 @@ impl Desk {
             return;
         }
         if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
-            let result = self.recordings.call(&call.tool, &call.arguments, cx, now);
+            let result = self.recordings.call(&call.tool, &call.arguments, cx, &self.objects, now);
             return call.answer(result);
         }
         // Folderstorm: the building tools' reads (mcp-building.md)

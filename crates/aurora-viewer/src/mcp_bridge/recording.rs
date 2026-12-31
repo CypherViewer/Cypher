@@ -271,7 +271,7 @@ fn invalid(reason: impl Into<String>) -> ToolError {
 }
 
 impl Recordings {
-    pub fn call(&mut self, name: &str, args: &Value, cx: &Ctx, now: Instant) -> Result<Value, ToolError> {
+    pub fn call(&mut self, name: &str, args: &Value, cx: &Ctx, objects: &Objects, now: Instant) -> Result<Value, ToolError> {
         let anchor = self.clock.get_or_insert_with(|| ClockAnchor::new(now));
         let elapsed = anchor.elapsed(now);
         let unix = anchor.unix(elapsed);
@@ -309,7 +309,7 @@ impl Recordings {
                     Uuid::parse_str(&track.object_id).map_err(|_| invalid("object_id must be a UUID"))?;
                 }
                 let timeline = Timeline::new(request.config.clone()).map_err(invalid)?;
-                let diagnostics = diagnostics::Trace::new(&request.config, cx)?;
+                let diagnostics = diagnostics::Trace::new(&request.config, cx, objects)?;
                 let recording_id = receipts::new_operation_id()
                     .map_err(|_| err(ErrorCode::Internal, "could not allocate recording id"))?
                     .replacen("op-", "rec-", 1);
@@ -358,7 +358,7 @@ impl Recordings {
             tool::ARCHIVE => self.archive_call(args, cx),
             tool::TRIGGERS => self.trigger_call(args, cx, elapsed),
             tool::MARK => self.mark(args, cx, elapsed),
-            tool::EVENTS => self.events(args, cx),
+            tool::EVENTS => self.events(args, cx, objects),
             tool::UPDATE => {
                 let request: UpdateArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
@@ -404,7 +404,7 @@ impl Recordings {
                             if run.writer.status().error.is_some() {
                                 return Err(err(ErrorCode::Internal, "recording storage failed"));
                             }
-                            run.diagnostics.authorize(cx)?;
+                            run.diagnostics.authorize(cx, objects)?;
                             run.diagnostics.arm()?;
                             let mut next = run.timeline.clone();
                             next.start(elapsed).map_err(invalid)?;
@@ -422,12 +422,17 @@ impl Recordings {
                         }
                     }
                     tool::STOP => {
-                        if let Some(world) = cx.objects.world
-                            && run.timeline.phase == Phase::Running
+                        if run.timeline.phase == Phase::Running
                             && let Some(start) = run.timeline.started_us
                         {
-                            run.diagnostics
-                                .poll(world, anchor, start, run.timeline.config.duration_ms * 1000, &run.writer);
+                            run.diagnostics.poll(
+                                objects,
+                                &cx.objects,
+                                anchor,
+                                start,
+                                run.timeline.config.duration_ms * 1000,
+                                &run.writer,
+                            );
                         }
                         run.finish(elapsed, "manual");
                     }
@@ -511,8 +516,17 @@ impl Recordings {
             if matches!(run.timeline.phase, Phase::Scheduled | Phase::Running)
                 && let Some(start) = run.timeline.started_us.filter(|start| elapsed >= *start)
             {
-                run.diagnostics
-                    .poll(world, clock, start, run.timeline.config.duration_ms * 1000, &run.writer);
+                run.diagnostics.poll(
+                    objects,
+                    &super::objects::Scene {
+                        world: Some(world),
+                        props: &[],
+                    },
+                    clock,
+                    start,
+                    run.timeline.config.duration_ms * 1000,
+                    &run.writer,
+                );
             }
             let due = run.timeline.due(elapsed);
             if run.timeline.phase == Phase::Stopped {

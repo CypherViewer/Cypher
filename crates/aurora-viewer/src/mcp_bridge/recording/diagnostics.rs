@@ -1,6 +1,6 @@
 //! Opt-in, typed script-reported observations from the bounded owner-only feed.
 use super::*;
-use crate::mcp_bridge::{objects::diagnostic_owner, script_feed};
+use crate::mcp_bridge::{objects::Scene, script_feed};
 use folderstorm_mcp_bridge::recording::{MAX_SCRIPT_DIAGNOSTICS, ScriptDiagnosticEvent};
 
 #[derive(Default)]
@@ -21,7 +21,7 @@ pub(super) struct Trace {
 }
 
 impl Trace {
-    pub(super) fn new(config: &Config, cx: &Ctx) -> Result<Self, ToolError> {
+    pub(super) fn new(config: &Config, cx: &Ctx, objects: &Objects) -> Result<Self, ToolError> {
         let sources = config
             .script_diagnostics
             .iter()
@@ -34,7 +34,7 @@ impl Trace {
             sources,
             ..Self::default()
         };
-        trace.authorize(cx)?;
+        trace.authorize(cx, objects)?;
         Ok(trace)
     }
 
@@ -42,14 +42,10 @@ impl Trace {
         !self.sources.is_empty()
     }
 
-    pub(super) fn authorize(&self, cx: &Ctx) -> Result<(), ToolError> {
+    pub(super) fn authorize(&self, cx: &Ctx, objects: &Objects) -> Result<(), ToolError> {
         if self.enabled() {
-            let world = cx
-                .objects
-                .world
-                .ok_or_else(|| err(ErrorCode::NotReady, "script diagnostics require loaded owned objects"))?;
             for &source in &self.sources {
-                diagnostic_owner(world, source)?;
+                objects.diagnostic_owner(&cx.objects, source)?;
             }
         }
         Ok(())
@@ -62,7 +58,7 @@ impl Trace {
         Ok(())
     }
 
-    pub(super) fn poll(&mut self, world: &World, clock: &ClockAnchor, start: u64, duration_us: u64, writer: &Writer) {
+    pub(super) fn poll(&mut self, objects: &Objects, scene: &Scene, clock: &ClockAnchor, start: u64, duration_us: u64, writer: &Writer) {
         let Some((epoch, from)) = self.cursor.as_ref() else { return };
         let Some((current_epoch, next)) = script_feed::mark() else {
             self.feed_unavailable = true;
@@ -81,7 +77,7 @@ impl Trace {
             .sources
             .iter()
             .copied()
-            .filter(|source| diagnostic_owner(world, *source).is_ok())
+            .filter(|source| objects.diagnostic_owner(scene, *source).is_ok())
             .collect();
         self.unauthorized_sources = self
             .unauthorized_sources
