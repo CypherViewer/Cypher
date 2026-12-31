@@ -754,11 +754,15 @@ fn sample(
                 || path == "transform.global_position"
                 || path.starts_with("bounds.region_")
                 || path.starts_with("environment.")
-                || path == "spatial.terrain_probes"
+                || matches!(path.as_str(), "spatial.terrain_probes" | "spatial.minimum_terrain_clearance")
         })
         .then(|| crate::build::replace::region_transform(world, target.idx))
         .flatten()
         .filter(|(position, rotation)| position.is_finite() && rotation.is_finite());
+    let terrain = fields
+        .iter()
+        .any(|path| matches!(path.as_str(), "spatial.terrain_probes" | "spatial.minimum_terrain_clearance"))
+        .then(|| super::terrain_probes::sample(world, target, region_pose));
     let predicted = fields
         .iter()
         .any(|p| p.starts_with("motion.predicted_") || p == "motion.prediction_offset")
@@ -881,7 +885,13 @@ fn sample(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
                 ),
-                Some(_) if path == "spatial.terrain_probes" => super::terrain_probes::sample(world, target, region_pose),
+                Some(_) if path == "spatial.terrain_probes" => {
+                    terrain.clone().unwrap_or_else(|| Observation::unavailable(Availability::Unknown))
+                }
+                Some(_) if path == "spatial.minimum_terrain_clearance" => terrain.as_ref().map_or_else(
+                    || Observation::unavailable(Availability::Unknown),
+                    super::terrain_probes::minimum_clearance,
+                ),
                 Some(_) if path == "spatial.configured_probes" => Observation::unavailable(Availability::Unsupported),
                 Some(spec) if path.starts_with("environment.") => {
                     environment_observation(world, o.key.region, region_pose.map(|pose| pose.0), spec, moment.now)

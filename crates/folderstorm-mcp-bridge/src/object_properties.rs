@@ -1743,6 +1743,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Four local scale-box bottom corners and bottom center. Vertical clearance to actually received bilinear terrain, with world positions, normals, slope, and missing-sample status. Not a collision proxy."
     ),
     field!(
+        "spatial.minimum_terrain_clearance",
+        Number,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Minimum signed vertical clearance of all five terrain scale-box probes; unknown if any probe is unresolved. Diagnostic geometry, not a solver contact."
+    ),
+    field!(
         "face.color",
         Rgba,
         "0..1",

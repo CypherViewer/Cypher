@@ -310,3 +310,10 @@ RenderMaterials transaction limit; split larger sets into explicit selections.
 The result waits for received texture entries and material definitions with
 matching wire values. Missing cached definitions remain unavailable, including
 when sampling historical fields.
+
+
+`spatial.minimum_terrain_clearance` is a calculated, read-only numeric field
+in metres derived from all five terrain scale-box probes. It is available
+for inspection, recording, numerical summaries and triggers, with the same
+location restrictions as `spatial.terrain_probes`. Any missing probe makes
+the minimum unknown.
