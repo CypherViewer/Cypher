@@ -1815,9 +1815,18 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(last["phase"], "stopped");
     assert_eq!(last["stop_reason"], "duration_complete");
     assert_eq!(last["tracks"]["fast"]["due"], 60);
+    assert_eq!(last["track_rates"]["fast"]["requested_max_hz"], 2.0);
+    assert!(last["track_rates"]["fast"]["committed_hz"].as_f64().expect("actual rate") > 0.0);
+
     assert_eq!(last["tracks"]["slow"]["due"], 49);
     assert_eq!(last["storage"]["finalized"], true);
     assert_eq!(last["storage"]["markers_written"], 2);
+    assert!(last["sampling_work"]["due_frames"].as_u64().expect("measured frames") > 0);
+    assert!(last["tracks"]["fast"]["sampling_attempts"].as_u64().expect("attempts") > 0);
+    assert!(
+        last["storage"]["peak_queue_depth"].as_u64().expect("queue peak") <= folderstorm_mcp_bridge::recording_store::QUEUE_CAPACITY as u64
+    );
+
     let (events, answer) = call(
         recording::EVENTS,
         json!({"viewer_session":session,"recording_id":recording_id,
@@ -2096,6 +2105,7 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
         object_id: the_box().to_string(),
         fields: [
             "timing.update_kind",
+            "timing.update_serial",
             "timing.update_age",
             "timing.queue_delay",
             "timing.arrival_interval",
@@ -2116,6 +2126,7 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
     };
     let fresh = sample(&mut desk, &world, now);
     assert_eq!(fresh.fields["timing.update_kind"].value, Some(json!("terse")));
+    assert_eq!(fresh.fields["timing.update_serial"].value, Some(json!(2)));
     assert_eq!(fresh.fields["timing.update_age"].value, Some(json!(0.2)));
     assert_eq!(fresh.fields["timing.queue_delay"].value, Some(json!(0.15)));
     assert_eq!(fresh.fields["timing.arrival_interval"].value, Some(json!(0.6)));

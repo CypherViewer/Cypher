@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,12 @@ pub struct WriterStatus {
     pub samples_by_track: BTreeMap<String, u64>,
     pub bytes_written: u64,
     pub queue_depth: usize,
+    #[serde(default)]
+    pub peak_queue_depth: usize,
+    #[serde(default)]
+    pub total_enqueue_to_index_us: u64,
+    #[serde(default)]
+    pub peak_enqueue_to_index_us: u64,
     pub finalized: bool,
     pub error: Option<String>,
 }
@@ -76,11 +83,17 @@ pub enum Enqueue {
 struct Shared {
     status: Mutex<WriterStatus>,
     queued: AtomicUsize,
+    peak_queued: AtomicUsize,
     terminal: Mutex<Option<Terminal>>,
 }
 
+struct QueuedEvent {
+    event: JournalEvent,
+    enqueued: Instant,
+}
+
 pub struct Writer {
-    sender: Option<SyncSender<JournalEvent>>,
+    sender: Option<SyncSender<QueuedEvent>>,
     shared: Arc<Shared>,
 }
 
@@ -121,6 +134,7 @@ impl Writer {
         let shared = Arc::new(Shared {
             status: Mutex::new(WriterStatus::default()),
             queued: AtomicUsize::new(0),
+            peak_queued: AtomicUsize::new(0),
             terminal: Mutex::new(None),
         });
         let worker = Arc::clone(&shared);
@@ -144,9 +158,15 @@ impl Writer {
 
     pub fn enqueue(&self, event: JournalEvent) -> Enqueue {
         let Some(sender) = &self.sender else { return Enqueue::Closed };
-        self.shared.queued.fetch_add(1, Ordering::Relaxed);
-        match sender.try_send(event) {
-            Ok(()) => Enqueue::Queued,
+        let depth = self.shared.queued.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        match sender.try_send(QueuedEvent {
+            event,
+            enqueued: Instant::now(),
+        }) {
+            Ok(()) => {
+                self.shared.peak_queued.fetch_max(depth.min(QUEUE_CAPACITY), Ordering::Relaxed);
+                Enqueue::Queued
+            }
             Err(TrySendError::Full(_)) => {
                 decrement_queue(&self.shared);
                 Enqueue::Full
@@ -170,6 +190,7 @@ impl Writer {
                 ..WriterStatus::default()
             });
         out.queue_depth = self.shared.queued.load(Ordering::Relaxed).min(QUEUE_CAPACITY);
+        out.peak_queue_depth = self.shared.peak_queued.load(Ordering::Relaxed);
         out
     }
 
@@ -200,7 +221,7 @@ fn json_file(path: &Path, value: &impl Serialize) -> io::Result<()> {
 fn write_journal(
     root: &Path,
     manifest: &Manifest,
-    receiver: mpsc::Receiver<JournalEvent>,
+    receiver: mpsc::Receiver<QueuedEvent>,
     shared: &Shared,
     journal_budget: u64,
 ) -> io::Result<()> {
@@ -215,7 +236,7 @@ fn write_journal(
     }
     let mut offset = 0_u64;
     let mut total = 0_u64;
-    for event in receiver {
+    for QueuedEvent { event, enqueued } in receiver {
         decrement_queue(shared);
         let mut data = serde_json::to_vec(&event).map_err(io::Error::other)?;
         data.push(b'\n');
@@ -253,6 +274,9 @@ fn write_journal(
         offset = offset.saturating_add(length);
         if let Ok(mut state) = shared.status.lock() {
             state.events_written += 1;
+            let latency = u64::try_from(enqueued.elapsed().as_micros()).unwrap_or(u64::MAX);
+            state.total_enqueue_to_index_us = state.total_enqueue_to_index_us.saturating_add(latency);
+            state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
             state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
             state.samples_written += u64::from(sequence.is_some());
             if let Some(track) = entry.track_id {
@@ -585,6 +609,10 @@ mod tests {
         assert!(a.status().finalized && a.status().error.is_none());
         assert_eq!(a.status().samples_written, 2);
         assert_eq!(a.status().markers_written, 1);
+        let status = a.status();
+        assert!((1..=QUEUE_CAPACITY).contains(&status.peak_queue_depth));
+        assert!(status.total_enqueue_to_index_us >= status.peak_enqueue_to_index_us);
+
         let journal = fs::read(root.path().join("rec-abcd/journal.jsonl")).expect("journal");
         let index = fs::read_to_string(root.path().join("rec-abcd/index.jsonl")).expect("index");
         for line in index.lines() {

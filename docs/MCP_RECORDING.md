@@ -170,3 +170,39 @@ refuse a pending recording query. Committed samples and marker annotations
 are retained and the writer finalizes in the background. The current login,
 MCP access settings, stopped recording IDs and retrieval/delete functions
 remain available through the same connection.
+
+## Recorder work budgets and counters
+
+The frame thread attempts at most eight samples and stops starting further
+observations once its recorder sampling window reaches a provisional
+2,000 microseconds. It always allows the first due observation; a single
+observation cannot be preempted by this soft limit. Recording sessions and
+simultaneously due tracks rotate priority. Status distinguishes sample-slot
+drops, CPU-budget drops, writer-queue drops and missed scheduled intervals.
+The journal continues to preserve bounded samples instead of inventing
+observations for missed deadlines.
+
+`recording_status.track_rates` reports requested maximum, attempted, queued and committed Hz over the observed recording duration. On-change cadence is a ceiling. A zero elapsed duration has unavailable rates.
+`recording_status.tracks` reports snapshot work and peak extraction time,
+scheduled lateness and attempted samples. `sampling_work` reports actual
+due-frame recorder-loop time per recording. Storage reports peak queue
+occupancy and enqueue-to-index-write total/peak latency, which measures
+local writer delay rather than final disk synchronization. These are
+viewer-side monotonic durations, not simulator clock or GPU measurements.
+
+`timing.update_serial` increases for accepted network-stamped full/terse
+object reports, independently of sampling. A track distinguishes observed
+distinct report images, repeated observations and observations without a
+network stamp. Its received-reports-between-samples counter uses serial
+changes only for the same region/local object identity with a known prior
+stamp. It does not claim that all intermediate report values were captured.
+
+For overhead measurements use the exact same isolated demo build, window
+size, graphics preset, FPS limit and scene. Capture at least a 30-second
+baseline with recording idle and another equivalent interval with a known
+motion-only track configuration. Use Cypher's existing `AURORA_PROFILE=1`
+logging and save the recording status counters, actual settings, hardware
+and repeated run timings. Repeat with more tracks and compare achieved
+rates, missed intervals, work duration, queue peaks and frame timing.
+Camera/encoder overhead, GPU-specific timing, process memory and adaptive
+image degradation remain future work in #59/#65.

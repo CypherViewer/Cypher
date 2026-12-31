@@ -147,12 +147,33 @@ pub enum Phase {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TrackStats {
     pub due: u64,
     pub missed: u64,
     pub queued: u64,
     pub dropped: u64,
     pub unchanged: u64,
+    pub slot_drops: u64,
+    pub cpu_budget_drops: u64,
+    pub queue_drops: u64,
+    pub total_lateness_us: u64,
+    pub peak_lateness_us: u64,
+    pub sampling_attempts: u64,
+    pub snapshot_work_us: u64,
+    pub peak_snapshot_us: u64,
+    pub distinct_report_observations: u64,
+    pub repeated_report_observations: u64,
+    pub unavailable_report_observations: u64,
+    pub received_reports_between_samples: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetworkReportStamp {
+    pub region_handle: u64,
+    pub local_id: u32,
+    pub serial: u64,
+    pub received: std::time::Instant,
 }
 
 #[derive(Clone, Debug)]
@@ -160,6 +181,7 @@ struct Clock {
     period_us: u64,
     next_us: u64,
     stats: TrackStats,
+    last_report: Option<NetworkReportStamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +206,7 @@ pub struct Timeline {
     pub stop_reason: Option<String>,
     sequence: u64,
     clocks: Vec<Clock>,
+    round_robin: usize,
 }
 
 impl Timeline {
@@ -197,6 +220,7 @@ impl Timeline {
                     period_us: track.cadence.interval_us()?,
                     next_us: 0,
                     stats: TrackStats::default(),
+                    last_report: None,
                 })
             })
             .collect::<Result<_, &'static str>>()?;
@@ -209,6 +233,7 @@ impl Timeline {
             stop_reason: None,
             sequence: 0,
             clocks,
+            round_robin: 0,
         })
     }
 
@@ -284,7 +309,12 @@ impl Timeline {
             return Vec::new();
         }
         let mut due = Vec::new();
-        for (track, clock) in self.config.tracks.iter().zip(&mut self.clocks) {
+        // Rotate priority across tracks when several deadlines align.
+        let count = self.clocks.len();
+        for offset in 0..count {
+            let index = (self.round_robin + offset) % count;
+            let track = &self.config.tracks[index];
+            let clock = &mut self.clocks[index];
             if now_us < clock.next_us {
                 continue;
             }
@@ -293,6 +323,9 @@ impl Timeline {
             clock.next_us = scheduled.saturating_add(clock.period_us);
             clock.stats.due = clock.stats.due.saturating_add(1);
             clock.stats.missed = clock.stats.missed.saturating_add(missed);
+            let lateness = now_us.saturating_sub(scheduled);
+            clock.stats.total_lateness_us = clock.stats.total_lateness_us.saturating_add(lateness);
+            clock.stats.peak_lateness_us = clock.stats.peak_lateness_us.max(lateness);
             self.sequence = self.sequence.saturating_add(1);
             due.push(Due {
                 track_id: track.track_id.clone(),
@@ -302,6 +335,9 @@ impl Timeline {
                 scheduled_us: scheduled - start,
                 missed_intervals: missed,
             });
+        }
+        if !due.is_empty() {
+            self.round_robin = (self.round_robin + 1) % count;
         }
         due
     }
@@ -325,10 +361,56 @@ impl Timeline {
             let count = match result {
                 SampleResult::Queued => &mut stats.queued,
                 SampleResult::Dropped => &mut stats.dropped,
+                SampleResult::SlotDropped => {
+                    stats.slot_drops = stats.slot_drops.saturating_add(1);
+                    &mut stats.dropped
+                }
+                SampleResult::CpuBudgetDropped => {
+                    stats.cpu_budget_drops = stats.cpu_budget_drops.saturating_add(1);
+                    &mut stats.dropped
+                }
+                SampleResult::QueueDropped => {
+                    stats.queue_drops = stats.queue_drops.saturating_add(1);
+                    &mut stats.dropped
+                }
                 SampleResult::Unchanged => &mut stats.unchanged,
             };
             *count = count.saturating_add(1);
         }
+    }
+
+    /// Count observed network updates independently of sampling cadence.
+    pub fn record_observation(&mut self, track: &str, stamp: Option<NetworkReportStamp>, snapshot_us: u64) {
+        let Some(index) = self.config.tracks.iter().position(|entry| entry.track_id == track) else {
+            return;
+        };
+        let clock = &mut self.clocks[index];
+        let stats = &mut clock.stats;
+        stats.sampling_attempts = stats.sampling_attempts.saturating_add(1);
+        stats.snapshot_work_us = stats.snapshot_work_us.saturating_add(snapshot_us);
+        stats.peak_snapshot_us = stats.peak_snapshot_us.max(snapshot_us);
+        match stamp {
+            None => stats.unavailable_report_observations = stats.unavailable_report_observations.saturating_add(1),
+            Some(current) => {
+                let previous = clock.last_report.filter(|previous| {
+                    previous.region_handle == current.region_handle
+                        && previous.local_id == current.local_id
+                        && previous.serial <= current.serial
+                        && previous.received <= current.received
+                });
+                if previous == Some(current) {
+                    stats.repeated_report_observations = stats.repeated_report_observations.saturating_add(1);
+                } else {
+                    stats.distinct_report_observations = stats.distinct_report_observations.saturating_add(1);
+                    if let Some(previous) = previous {
+                        stats.received_reports_between_samples = stats
+                            .received_reports_between_samples
+                            .saturating_add(current.serial - previous.serial);
+                    }
+                }
+            }
+        }
+        clock.last_report = stamp;
     }
 }
 
@@ -336,6 +418,9 @@ impl Timeline {
 pub enum SampleResult {
     Queued,
     Dropped,
+    SlotDropped,
+    CpuBudgetDropped,
+    QueueDropped,
     Unchanged,
 }
 
@@ -465,6 +550,48 @@ mod tests {
         delayed.start(0).expect("start");
         assert_eq!(delayed.due(550_000).len(), 1);
         assert_eq!(delayed.stats()["a"].missed, 5);
+    }
+
+    #[test]
+    fn repeated_high_rate_samples_do_not_inflate_network_reports_and_drops_are_distinct() {
+        let mut recorder = Timeline::new(Config {
+            tracks: vec![track("a", Cadence::Hz { hz: 20 }), track("b", Cadence::Hz { hz: 20 })],
+            duration_ms: 2000,
+            start_delay_ms: 0,
+        })
+        .expect("config");
+        recorder.start(0).expect("start");
+        let receipt = std::time::Instant::now();
+        for i in 0..20 {
+            let due = recorder.due(i * 50_000);
+            assert_eq!(due[0].track_id, if i % 2 == 0 { "a" } else { "b" });
+            assert!(due[0].sequence < due[1].sequence);
+            let serial = if i < 10 { 7 } else { 10 };
+            recorder.record_observation(
+                "a",
+                Some(NetworkReportStamp {
+                    region_handle: 1,
+                    local_id: 7,
+                    serial,
+                    received: receipt + std::time::Duration::from_millis(if i < 10 { 0 } else { 500 }),
+                }),
+                12,
+            );
+            recorder.record_result("a", SampleResult::Queued);
+        }
+        recorder.record_result("b", SampleResult::SlotDropped);
+        recorder.record_result("b", SampleResult::CpuBudgetDropped);
+        recorder.record_result("b", SampleResult::QueueDropped);
+        let stats = recorder.stats();
+        assert_eq!(stats["a"].sampling_attempts, 20);
+        assert_eq!(stats["a"].distinct_report_observations, 2);
+        assert_eq!(stats["a"].repeated_report_observations, 18);
+        assert_eq!(stats["a"].received_reports_between_samples, 3);
+        assert_eq!(stats["a"].snapshot_work_us, 240);
+        assert_eq!(stats["b"].dropped, 3);
+        assert_eq!(stats["b"].slot_drops, 1);
+        assert_eq!(stats["b"].cpu_budget_drops, 1);
+        assert_eq!(stats["b"].queue_drops, 1);
     }
 
     #[test]

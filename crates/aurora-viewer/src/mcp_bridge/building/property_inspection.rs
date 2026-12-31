@@ -436,10 +436,11 @@ fn timing_observation(world: &World, object: &crate::world::objects::Object, spe
     use aurora_net::estate::sim_stat;
     let unknown = || Observation::unavailable(Availability::Unknown);
     let value = match spec.path {
-        "timing.update_kind" | "timing.update_age" | "timing.queue_delay" | "timing.arrival_interval" => {
+        "timing.update_kind" | "timing.update_age" | "timing.queue_delay" | "timing.arrival_interval" | "timing.update_serial" => {
             let Some(timing) = object.report_timing else { return unknown() };
             match spec.path {
                 "timing.update_kind" => Some(json!(if timing.full { "full" } else { "terse" })),
+                "timing.update_serial" => Some(json!(timing.serial)),
                 "timing.update_age" => now.checked_duration_since(timing.received).map(|d| json!(d.as_secs_f64())),
                 "timing.queue_delay" => timing
                     .applied

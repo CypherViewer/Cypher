@@ -13,16 +13,61 @@ use folderstorm_mcp_bridge::object_properties::{Availability, Snapshot};
 use folderstorm_mcp_bridge::recording::{self, Cadence, Config, Delta, Payload, Phase, Sample, SampleResult, Timeline};
 use folderstorm_mcp_bridge::recording_store::{self, Enqueue, JournalEvent, Manifest, Terminal, Writer};
 use folderstorm_mcp_bridge::{ErrorCode, ToolError, binding, protocol::recording as tool, receipts};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const MAX_RECORDINGS: usize = 4;
 const MAX_SAMPLES_PER_FRAME: usize = 8;
+const MAX_SAMPLING_US_PER_FRAME: u64 = 2000;
+
+/// Bound the additional sampling work between observations. A single
+/// observation is not preemptible; always give at least one due track a
+/// chance, then shed sampling work when the soft CPU time limit is reached.
+#[derive(Default)]
+struct FrameBudget {
+    used: usize,
+}
+
+impl FrameBudget {
+    fn claim(&mut self, elapsed: Duration) -> Result<(), SampleResult> {
+        if self.used >= MAX_SAMPLES_PER_FRAME {
+            return Err(SampleResult::SlotDropped);
+        }
+        if self.used > 0 && elapsed >= Duration::from_micros(MAX_SAMPLING_US_PER_FRAME) {
+            return Err(SampleResult::CpuBudgetDropped);
+        }
+        self.used += 1;
+        Ok(())
+    }
+}
+
+#[derive(Default, Serialize)]
+struct SamplingWork {
+    due_frames: u64,
+    total_us: u64,
+    peak_us: u64,
+}
+
+fn micros(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
+}
+
+fn network_report(world: &World, object_id: &str) -> Option<recording::NetworkReportStamp> {
+    let object = Uuid::parse_str(object_id).ok()?;
+    let object = world.objects.get(world.objects.index_of_uuid(&object)?)?;
+    let timing = object.report_timing?;
+    Some(recording::NetworkReportStamp {
+        region_handle: object.key.region,
+        local_id: object.key.local_id,
+        serial: timing.serial,
+        received: timing.received,
+    })
+}
 const TOMBSTONES: usize = 32;
 
 struct ClockAnchor {
@@ -85,10 +130,38 @@ struct Run {
     deletion: Option<mpsc::Receiver<bool>>,
     delete_failed: bool,
     markers: Vec<markers::SavedMarker>,
+    sampling_work: SamplingWork,
 }
 impl Run {
-    fn answer(&self) -> Value {
-        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":self.timeline.stats(),"storage":self.writer.status(),"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+    fn answer(&self, now_us: u64) -> Value {
+        let stats = self.timeline.stats();
+        let storage = self.writer.status();
+        let duration = self
+            .timeline
+            .started_us
+            .map(|start| self.timeline.stopped_us.unwrap_or(now_us).saturating_sub(start))
+            .filter(|duration| *duration > 0);
+        let rate = |count: u64| duration.map(|us| count as f64 * 1_000_000.0 / us as f64);
+        let rates: BTreeMap<_, _> = self
+            .timeline
+            .config
+            .tracks
+            .iter()
+            .filter_map(|track| {
+                let stat = stats.get(&track.track_id)?;
+                let committed = storage.samples_by_track.get(&track.track_id).copied().unwrap_or_default();
+                Some((
+                    track.track_id.clone(),
+                    json!({
+                        "requested_max_hz":track.cadence.interval_us().ok().map(|period| 1_000_000.0 / period as f64),
+                        "attempted_hz":rate(stat.sampling_attempts),
+                        "queued_hz":rate(stat.queued),
+                        "committed_hz":rate(committed)
+                    }),
+                ))
+            })
+            .collect();
+        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
     }
     fn finish(&mut self, now: u64, why: &str) {
         self.timeline.stop(now, why);
@@ -137,7 +210,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
                 )
             }
             tool::CREATE => {
@@ -154,7 +227,7 @@ impl Recordings {
                             "this recording request id was used for different configuration",
                         ));
                     }
-                    return Ok(prior.answer());
+                    return Ok(prior.answer(elapsed));
                 }
                 if self.deleted.iter().any(|(_, request_id)| request_id == key) {
                     return Err(err(ErrorCode::Conflict, "this recording request was deleted"));
@@ -192,15 +265,18 @@ impl Recordings {
                     deletion: None,
                     delete_failed: false,
                     markers: Vec::new(),
+                    sampling_work: SamplingWork::default(),
                 };
-                let result = run.answer();
+                let result = run.answer(elapsed);
                 self.runs.insert(recording_id, run);
                 Ok(result)
             }
             tool::LIST => {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
-                Ok(json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>() }))
+                Ok(
+                    json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(|run| run.answer(elapsed)).collect::<Vec<_>>() }),
+                )
             }
             tool::MARK => self.mark(args, cx, elapsed),
             tool::EVENTS => self.events(args, cx),
@@ -225,7 +301,7 @@ impl Recordings {
                     run.previous.remove(&request.track_id);
                     run.unavailable.remove(&request.track_id);
                 }
-                Ok(run.answer())
+                Ok(run.answer(elapsed))
             }
             tool::START | tool::STATUS | tool::STOP | tool::DELETE => {
                 let request: RecordingArgs = decode(args)?;
@@ -287,7 +363,7 @@ impl Recordings {
                     }
                     _ => {}
                 }
-                Ok(run.answer())
+                Ok(run.answer(elapsed))
             }
             _ => Err(err(ErrorCode::UnknownTool, "unknown recording tool")),
         }
@@ -302,7 +378,8 @@ impl Recordings {
         let elapsed = clock.elapsed(now);
         let unix = clock.unix(elapsed);
         let mut deleted = Vec::new();
-        let mut budget = MAX_SAMPLES_PER_FRAME;
+        let mut budget = FrameBudget::default();
+        let frame_started = Instant::now();
         // Rotate session priority when all requested rates align on a frame.
         let ids: Vec<_> = self.runs.keys().cloned().collect();
         let offset = self.round_robin % ids.len();
@@ -336,19 +413,27 @@ impl Recordings {
                 run.finish(elapsed, "duration_complete");
                 continue;
             }
+            if due.is_empty() {
+                continue;
+            }
+            let run_started = Instant::now();
             for timing in due {
-                if budget == 0 {
-                    run.timeline.record_result(&timing.track_id, SampleResult::Dropped);
+                if let Err(result) = budget.claim(frame_started.elapsed()) {
+                    run.timeline.record_result(&timing.track_id, result);
                     continue;
                 }
-                budget -= 1;
                 let Some(track) = run.timeline.track(&timing.track_id).cloned() else {
                     continue;
                 };
                 let revision = format!("{}-{}", id, timing.sequence);
                 let mut new_previous = None;
                 let mut unavailable = None;
-                let payload = match Building::recording_snapshot(objects, world, &track, &revision, unix, now) {
+                let sampling_started = Instant::now();
+                let observation = Building::recording_snapshot(objects, world, &track, &revision, unix, now);
+                let snapshot_us = micros(sampling_started.elapsed());
+                let report = observation.is_ok().then(|| network_report(world, &track.object_id)).flatten();
+                run.timeline.record_observation(&timing.track_id, report, snapshot_us);
+                let payload = match observation {
                     Ok(snapshot) => {
                         run.unavailable.remove(&timing.track_id);
                         let before = run.previous.get(&timing.track_id);
@@ -397,10 +482,14 @@ impl Recordings {
                         }
                     }
                     Enqueue::Full | Enqueue::Closed => {
-                        run.timeline.record_result(&track_id, SampleResult::Dropped);
+                        run.timeline.record_result(&track_id, SampleResult::QueueDropped);
                     }
                 }
             }
+            let work_us = micros(run_started.elapsed());
+            run.sampling_work.due_frames = run.sampling_work.due_frames.saturating_add(1);
+            run.sampling_work.total_us = run.sampling_work.total_us.saturating_add(work_us);
+            run.sampling_work.peak_us = run.sampling_work.peak_us.max(work_us);
         }
         for id in deleted {
             if let Some(run) = self.runs.remove(&id) {
@@ -452,5 +541,25 @@ impl Recordings {
             call.answer(Err(err(ErrorCode::SessionChanged, "viewer login changed")));
         }
         *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_budget_sheds_time_or_slots_without_starving_first_observation() {
+        let mut budget = FrameBudget::default();
+        assert_eq!(budget.claim(Duration::from_millis(20)), Ok(()));
+        assert_eq!(
+            budget.claim(Duration::from_micros(MAX_SAMPLING_US_PER_FRAME)),
+            Err(SampleResult::CpuBudgetDropped)
+        );
+        let mut budget = FrameBudget::default();
+        for _ in 0..MAX_SAMPLES_PER_FRAME {
+            assert_eq!(budget.claim(Duration::ZERO), Ok(()));
+        }
+        assert_eq!(budget.claim(Duration::ZERO), Err(SampleResult::SlotDropped));
     }
 }

@@ -173,6 +173,7 @@ pub struct Object {
     motion_time: f64,
     /// Timing of the latest network-stamped object report.
     pub(crate) report_timing: Option<ReportTiming>,
+    network_report_serial: u64,
     /// Client-side turn accumulated before the last motion report. The
     /// simulator's base angle remains in `rotation` for edits and reports.
     angular_rotation: Quat,
@@ -362,6 +363,7 @@ impl Object {
             foot_plane: u.foot_plane,
             motion_time: f64::NAN,
             report_timing: None,
+            network_report_serial: 0,
             angular_rotation: Quat::IDENTITY,
             correction: None,
             scale_correction: None,
@@ -616,7 +618,11 @@ impl Object {
     }
 
     fn note_report_timing(&mut self, received: Option<Instant>, applied: Instant, full: bool) {
+        if received.is_some() {
+            self.network_report_serial = self.network_report_serial.wrapping_add(1);
+        }
         self.report_timing = received.map(|received| ReportTiming {
+            serial: self.network_report_serial,
             received,
             applied,
             full,
@@ -841,6 +847,7 @@ impl Object {
 /// Network arrival and frame application are separate local clock observations.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReportTiming {
+    pub serial: u64,
     pub received: Instant,
     pub applied: Instant,
     pub full: bool,

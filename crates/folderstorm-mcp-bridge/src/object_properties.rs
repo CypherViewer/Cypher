@@ -581,6 +581,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Age since the last report on the object's region simulation clock; not network or wall latency."
     ),
     field!(
+        "timing.update_serial",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Local per-object counter of network-stamped full and terse reports; does not count sampling ticks."
+    ),
+    field!(
         "timing.update_kind",
         Text,
         "",
