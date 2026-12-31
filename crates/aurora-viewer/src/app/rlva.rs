@@ -358,7 +358,7 @@ impl App {
         // RlvUIEnabler::onToggleMovement: clearTempRun tells the simulator,
         // which would otherwise keep running with nothing left to stop it.
         let temprun = self.world.rlva.has("temprun");
-        let ended = temprun && self.temp_run.take().is_some();
+        let ended = temprun && (self.temp_run.take().is_some() || self.host_running);
         let changed = temprun != std::mem::replace(&mut self.rlva_temprun, temprun);
         if temprun_resync(ended, changed, self.autopilot.as_ref().is_some_and(|a| a.run)) {
             self.send(NetCommand::SetAlwaysRun(self.walk_run()));

@@ -9,6 +9,14 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+/* Keep Land and the fallback Fly button if the native strip fails. */
+#window-move:has(#panel-move canvas[data-keyboard] + div[hidden]) .takeoff {
+  display: none;
+}
+#window-move #panel-move {
+  height: 32px;
+  flex: 0 0 32px;
+}
 .nativePanel > canvas {
   display: block;
   outline: none;

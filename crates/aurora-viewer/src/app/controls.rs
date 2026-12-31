@@ -25,21 +25,14 @@ use crate::ui::controls::{ControlAction, FreeView, View};
 use aurora_net::{NetCommand, control};
 
 impl App {
-    pub(super) fn controls_window(&mut self, ctx: &egui::Context, p: &Palette) {
-        let build = build_state(&self.build);
-        if object_view_ends(self.object_view_build, build) {
-            self.object_view = false;
-        }
-        self.object_view_build = build;
-        self.joystick_status(ctx, p);
-        self.controls_demo();
+    pub(super) fn controls_view<'a>(&self, settings: &'a crate::settings::Settings) -> View<'a> {
         let flight = self.snapshots.ui.free;
-        let view = View {
+        View {
             zoom: self.camera.zoom_fraction(),
             roll: self.camera.roll,
-            preset: self.settings.camera.preset,
-            shots: &self.settings.camera_shots,
-            views: &self.settings.camera_views,
+            preset: settings.camera.preset,
+            shots: &settings.camera_shots,
+            views: &settings.camera_views,
             flying: self.world.agent.flying,
             always_run: self.always_run,
             seated: self.world.agent.seated,
@@ -52,12 +45,23 @@ impl App {
                 .rlva_allows_command(&NetCommand::OneShotControl(control::STAND_UP), uuid::Uuid::nil()),
             mouselook: self.camera.mouselook(),
             object_view: self.object_view,
-            keys: &self.settings.keybinds,
+            keys: &settings.keybinds,
             free: self.camera.free().map(|_| FreeView {
                 speed: flight.speed,
                 no_collisions: flight.no_collisions,
             }),
-        };
+        }
+    }
+
+    pub(super) fn controls_window(&mut self, ctx: &egui::Context, p: &Palette) {
+        let build = build_state(&self.build);
+        if object_view_ends(self.object_view_build, build) {
+            self.object_view = false;
+        }
+        self.object_view_build = build;
+        self.joystick_status(ctx, p);
+        self.controls_demo();
+        let view = self.controls_view(&self.settings);
         let saved = crate::ui::controls::Compact {
             camera: self.settings.compact_controls,
             movement: self.settings.compact_movement_controls,
@@ -123,7 +127,7 @@ impl App {
         );
     }
 
-    fn control_action(&mut self, action: ControlAction) {
+    pub(super) fn control_action(&mut self, action: ControlAction) {
         if self.world.rlva.camera_preset_locked(uuid::Uuid::nil())
             && matches!(
                 action,

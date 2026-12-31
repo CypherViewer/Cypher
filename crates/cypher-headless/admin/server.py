@@ -575,6 +575,8 @@ class Fleet:
                     "filter",
                     "enabled",
                     "input",
+                    "tap",
+                    "shifted",
                     "changes",
                     "preset",
                 ):

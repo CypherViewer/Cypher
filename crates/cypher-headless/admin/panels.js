@@ -319,6 +319,7 @@ function createNativePanels(command, open, close) {
     open("follow");
   });
   const controls = {
+    move: [280, 32],
     nativeInventory: [340, 280],
     nativePreferences: [720, 460],
     cameraPosition: [330, 216],

@@ -24,6 +24,50 @@ struct Frame {
     tx: mpsc::SyncSender<([[f32; 3]; 4], Vec<u8>)>,
 }
 
+#[derive(Clone, Copy)]
+struct Movement {
+    axes: [i8; 4],
+    expires: Instant,
+    shifted: bool,
+    // Direction and browser press interval. Keep it only on continuous
+    // renewals of that direction, never across a Stop or lease expiry.
+    tap: Option<(usize, i8, f64)>,
+}
+
+impl Movement {
+    fn renew(previous: Option<Self>, axes: [i8; 4], args: &Value, now: Instant) -> Self {
+        let shifted = args["shifted"] == true;
+        let held = |&(axis, sign, _): &(usize, i8, f64)| axes[axis] == sign;
+        let prior = previous.filter(|p| p.expires > now).and_then(|p| p.tap).filter(held);
+        let tap = &args["tap"];
+        let edge = tap[1].as_f64().filter(|ms| *ms >= 0.).and_then(|ms| match tap[0].as_str()? {
+            "forward" => Some((0, 1, ms)),
+            "back" => Some((0, -1, ms)),
+            "left" => Some((if shifted { 1 } else { 3 }, 1, ms)),
+            "right" => Some((if shifted { 1 } else { 3 }, -1, ms)),
+            _ => None,
+        });
+        Self {
+            axes,
+            expires: now + Duration::from_millis(650),
+            shifted,
+            tap: prior.or(edge.filter(held)),
+        }
+    }
+
+    fn resolve(&mut self, arrows_strafe: bool, steering: bool, allowed: bool, interval: Duration) -> ([i8; 4], bool) {
+        let mut axes = self.axes;
+        let strafe = steering || self.shifted != arrows_strafe;
+        if self.shifted && !strafe || !self.shifted && strafe && axes[3] != 0 {
+            axes.swap(1, 3);
+        }
+        self.tap = self
+            .tap
+            .filter(|&(axis, _, ms)| allowed && (axis == 0 || strafe) && ms < interval.as_secs_f64() * 1000.);
+        (axes, self.tap.is_some())
+    }
+}
+
 pub struct Hosted {
     _guard: fs::File,
     worker: Worker,
@@ -37,7 +81,7 @@ pub struct Hosted {
     interactive: bool,
     // Forward/back, strafe, vertical, and left/right keys. The viewer
     // interprets these like its own key levels before updating its camera.
-    movement: Option<([i8; 4], Instant)>,
+    movement: Option<Movement>,
 }
 
 impl Hosted {
@@ -283,7 +327,7 @@ impl Hosted {
         if axes.iter().any(|v| !(-1..=1).contains(v)) {
             return Err("invalid movement");
         }
-        self.movement = None;
+        let previous = self.movement.take();
         if axes == [0; 4] {
             return Ok(json!({"moving":false}));
         }
@@ -292,12 +336,24 @@ impl Hosted {
         }
         self.worker.take_keyboard();
         self.interactive = true;
-        self.movement = Some((axes, Instant::now() + Duration::from_millis(650)));
+        self.movement = Some(Movement::renew(previous, axes, args, Instant::now()));
         Ok(json!({"moving":true}))
     }
     pub fn motion(&self) -> Option<[i8; 4]> {
-        let (axes, expires) = self.movement?;
-        (Instant::now() < expires && self.worker.ready() && self.worker.allow_keys(axes)).then_some(axes)
+        let movement = self.movement?;
+        (Instant::now() < movement.expires && self.worker.ready() && self.worker.allow_keys(movement.axes)).then_some(movement.axes)
+    }
+    pub fn movement_input(&mut self, arrows_strafe: bool, steering: bool, allowed: bool, interval: Duration) -> ([i8; 4], bool) {
+        if self.motion().is_some()
+            && let Some(movement) = &mut self.movement
+        {
+            let input = movement.resolve(arrows_strafe, steering, allowed, interval);
+            if self.worker.allow_keys(input.0) {
+                return input;
+            }
+        }
+        self.movement = None;
+        ([0; 4], false)
     }
     pub fn moving(&self) -> bool {
         self.worker.moving() || self.motion().is_some()
@@ -354,6 +410,59 @@ impl Hosted {
             && rgba.len() == w as usize * h as usize * 4
         {
             let _ = f.tx.try_send((camera, rgba));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOW: Duration = Duration::from_millis(250);
+
+    #[test]
+    fn hosted_run_requires_a_matching_press_inside_the_window() {
+        for (tap, expected) in [
+            (json!(null), false),
+            (json!(["back", 120]), false),
+            (json!(["forward", -1]), false),
+            (json!(["forward", 249.9]), true),
+            (json!(["forward", 250]), false),
+        ] {
+            let mut m = Movement::renew(None, [1, 0, 0, 0], &json!({"tap":tap}), Instant::now());
+            assert_eq!(m.resolve(false, false, true, WINDOW).1, expected);
+        }
+    }
+
+    #[test]
+    fn hosted_run_follows_only_the_original_lease_and_direction() {
+        let now = Instant::now();
+        let start = Movement::renew(None, [-1, 0, 0, 0], &json!({"tap":["back", 90]}), now);
+        let renew = |m, axes, ms| Movement::renew(Some(m), axes, &Value::Null, now + Duration::from_millis(ms));
+        let mut held = renew(start, [-1, 0, 1, 1], 400);
+        assert!(held.resolve(false, false, true, WINDOW).1);
+        assert!(renew(held, [0, 0, 1, 1], 410).tap.is_none());
+        assert!(renew(start, start.axes, 650).tap.is_none());
+        assert!(!held.resolve(false, false, false, WINDOW).1);
+        assert!(!held.resolve(false, false, true, WINDOW).1);
+    }
+
+    #[test]
+    fn hosted_run_strafes_but_never_runs_on_a_turn() {
+        for shifted in [false, true] {
+            for arrows in [false, true] {
+                for steering in [false, true] {
+                    let args = json!({"tap":["right", 100], "shifted":shifted});
+                    let turn = [0, 0, 0, -1];
+                    let slide = [0, -1, 0, 0];
+                    let mut m = Movement::renew(None, if shifted { slide } else { turn }, &args, Instant::now());
+                    let strafe = steering || shifted != arrows;
+                    assert_eq!(
+                        m.resolve(arrows, steering, true, WINDOW),
+                        (if strafe { slide } else { turn }, strafe)
+                    );
+                }
+            }
         }
     }
 }

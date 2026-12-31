@@ -63,6 +63,7 @@ struct Window {
 
 fn identity(tool: &str) -> Result<&'static str> {
     match tool {
+        "move" => Ok("move"),
         "nativeInventory" => Ok("nativeInventory"),
         "nativePreferences" => Ok(ui::options::WINDOW),
         "cameraPosition" => Ok(ui::camera_position::WINDOW),
@@ -100,10 +101,11 @@ fn number(v: &Value, limit: f32) -> Result<f32> {
     v.as_f64().map(|n| n as f32).filter(|n| n.abs() <= limit).ok_or(INVALID)
 }
 
-fn input(v: &Value) -> Result<RawInput> {
+fn input(v: &Value, tool: &str) -> Result<RawInput> {
     let w = number(&v["width"], 1800.)?;
     let h = number(&v["height"], 1400.)?;
-    if w < 140. || h < 100. {
+    let min_height = if tool == "move" { 32. } else { 100. };
+    if w < 140. || h < min_height {
         return Err(INVALID);
     }
     let mut raw = RawInput {
@@ -260,7 +262,7 @@ impl App {
             .filter(|k| !k.is_nil())
             .ok_or(INVALID)?;
         let generation = request["generation"].as_u64().ok_or(INVALID)?;
-        let mut raw = input(request)?;
+        let mut raw = input(request, tool)?;
         if name == "follow" && !self.renew_host_follow(&request["lease"]) {
             return Ok(json!({"generation":generation.saturating_add(1),"open":false}));
         }
@@ -344,6 +346,18 @@ impl App {
         }
         let output = ui::icons::tool_icons(&ctx, || {
             ctx.run_pass(raw, |ctx| match name {
+                "move" => {
+                    let view = self.controls_view(&self.settings);
+                    let mut out = ui::controls::Output::default();
+                    ctx.root_ui(|root| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(9, 2)))
+                            .show(root, |ui| ui::controls::modes(ui, &p, &view, &mut out));
+                    });
+                    for action in out.actions {
+                        self.control_action(action);
+                    }
+                }
                 "nativeInventory" => {
                     let state = win.inventory.get_or_insert_with(Default::default);
                     if let Some(token) = state.draw(ctx, self) {
@@ -576,17 +590,20 @@ mod tests {
     use super::*;
     #[test]
     fn rejects_platform_access_and_unknown_panels() {
+        let strip = json!({"width":300,"height":32,"events":[]});
+        assert!(input(&strip, identity("move").unwrap()).is_ok());
+        assert!(input(&strip, "beacons").is_err());
         assert!(identity("login").is_err());
         assert!(identity("beacons").is_ok());
         assert_eq!(identity("nativePreferences"), Ok(ui::options::WINDOW));
         let mut v = json!({"width":400,"height":550,"events":[{"t":"text","value":"x"}]});
-        assert_eq!(input(&v).expect("text").events.len(), 2);
+        assert_eq!(input(&v, "beacons").expect("text").events.len(), 2);
         v["events"] = json!([{"t":"file"}]);
-        assert!(input(&v).is_err());
+        assert!(input(&v, "beacons").is_err());
         v["events"] = json!([{"t":"button","x":0,"y":0,"down":true,"button":9}]);
-        assert!(input(&v).is_err());
+        assert!(input(&v, "beacons").is_err());
         v["events"] = json!([]);
         v["width"] = json!(10_000);
-        assert!(input(&v).is_err());
+        assert!(input(&v, "beacons").is_err());
     }
 }

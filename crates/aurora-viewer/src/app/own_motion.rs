@@ -38,7 +38,7 @@ impl App {
     pub(super) fn running(&self) -> bool {
         run_state(
             self.always_run,
-            self.temp_run.is_some() || self.autopilot.as_ref().is_some_and(|a| a.run),
+            self.temp_run.is_some() || self.host_running || self.autopilot.as_ref().is_some_and(|a| a.run),
             self.world.rlva.has("temprun"),
         )
     }

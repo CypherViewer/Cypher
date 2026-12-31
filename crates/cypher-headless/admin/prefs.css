@@ -1431,7 +1431,7 @@ html.compactCamera #window-camera #cameraTools > :not(#cameraLens, #camRoll) {
   display: none;
 }
 html.compactMove #window-move:not(.maximized) {
-  max-height: calc(41px + 146px * var(--floater-scale, 1));
+  max-height: calc(41px + 178px * var(--floater-scale, 1));
 }
 html.compactMove #window-move #movement > :not(#travelControls) {
   display: none;
