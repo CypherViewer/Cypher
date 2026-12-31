@@ -3103,3 +3103,106 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
     }
     desk.close();
 }
+
+#[test]
+fn surface_face_mask_preserves_unselected_faces_and_unrequested_channels() {
+    let mut world = plaza();
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let before = object_mut(&mut world).te.clone().expect("texture entry");
+    let rev = revision(&mut desk, &world, now);
+    let (change, answer) = call(
+        SURFACE,
+        json!({"object_id":the_box(),"revision":rev,"faces":[0,2],"bump":7,"shininess":3,"planar":true,"client_request_id":"face-mask"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::SetTextures { texture_entry, .. } = &send.command else {
+        panic!("texture entry")
+    };
+    let actual = aurora_prim::te::parse_texture_entry(texture_entry).expect("parsed");
+    let original = aurora_prim::te::parse_texture_entry(&aurora_prim::te::pack_texture_entry(
+        &before,
+        building::face_count(&world, index(&world)),
+    ))
+    .expect("quantized baseline");
+    for face in 0..building::face_count(&world, index(&world)) {
+        let mut expected = original.faces[face];
+        if [0, 2].contains(&face) {
+            expected.bump_shiny_fullbright = (expected.bump_shiny_fullbright & 0x20) | 7 | (3 << 6);
+            expected.media_flags = (expected.media_flags & !0x06) | 0x02;
+        }
+        assert_eq!(actual.faces[face], expected, "face {face}");
+    }
+    object_mut(&mut world).te = Some(Arc::new(actual));
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("mask readback")["done"], true);
+}
+
+#[test]
+fn pbr_override_patch_preserves_other_channels_and_rejects_restricted_texture_items() {
+    use aurora_assets::material::PbrOverride;
+    let mut world = plaza();
+    let now = Instant::now();
+    let private_asset = Uuid::from_u128(0xfeed);
+    let material_asset = Uuid::from_u128(0x1234);
+    let o = object_mut(&mut world);
+    o.extra.render_materials = vec![(0, material_asset), (1, material_asset)];
+    let key = o.key;
+    let mut before = PbrOverride {
+        metallic_factor: Some(0.8),
+        roughness_factor: Some(0.6),
+        ..Default::default()
+    };
+    before.textures[1] = private_asset;
+    world
+        .gltf_overrides
+        .insert(key, Arc::from(vec![(0, before.clone()), (1, before.clone())]));
+    let mut desk = desk_with(allow_all());
+    let rev = revision(&mut desk, &world, now);
+    let initial = read(&mut desk, &world, now).expect("safe PBR read");
+    let safe = &initial["faces"][0]["pbr_override"];
+    assert_eq!(safe["textures"]["normal"], "overridden");
+    assert_eq!(safe["alpha_mode"], Value::Null);
+    assert!(!initial.to_string().contains(&private_asset.to_string()));
+    assert!(!initial.to_string().contains(&material_asset.to_string()));
+    world.inventory.items.get_mut(&TEXTURE).expect("test texture").owner_mask &= !actions::TRANSFER;
+    let args = json!({"object_id":the_box(),"revision":rev,"face":0,"overrides":{"textures":{"normal":TEXTURE}},"client_request_id":"pbr-restricted"});
+    assert_eq!(code(plan(&mut desk, &world, MATERIAL, args, now)), ErrorCode::NotAllowed);
+    let (change, answer) = call(
+        MATERIAL,
+        json!({"object_id":the_box(),"revision":rev,"face":0,"overrides":{"roughness":0.25},"client_request_id":"pbr-channel"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Cap { body, .. } = &send.command else {
+        panic!("native material capability")
+    };
+    let entry = &body.as_array()[0];
+    assert!(entry["asset_id"].is_undef());
+    let mut wanted = before.clone();
+    wanted.roughness_factor = Some(0.25);
+    assert_eq!(entry["gltf_json"].to_string_value(), wanted.to_gltf_json());
+    assert!(answer.try_recv().is_err());
+    world.gltf_overrides.insert(key, Arc::from(vec![(0, wanted), (1, before)]));
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("patch confirmed")["done"], true);
+    let read = read(&mut desk, &world, now).expect("updated override");
+    assert!((read["faces"][0]["pbr_override"]["roughness"].as_f64().expect("roughness") - 0.25).abs() < 1e-6);
+    assert!((read["faces"][1]["pbr_override"]["roughness"].as_f64().expect("untouched roughness") - 0.6).abs() < 1e-6);
+    let rev = read["revision"].clone();
+    let (reset, answer) = call(
+        MATERIAL,
+        json!({"object_id":the_box(),"revision":rev,"face":0,"reset_overrides":true,"client_request_id":"pbr-reset"}),
+    );
+    desk.take(reset, &ctx(&world), now);
+    let send = sent(run(&mut desk, &world, now));
+    let BuildCmd::Cap { body, .. } = send.command else {
+        panic!("reset capability")
+    };
+    assert_eq!(body.as_array()[0]["gltf_json"].to_string_value(), "");
+    let untouched = world.gltf_overrides.get(&key).expect("overrides")[1].clone();
+    world.gltf_overrides.insert(key, Arc::from(vec![untouched]));
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("reset confirmed")["done"], true);
+}

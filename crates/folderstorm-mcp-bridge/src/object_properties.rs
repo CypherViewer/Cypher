@@ -67,6 +67,7 @@ pub enum ValueKind {
     EffectiveRights,
     ActionDecisions,
     ShapeControls,
+    PbrOverride,
     Enum,
 }
 
@@ -853,6 +854,51 @@ pub const FIELDS: &[FieldSpec] = &[
         "Legacy texture-entry flag."
     ),
     field!(
+        "face.bump",
+        Integer,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Stored legacy bump code."
+    ),
+    field!(
+        "face.shininess",
+        Integer,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Stored legacy shininess code."
+    ),
+    field!(
+        "face.planar",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_surface"),
+        "Planar texture mapping."
+    ),
+    field!(
+        "face.media_present",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        None,
+        "Media presence only; no URL."
+    ),
+    field!(
+        "face.legacy_material_present",
+        Bool,
+        "",
+        ViewerState,
+        true,
+        None,
+        "Legacy normal/specular material presence; no asset identity."
+    ),
+    field!(
         "face.uv_scale",
         Vec2,
         "repeats",
@@ -887,6 +933,15 @@ pub const FIELDS: &[FieldSpec] = &[
         true,
         Some("build_object_surface"),
         "Only the existing safe texture-kind classification; no asset UUID."
+    ),
+    field!(
+        "face.pbr_override",
+        PbrOverride,
+        "",
+        ViewerState,
+        true,
+        Some("build_object_material"),
+        "Stored scalar overrides and texture slot state without asset identities. Null scalar means inherited; transforms are relative override values."
     ),
     field!(
         "face.pbr_present",

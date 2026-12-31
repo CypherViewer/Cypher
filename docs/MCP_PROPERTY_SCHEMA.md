@@ -48,7 +48,7 @@ This initial matrix is based on the native Build modules and existing MCP action
 | Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
 | Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | Selective per-link read from GetObjectPhysicsData | Explicit shape and material fields when returned, no mass estimate; #52 guarded writes and remaining diagnostics. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
 | Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
-| Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Texture selection via eligible inventory item; `build_object_material` applies a full-rights material and clears overrides | Safe texture classification and PBR presence only; #53 full face/material/override inspection and edit parity |
+| Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Selected or all faces; legacy bump, shininess, mapping and texture entry fields; PBR asset selection, scalar/texture/transform overrides and reset | Safe texture classification, stored override values, media/material presence; #53 legacy material data and effective base values remain pending |
 | Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools | Contents are a separate snapshot with independent rights; #50 integrates selectors; no protected asset IDs |
 | Native edit history/clipboard, align, grid snapping, transform handles, batch edits (`build/edits.rs`, `build/ui/tools.rs`) | Individual guarded operations and verified link changes | #55 plans, reversible batches, verification/restore; UI-only commands evaluated in #51 |
 | Particles and other specialist editors | No full generic property editing | Field-level implementations scoped by #51 and Web #28/#31 |
@@ -191,3 +191,23 @@ preview, physics toggle or stand command. Resize and child edits of physical
 linksets remain excluded. The result reports `physical_motion.momentum` as
 `unknown` because actual simulator momentum is not guaranteed by the command.
 Confirm the observed pose and seat separately before starting a trial.
+
+### Surface selections and PBR overrides
+
+Both `build_object_surface` and `build_object_material` accept exactly one
+selector: `face`, a distinct `faces` array, or `all_faces: true`. A successful
+legacy surface patch preserves every unselected face and unrequested channel.
+Legacy bump and shininess codes and planar mapping are editable; face inspection
+also includes media and legacy material presence without URLs or asset IDs.
+
+For PBR, use `build_object_material` with exactly one of `material_item`,
+`overrides`, or `reset_overrides: true`. Scalar overrides set linear colour,
+metallic, roughness, alpha mode/cutoff and double-sided state. Null inherits the
+base scalar. The four texture slots accept full-permission inventory texture
+items, null to inherit, or `"remove"`; transforms patch scale, offset and rotation
+with null resetting a slot's transform. Stored override values and anonymous slot
+states are reported as `face.pbr_override`. A base material whose values are not
+available to the inspection layer remains inherited rather than guessed. The
+same native material serializer is used for capability requests and revisions
+include the current override state. Writes require readback of all selected
+faces. Independent occlusion is unavailable in the Second Life material model.

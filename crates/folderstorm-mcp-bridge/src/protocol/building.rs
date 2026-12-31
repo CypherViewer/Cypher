@@ -326,30 +326,59 @@ fn surface_schema() -> Value {
             "object_id": id(OBJECT_ID),
             "revision": id(REVISION),
             "face": face(),
+            "faces": {"type":"array","items":face(),"minItems":1,"maxItems":FACES_MAX,"uniqueItems":true},
+            "all_faces": {"const":true},
             "color": vector(4, 0.0, 1.0, "Colour and opacity [r, g, b, a], each 0 to 1."),
             "glow": {"type": "number", "minimum": 0, "maximum": 1},
             "fullbright": {"type": "boolean"},
+            "bump": {"type":"integer","minimum":0,"maximum":31},
+            "shininess": {"type":"integer","minimum":0,"maximum":3},
+            "planar": {"type":"boolean"},
             "uv_scale": vector(2, -100.0, 100.0, "Texture repeats [s, t]."),
             "uv_offset": vector(2, -1.0, 1.0, "Texture offset [s, t]."),
             "uv_rotation": {"type": "number", "minimum": -6.283186, "maximum": 6.283186, "description": "Texture rotation in radians."},
             "texture_item": id("A texture of your inventory with copy, modify and transfer permission (not a link, not in the Library or Trash).")
         },
-        "required": ["object_id", "revision", "face"],
+        "required": ["object_id", "revision"],
+        "oneOf":[{"required":["face"]},{"required":["faces"]},{"required":["all_faces"]}],
         "additionalProperties": false
     })
 }
 
 fn material_schema() -> Value {
+    let optional = |schema: Value| json!({"anyOf":[schema,{"type":"null"}]});
+    let texture = json!({"anyOf":[id("Texture inventory item with full permissions."),{"type":"null"},{"const":"remove"}]});
+    let transform = optional(json!({"type":"object","additionalProperties":false,"properties":{
+        "scale":vector(2,-100.0,100.0,"Texture repeats."),"offset":vector(2,-1.0,1.0,"Texture offset."),
+        "rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186}
+    }}));
+    let slots = |schema: Value| {
+        json!({"type":"object","additionalProperties":false,"properties":{
+            "base_color":schema,"normal":schema,"metallic_roughness":schema,"emissive":schema
+        }})
+    };
+    let scalar = optional(json!({"type":"number","minimum":0,"maximum":1}));
     json!({
-        "type": "object",
-        "properties": {
-            "object_id": id(OBJECT_ID),
-            "revision": id(REVISION),
-            "face": face(),
-            "material_item": id("A PBR material of your inventory with copy, modify and transfer permission (not a link, not in the Library or Trash).")
+        "type":"object",
+        "properties":{
+            "object_id":id(OBJECT_ID),"revision":id(REVISION),"face":face(),
+            "faces":{"type":"array","items":face(),"minItems":1,"maxItems":FACES_MAX,"uniqueItems":true},
+            "all_faces":{"const":true},
+            "material_item":id("A PBR material inventory item with full permissions; replaces the asset and clears overrides."),
+            "reset_overrides":{"const":true},
+            "overrides":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+                "base_color":optional(vector(4,0.0,1.0,"Linear RGBA factor.")),
+                "emissive":optional(vector(3,0.0,1.0,"Linear emissive factor.")),
+                "metallic":scalar,"roughness":scalar,"alpha_cutoff":scalar,
+                "alpha_mode":optional(json!({"enum":["opaque","blend","mask"]})),
+                "double_sided":optional(json!({"type":"boolean"})),
+                "textures":slots(texture),"transforms":slots(transform)
+            }}
         },
-        "required": ["object_id", "revision", "face", "material_item"],
-        "additionalProperties": false
+        "required":["object_id","revision"],
+        "allOf":[{"oneOf":[{"required":["face"]},{"required":["faces"]},{"required":["all_faces"]}]},
+            {"oneOf":[{"required":["material_item"]},{"required":["overrides"]},{"required":["reset_overrides"]}]}],
+        "additionalProperties":false
     })
 }
 
@@ -528,13 +557,13 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         SURFACE,
-        "Change one face of a rezzed prim you own and may modify, at its revision: color RGBA, glow, fullbright, uv_scale, uv_offset, uv_rotation, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
+        "Change selected non-PBR faces of a rezzed prim with effective Modify, at its revision: choose face, faces, or all_faces and patch color RGBA, glow, fullbright, bump, shininess, planar, UV values, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
         Class::Build,
         surface_schema,
     ),
     change(
         MATERIAL,
-        "Put a PBR material of your inventory with full permissions on one face of a rezzed prim you own and may modify, at its revision; that face's PBR overrides are cleared. Needs a client_request_id. Look at the object again before any other change.",
+        "Apply a full-permission inventory PBR material, patch existing face overrides, or reset overrides. Select face, faces or all_faces at a current revision; null override values inherit, texture slots accept an inventory item, null or remove. Needs a client_request_id. Look at the object again before any other change.",
         Class::Build,
         material_schema,
     ),
