@@ -362,9 +362,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_material_edits_require_building_v8() {
+        let current = capabilities();
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 7);
+        let spec = protocol::tool(building::MATERIAL).expect("material tool");
+        for args in [json!({"face":0,"legacy":{"glossiness":100}}), json!({"face":0,"reset_legacy":true})] {
+            assert!(check_arguments(&current, spec, &args).is_ok());
+            assert_eq!(
+                check_arguments(&previous, spec, &args).expect_err("version 7 refused").code,
+                ErrorCode::Unsupported
+            );
+        }
+        assert!(check_arguments(&previous, spec, &json!({"face":0,"overrides":{"roughness":0.5}})).is_ok());
+    }
+
+    #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 7);
+        assert_eq!(current[BUILDING], 8);
         let mut v5 = current.clone();
         v5.insert(BUILDING.to_owned(), 5);
         let shape = protocol::tool(building::SHAPE).expect("listed");
