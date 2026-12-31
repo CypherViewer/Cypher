@@ -13768,7 +13768,14 @@ impl App {
 
         // ---- agent / camera
         let typing = self.egui_ctx.egui_wants_keyboard_input();
+        // Native held input may use the actual foreground window, viewport,
+        // and renderer-backed click picker. Put Gfx back while dispatching it:
+        // temporarily checking out Gfx for the render frame is not focus loss.
+        self.gfx = Some(gfx);
         self.update_move_input(typing, dt);
+        let Some(mut gfx) = self.gfx.take() else {
+            return;
+        };
         self.game_control_cursor_visibility();
         self.hold_demo_sky_view();
         if self.demo
