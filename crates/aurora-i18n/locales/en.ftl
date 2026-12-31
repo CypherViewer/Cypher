@@ -18886,6 +18886,7 @@ fs-mcp-build-resize = resize it to { $scale } m
 fs-mcp-ask-build-surface = Change face { $face } of the object “{ $object }” (color, glow or texture repeats)
 fs-mcp-ask-build-surface-texture = Change face { $face } of the object “{ $object }” and put the texture “{ $texture }” on it
 fs-mcp-ask-build-material = Put the material “{ $material }” on face { $face } of the object “{ $object }”, clearing its overrides
+fs-mcp-ask-build-pbr-override = Change PBR overrides on { $object }, face { $face }.
 fs-mcp-ask-build-rez-primitive = Rez a new { $shape } at { $position } on this parcel
 fs-mcp-ask-build-rez-inventory = Rez a copy of “{ $item }” at { $position } on this parcel (the item stays in your inventory)
 fs-mcp-ask-next-owner = Change what the next owner of “{ $item }” may do: copy { $copy }, modify { $modify }, transfer { $transfer }

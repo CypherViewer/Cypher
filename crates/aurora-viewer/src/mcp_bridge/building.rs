@@ -26,6 +26,7 @@
 //! ids or salted hashes.
 
 mod linksets;
+mod pbr_edit;
 mod property_inspection;
 mod shape;
 
@@ -314,6 +315,12 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
         }
         o.extra.render_materials.hash(&mut h);
+        if let Some(overrides) = world.gltf_overrides.get(&o.key) {
+            for (face, over) in overrides.iter() {
+                face.hash(&mut h);
+                over.to_gltf_json().hash(&mut h);
+            }
+        }
     }
     h.finish()
 }
@@ -399,11 +406,17 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
                             "color": f.color,
                             "glow": f.glow,
                             "fullbright": f.fullbright(),
+                            "bump": f.bump(),
+                            "shininess": f.shiny(),
+                            "planar": f.planar(),
+                            "media_present": f.has_media(),
+                            "legacy_material_present": !f.material_id.is_nil(),
                             "uv_scale": [f.scale_s, f.scale_t],
                             "uv_offset": [f.offset_s, f.offset_t],
                             "uv_rotation": f.rotation,
                             "texture": texture_kind(f.texture),
                             "pbr_material": pbr(world, idx, n as u8).is_some(),
+                            "pbr_override": pbr(world, idx, n as u8).map(|_| pbr_edit::describe(&crate::build::BuildTool::gltf_override(world, idx, n as u8))),
                         })
                     })
                     .collect()
@@ -555,13 +568,11 @@ enum Expect {
         previous_serial: u64,
     },
     Face {
-        face: u8,
+        faces: Vec<u8>,
         wanted: Face,
     },
     Material {
-        face: u8,
-        /// Compared here only, never given.
-        asset: Uuid,
+        faces: Vec<(u8, Uuid, aurora_assets::material::PbrOverride)>,
     },
     Rez {
         position: Vec3,
@@ -574,6 +585,9 @@ struct Face {
     color: Option<[f32; 4]>,
     glow: Option<f32>,
     fullbright: Option<bool>,
+    bump: Option<u8>,
+    shininess: Option<u8>,
+    planar: Option<bool>,
     uv_scale: Option<[f32; 2]>,
     uv_offset: Option<[f32; 2]>,
     uv_rotation: Option<f32>,
@@ -595,6 +609,15 @@ impl Face {
             } else {
                 f.bump_shiny_fullbright & !0x20
             };
+        }
+        if let Some(bump) = self.bump {
+            f.bump_shiny_fullbright = (f.bump_shiny_fullbright & !0x1f) | bump;
+        }
+        if let Some(shininess) = self.shininess {
+            f.bump_shiny_fullbright = (f.bump_shiny_fullbright & !0xc0) | (shininess << 6);
+        }
+        if let Some(planar) = self.planar {
+            f.media_flags = (f.media_flags & !0x06) | if planar { 0x02 } else { 0 };
         }
         if let Some([s, t]) = self.uv_scale {
             f.scale_s = s;
@@ -619,6 +642,9 @@ impl Face {
             .is_none_or(|c| c.iter().zip(f.color).all(|(a, b)| near(*a, b, 1.5 / 255.0)))
             && self.glow.is_none_or(|g| near(g, f.glow, 1.5 / 255.0))
             && self.fullbright.is_none_or(|on| on == f.fullbright())
+            && self.bump.is_none_or(|bump| bump == f.bump())
+            && self.shininess.is_none_or(|shininess| shininess == f.shiny())
+            && self.planar.is_none_or(|planar| planar == f.planar())
             && self
                 .uv_scale
                 .is_none_or(|[s, t]| near(s, f.scale_s, 1e-3) && near(t, f.scale_t, 1e-3))
@@ -1387,6 +1413,39 @@ impl Building {
         Ok((face, te))
     }
 
+    fn surface_faces(
+        world: &World,
+        target: &Target,
+        args: &Map<String, Value>,
+    ) -> Result<(Vec<u8>, aurora_prim::te::TextureEntry), ToolError> {
+        let selectors = ["face", "faces", "all_faces"].iter().filter(|key| args.contains_key(**key)).count();
+        if selectors != 1 {
+            return Err(invalid("give exactly one of face, faces or all_faces"));
+        }
+        if args.contains_key("face") {
+            let (face, entry) = Self::face(world, target, args)?;
+            return Ok((vec![face], entry));
+        }
+        let mut first = Map::new();
+        first.insert("face".into(), json!(0));
+        let (_, entry) = Self::face(world, target, &first)?;
+        let count = face_count(world, target.idx);
+        let faces: Vec<u8> = if args.get("all_faces") == Some(&json!(true)) {
+            (0..count as u8).collect()
+        } else {
+            serde_json::from_value(args.get("faces").cloned().unwrap_or(Value::Null))
+                .map_err(|_| invalid("expected a list of face indices"))?
+        };
+        if faces.is_empty()
+            || faces.len() > count
+            || faces.iter().any(|face| usize::from(*face) >= count)
+            || faces.iter().collect::<HashSet<_>>().len() != faces.len()
+        {
+            return Err(invalid("face selection is empty, repeated or outside the current topology"));
+        }
+        Ok((faces, entry))
+    }
+
     fn plan_surface(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
         let args = known(
@@ -1395,15 +1454,36 @@ impl Building {
                 "object_id",
                 "revision",
                 "face",
+                "faces",
+                "all_faces",
                 "color",
                 "glow",
                 "fullbright",
+                "bump",
+                "shininess",
+                "planar",
                 "uv_scale",
                 "uv_offset",
                 "uv_rotation",
                 "texture_item",
             ],
         )?;
+        let integer = |key: &str, maximum: u64| -> Result<Option<u8>, ToolError> {
+            args.get(key)
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|n| *n <= maximum)
+                        .map(|n| n as u8)
+                        .ok_or_else(|| invalid(format!("{key} must be an integer from 0 to {maximum}")))
+                })
+                .transpose()
+        };
+        let flag = |key: &str| -> Result<Option<bool>, ToolError> {
+            args.get(key)
+                .map(|value| value.as_bool().ok_or_else(|| invalid(format!("{key} must be boolean"))))
+                .transpose()
+        };
         let mut wanted = Face {
             color: numbers::<4>(args, "color", 0.0, 1.0)?,
             glow: number(args, "glow", 0.0, 1.0)?,
@@ -1411,6 +1491,9 @@ impl Building {
                 None => None,
                 Some(v) => Some(v.as_bool().ok_or_else(|| invalid("`fullbright` is true or false"))?),
             },
+            bump: integer("bump", 31)?,
+            shininess: integer("shininess", 3)?,
+            planar: flag("planar")?,
             uv_scale: numbers::<2>(args, "uv_scale", -100.0, 100.0)?,
             uv_offset: numbers::<2>(args, "uv_offset", -1.0, 1.0)?,
             uv_rotation: number(args, "uv_rotation", -std::f32::consts::TAU, std::f32::consts::TAU)?,
@@ -1423,18 +1506,19 @@ impl Building {
         if wanted.color.is_none()
             && wanted.glow.is_none()
             && wanted.fullbright.is_none()
+            && wanted.bump.is_none()
+            && wanted.shininess.is_none()
+            && wanted.planar.is_none()
             && wanted.uv_scale.is_none()
             && wanted.uv_offset.is_none()
             && wanted.uv_rotation.is_none()
             && texture_item.is_none()
         {
-            return Err(invalid(
-                "give at least one of color, glow, fullbright, uv_scale, uv_offset, uv_rotation, texture_item",
-            ));
+            return Err(invalid("give at least one surface field to change"));
         }
         let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
-        let (face, mut te) = Self::face(world, &t, args)?;
-        if pbr(world, t.idx, face).is_some() {
+        let (faces, mut te) = Self::surface_faces(world, &t, args)?;
+        if faces.iter().any(|face| pbr(world, t.idx, *face).is_some()) {
             return Err(not_allowed(
                 "this face has a PBR material: change it with build_object_material or the viewer's Build window",
             ));
@@ -1444,21 +1528,26 @@ impl Building {
             wanted.texture = Some(asset_item(cx, world, id, AT_TEXTURE, "texture")?);
             item_name = cx.inv.items.get(&id).map(|it| shown(world, &it.name));
         }
-        if let Some(f) = te.faces.get_mut(usize::from(face)) {
+        for &face in &faces {
+            let f = te.faces.get_mut(usize::from(face)).ok_or_else(|| stale("face topology changed"))?;
             wanted.apply(f);
         }
         let o = world.objects.get(t.idx).ok_or_else(|| err(ErrorCode::NotFound, "no such object"))?;
         let name = objects.prim_name(&cx.objects, t.object);
+        let face_label = faces.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let summary = match &item_name {
             Some(texture) => aurora_i18n::tr!(
                 "fs-mcp-ask-build-surface-texture",
                 object = label(world, &name),
-                face = face.to_string(),
+                face = face_label.as_str(),
                 texture = texture.as_str()
             ),
-            None => aurora_i18n::tr!("fs-mcp-ask-build-surface", object = label(world, &name), face = face.to_string()),
+            None => aurora_i18n::tr!("fs-mcp-ask-build-surface", object = label(world, &name), face = face_label.as_str()),
         };
-        let mut reply = json!({"object_id": t.object, "face": face});
+        let mut reply = json!({"object_id": t.object, "faces": faces});
+        if args.contains_key("face") {
+            reply["face"] = json!(faces[0]);
+        }
         if let Some(id) = texture_item {
             reply["texture_item"] = json!(id);
         }
@@ -1472,7 +1561,7 @@ impl Building {
                     media_url: o.media_url.clone(),
                     texture_entry: aurora_prim::te::pack_texture_entry(&te, face_count(world, t.idx)),
                 },
-                expect: Expect::Face { face, wanted },
+                expect: Expect::Face { faces, wanted },
             },
             summary.to_string(),
             reply,
@@ -1481,25 +1570,77 @@ impl Building {
 
     fn plan_material(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "face", "material_item"])?;
-        let item = uuid(args, "material_item")?;
+        let args = known(
+            args,
+            &[
+                "object_id",
+                "revision",
+                "face",
+                "faces",
+                "all_faces",
+                "material_item",
+                "overrides",
+                "reset_overrides",
+            ],
+        )?;
+        if ["material_item", "overrides", "reset_overrides"]
+            .iter()
+            .filter(|key| args.contains_key(**key))
+            .count()
+            != 1
+        {
+            return Err(invalid("give exactly one of material_item, overrides or reset_overrides"));
+        }
+        if args.contains_key("reset_overrides") && args["reset_overrides"] != true {
+            return Err(invalid("reset_overrides must be true"));
+        }
         let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
-        let (face, _) = Self::face(world, &t, args)?;
-        let asset = asset_item(cx, world, item, AT_MATERIAL, "material")?;
-        let material = cx.inv.items.get(&item).map(|it| shown(world, &it.name)).unwrap_or_default();
+        let (selection, _) = Self::surface_faces(world, &t, args)?;
+        let item = args.get("material_item").map(|_| uuid(args, "material_item")).transpose()?;
+        let replacement = item.map(|id| asset_item(cx, world, id, AT_MATERIAL, "material")).transpose()?;
+        let mut expected = Vec::with_capacity(selection.len());
+        let mut body = Vec::with_capacity(selection.len());
+        for &face in &selection {
+            let asset = replacement
+                .or_else(|| pbr(world, t.idx, face))
+                .ok_or_else(|| not_allowed("all selected faces need a PBR material"))?;
+            let over = if let Some(patch) = args.get("overrides") {
+                pbr_edit::patch(cx, world, crate::build::BuildTool::gltf_override(world, t.idx, face), patch)?
+            } else {
+                Default::default()
+            };
+            let mut entry = llsd_map! {"object_id" => t.object,"side" => i32::from(face),
+            "gltf_json" => if over == Default::default() { String::new() } else { over.to_gltf_json() }};
+            if let Some(replacement) = replacement {
+                entry.insert("asset_id", replacement);
+            }
+            body.push(entry);
+            expected.push((face, asset, over));
+        }
+        let face_label = selection.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let name = objects.prim_name(&cx.objects, t.object);
-        let summary = aurora_i18n::tr!(
-            "fs-mcp-ask-build-material",
-            object = label(world, &name),
-            face = face.to_string(),
-            material = material.as_str()
-        );
-        let body = Llsd::Array(vec![llsd_map! {
-            "object_id" => t.object,
-            "side" => i32::from(face),
-            "gltf_json" => String::new(),
-            "asset_id" => asset,
-        }]);
+        let summary = if let Some(item) = item {
+            let material = cx.inv.items.get(&item).map(|it| shown(world, &it.name)).unwrap_or_default();
+            aurora_i18n::tr!(
+                "fs-mcp-ask-build-material",
+                object = label(world, &name),
+                face = face_label.as_str(),
+                material = material.as_str()
+            )
+        } else {
+            aurora_i18n::tr!(
+                "fs-mcp-ask-build-pbr-override",
+                object = label(world, &name),
+                face = face_label.as_str()
+            )
+        };
+        let mut reply = json!({"object_id":t.object,"faces":selection});
+        if args.contains_key("face") {
+            reply["face"] = json!(selection[0]);
+        }
+        if let Some(item) = item {
+            reply["material_item"] = json!(item);
+        }
         Ok(build_work(
             Send {
                 tool: MATERIAL,
@@ -1508,13 +1649,13 @@ impl Building {
                     handle: t.handle,
                     cap: "ModifyMaterialParams".into(),
                     put: false,
-                    body,
+                    body: Llsd::Array(body),
                     tag: MATERIAL_TAG + self.tags,
                 },
-                expect: Expect::Material { face, asset },
+                expect: Expect::Material { faces: expected },
             },
             summary.to_string(),
-            json!({"object_id": t.object, "face": face, "material_item": item}),
+            reply,
         ))
     }
 
@@ -1817,12 +1958,14 @@ impl Building {
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
-            Expect::Face { face, wanted } => {
-                o.te.as_deref()
-                    .and_then(|te| te.faces.get(usize::from(*face)))
-                    .is_some_and(|f| wanted.seen(f))
-            }
-            Expect::Material { face, asset } => pbr(world, idx, *face) == Some(*asset),
+            Expect::Face { faces, wanted } => o.te.as_deref().is_some_and(|te| {
+                faces
+                    .iter()
+                    .all(|face| te.faces.get(usize::from(*face)).is_some_and(|f| wanted.seen(f)))
+            }),
+            Expect::Material { faces } => faces.iter().all(|(face, asset, over)| {
+                pbr(world, idx, *face) == Some(*asset) && pbr_edit::seen(over, &crate::build::BuildTool::gltf_override(world, idx, *face))
+            }),
             Expect::Linkset(change) => change.seen(world),
             Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) => false,
         }

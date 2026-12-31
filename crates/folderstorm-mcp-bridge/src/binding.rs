@@ -98,7 +98,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 6),       // Shared native primitive shape edits.
+    (BUILDING, 7),       // Face masks and PBR override patches.
     (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
@@ -233,6 +233,17 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
             ));
         }
     }
+    if matches!(spec.name, building::SURFACE | building::MATERIAL)
+        && viewer.get(BUILDING).is_none_or(|version| *version < 7)
+        && ["faces", "all_faces", "bump", "shininess", "planar", "overrides", "reset_overrides"]
+            .iter()
+            .any(|key| arguments.get(*key).is_some())
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for face masks and material overrides",
+        ));
+    }
     if spec.name == "items_wear" && arguments.get("attachment_point").is_some() && viewer.get(INVENTORY).is_none_or(|version| *version < 2)
     {
         return Err(ToolError::new(
@@ -320,9 +331,28 @@ mod tests {
     }
 
     #[test]
+    fn surface_masks_and_overrides_require_v7_without_breaking_single_faces() {
+        let current = capabilities();
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 6);
+        for (name, patch) in [
+            (building::SURFACE, serde_json::json!({"faces":[0,1],"glow":0.5})),
+            (building::MATERIAL, serde_json::json!({"face":0,"overrides":{"roughness":0.5}})),
+        ] {
+            let spec = protocol::tool(name).expect("tool");
+            assert!(check_arguments(&current, spec, &patch).is_ok());
+            assert_eq!(
+                check_arguments(&previous, spec, &patch).expect_err("older viewer").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&previous, spec, &serde_json::json!({"face":0})).is_ok());
+        }
+    }
+
+    #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 6);
+        assert_eq!(current[BUILDING], 7);
         let mut v5 = current.clone();
         v5.insert(BUILDING.to_owned(), 5);
         let shape = protocol::tool(building::SHAPE).expect("listed");
