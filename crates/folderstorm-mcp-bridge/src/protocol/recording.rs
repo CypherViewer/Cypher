@@ -14,6 +14,7 @@ pub const STOP: &str = "recording_stop";
 pub const LIST: &str = "recording_list";
 pub const DELETE: &str = "recording_delete";
 pub const QUERY: &str = "recording_query";
+pub const TRIGGERS: &str = "recording_triggers";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -111,6 +112,14 @@ fn events_schema() -> Value {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        group: binding::RECORDING_TRIGGERS,
+        ..spec(
+            TRIGGERS,
+            "Arm, disarm or inspect bounded compound predicates on recorded fields. Query the returned original journal time windows, including available pre/post history and gaps.",
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
+        )
+    },
     spec(
         MARK,
         "Add an idempotent local marker to a running recording, optionally referring to an earlier elapsed time. Exclusion notes preserve all raw samples.",

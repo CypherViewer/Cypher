@@ -85,6 +85,8 @@ struct Run {
     deletion: Option<mpsc::Receiver<bool>>,
     delete_failed: bool,
     markers: Vec<markers::SavedMarker>,
+    triggers: folderstorm_mcp_bridge::recording_triggers::Engine,
+    trigger_markers: usize,
 }
 impl Run {
     fn answer(&self) -> Value {
@@ -137,7 +139,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
                 )
             }
             tool::CREATE => {
@@ -192,6 +194,8 @@ impl Recordings {
                     deletion: None,
                     delete_failed: false,
                     markers: Vec::new(),
+                    triggers: Default::default(),
+                    trigger_markers: 0,
                 };
                 let result = run.answer();
                 self.runs.insert(recording_id, run);
@@ -202,6 +206,7 @@ impl Recordings {
                 session(cx, &request.viewer_session)?;
                 Ok(json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>() }))
             }
+            tool::TRIGGERS => self.trigger_call(args, cx, elapsed),
             tool::MARK => self.mark(args, cx, elapsed),
             tool::EVENTS => self.events(args, cx),
             tool::UPDATE => {
@@ -350,6 +355,7 @@ impl Recordings {
                 let mut unavailable = None;
                 let payload = match Building::recording_snapshot(objects, world, &track, &revision, unix, now) {
                     Ok(snapshot) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, Some(&snapshot));
                         run.unavailable.remove(&timing.track_id);
                         let before = run.previous.get(&timing.track_id);
                         let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
@@ -374,6 +380,7 @@ impl Recordings {
                         payload
                     }
                     Err(availability) => {
+                        run.triggers.observe(&timing.track_id, timing.elapsed_us, None);
                         run.previous.remove(&timing.track_id);
                         if track.cadence.on_change() && run.unavailable.get(&timing.track_id) == Some(&availability) {
                             run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
@@ -384,10 +391,13 @@ impl Recordings {
                     }
                 };
                 let track_id = timing.track_id.clone();
+                let sample_time = timing.elapsed_us;
+                let sample_seq = timing.sequence;
                 match run.writer.enqueue(JournalEvent::Sample {
                     sample: Sample { timing, payload },
                 }) {
                     Enqueue::Queued => {
+                        run.triggers.note_queued_sample(sample_time, sample_seq);
                         run.timeline.record_result(&track_id, SampleResult::Queued);
                         if let Some(previous) = new_previous {
                             run.previous.insert(track_id.clone(), previous);
@@ -400,6 +410,11 @@ impl Recordings {
                         run.timeline.record_result(&track_id, SampleResult::Dropped);
                     }
                 }
+            }
+            if run.timeline.phase == Phase::Running {
+                let relative = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+                run.triggers.tick(relative);
+                run.flush_trigger_markers(relative);
             }
         }
         for id in deleted {
