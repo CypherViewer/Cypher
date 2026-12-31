@@ -827,7 +827,7 @@ impl App {
             ..Default::default()
         };
         let drawn = (self.photo_shadow_quality(), self.photo_ambient_occlusion());
-        state.effects = effects_drawn(&self.settings, drawn, renderer.vr_engaged(), renderer.dlss_drawing());
+        state.effects = effects_drawn(&self.settings, drawn, false, renderer.dlss_drawing());
         state.options = options(&self.settings, renderer.gpu_culling());
         live.apply(&mut state);
         state.window_state = if window.is_minimized().unwrap_or(false) {

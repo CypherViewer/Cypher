@@ -1,0 +1,35 @@
+#!/bin/sh
+# Xvfb owns a private X11 surface. Vulkan draws the world and the viewer
+# captures it before egui. Never scrape the display or the login window.
+set -eu
+umask 077
+case "${1:-}" in ""|*[!a-z0-9-]*) exit 2;; esac
+[ "${#1}" -le 32 ] || exit 2
+viewer="$HOME/.local/bin/cypher-desktop"
+runtime="$HOME/.local/share/cypher-desktop/usr"
+if [ -x "$runtime/bin/Xvfb" ]; then
+    export PATH="$runtime/bin:$PATH"
+    export LD_LIBRARY_PATH="$runtime/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export CYPHER_DESKTOP_PROFILE="$1"
+export CYPHER_ROUTE_HOME="$HOME/.local/state/cypher-admin"
+export HOME="${STATE_DIRECTORY:?}"
+export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state"
+export XDG_CACHE_HOME="${CACHE_DIRECTORY:?}"
+export AURORA_RENDER_THREAD=0 AURORA_WINDOW_SIZE=960,540
+# Set a conservative initial cap without overriding saved Graphics choices.
+if [ ! -f "$XDG_CONFIG_HOME/cypherviewer/settings.json" ]; then
+    export AURORA_FPS_LIMIT=30
+fi
+cd "$HOME"
+set --
+if [ "${AURORA_DEMO:-}" = 1 ]; then
+    set -- --title "Test cypher-admin"
+fi
+# A private directory per worker prevents discovery of desktop or sibling profiles.
+if [ "${CYPHER_HOST_MCP:-0}" = 1 ]; then
+    export CYPHER_MCP_DISCOVERY="${XDG_RUNTIME_DIR:?}/cypher-$CYPHER_DESKTOP_PROFILE/assistant"
+    mkdir -p -m 700 "$CYPHER_MCP_DISCOVERY"
+    set -- "$@" --mcp-api
+fi
+exec xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" "$viewer" "$@"

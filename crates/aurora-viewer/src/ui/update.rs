@@ -386,7 +386,7 @@ fn hero(ui: &egui::Ui, p: &Palette, logo: Option<&egui::TextureHandle>, rect: Re
     let ctx = ui.ctx();
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let t = ctx.input(|i| i.time) as f32;
-    super::aurora_bg::paint(&painter, p, rect, t, 1.0, super::aurora_bg::snow::amount(ctx));
+    super::aurora_bg::paint(&painter, p, rect, t, 1.0);
     // slow animation: ~30 images/s are plenty, as on the login screen
     ctx.request_repaint_after(std::time::Duration::from_millis(33));
     let (pad, mark, name_size, version_size) = if banner {
@@ -657,6 +657,7 @@ pub fn show_real(
                             let notes = updater.release.as_ref().map_or("", |r| r.notes.as_str());
                             notes_card(ui, p, width, notes);
                         }
+                        crate::folderstorm_characters::updates::managed_note(ui, p);
                         // known before the click: no Update that can only fail (#4290)
                         if updater.packaged {
                             ui.label(RichText::new(aurora_i18n::tr!("update-packaged")).color(p.amber));
@@ -737,7 +738,10 @@ pub fn show_real(
                 let full = Vec2::new(width, BUTTON_HEIGHT);
                 match updater.state {
                     State::Offer => {
-                        if updater.blocked.is_none() && primary_button_sized(ui, p, aurora_i18n::tr!("update-install"), full).clicked() {
+                        if !crate::folderstorm_characters::updates::held()
+                            && updater.blocked.is_none()
+                            && primary_button_sized(ui, p, aurora_i18n::tr!("update-install"), full).clicked()
+                        {
                             updater.download(runtime);
                         }
                         // an installation that cannot update itself: the

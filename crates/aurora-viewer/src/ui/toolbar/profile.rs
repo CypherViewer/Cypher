@@ -326,7 +326,7 @@ pub(crate) fn snapshot(settings: &ToolbarSettings, layout: &Layout, islands: boo
     toolbar.buttons = Some(toolbar.buttons(layout).to_vec());
     toolbar.sanitize();
     // This is a complete snapshot: discovery must not append a removed control.
-    toolbar.vr_button_migrated = true;
+    toolbar.migrate_vr_button();
     toolbar.director_button_migrated = true;
     toolbar.import_bar_filled = true;
     toolbar.import_shortcut_given = true;
@@ -377,7 +377,7 @@ pub(crate) fn read(text: &str) -> Result<Profile, String> {
     if document.format != FORMAT || document.version != 2 || !valid(&document.toolbar) {
         return Err(invalid());
     }
-    document.toolbar.vr_button_migrated = true;
+    document.toolbar.migrate_vr_button();
     document.toolbar.director_button_migrated = true;
     document.toolbar.import_bar_filled = true;
     document.toolbar.import_shortcut_given = true;
@@ -402,6 +402,21 @@ pub(crate) fn apply(profile: Profile, settings: &mut crate::settings::Settings) 
 mod tests {
     use super::*;
     use crate::ui::toolbar::{ButtonMode, appearance::Appearance, presets::Preset};
+
+    #[test]
+    fn legacy_snapshot_drops_only_the_retired_headset_button() {
+        let source = include_str!("../../../assets/toolbar/aurora.json");
+        let mut value: serde_json::Value = serde_json::from_str(source).expect("preset");
+        let buttons = value["toolbar"]["buttons"].as_array_mut().expect("buttons");
+        assert!(!buttons.iter().any(|item| item["command"] == "vr_view"));
+        buttons.insert(
+            1,
+            serde_json::json!({"command":"vr_view","icon":"device-vision-pro-filled","tooltip":""}),
+        );
+        let expected = read(source).expect("current");
+        let legacy = read(&value.to_string()).expect("legacy");
+        assert_eq!(legacy.toolbar.buttons, expected.toolbar.buttons);
+    }
 
     #[test]
     fn interface_notecard_roundtrip_preserves_all_bar_controls_and_materializes_defaults() {

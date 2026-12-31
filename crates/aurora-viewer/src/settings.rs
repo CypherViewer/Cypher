@@ -784,6 +784,7 @@ pub struct Settings {
     pub crash_reports: CrashReports,
     /// Folderstorm: Preferences › Privacy › Local assistant (src/mcp_bridge.rs).
     #[serde(default)]
+    pub folderstorm_characters: crate::folderstorm_characters::Settings,
     pub local_assistant: folderstorm_mcp_bridge::LocalAssistant,
     /// Firestorm Language: default follows the OS.
     pub language: String,
@@ -3063,6 +3064,7 @@ impl Default for Settings {
             update_grace: None,
             area_search: Default::default(),
             crash_reports: CrashReports::Ask,
+            folderstorm_characters: Default::default(),
             local_assistant: Default::default(), // Folderstorm: local assistant
             language: "default".into(),
             language_is_public: true,
@@ -3745,7 +3747,7 @@ pub fn config_dir() -> PathBuf {
     if let Some(test) = aurora_updater::test_environment() {
         return test.root.join("profile");
     }
-    for_mode(default_config_root())
+    crate::folderstorm_characters::profile::config_dir(for_mode(default_config_root()))
 }
 
 /// settings.json's writes refused, the latest one kept: tried again a
@@ -3809,9 +3811,9 @@ pub fn cache_dir() -> PathBuf {
     }
     // the folder chosen in the preferences, read at startup (cache_location.rs)
     if let Some(chosen) = crate::cache_location::chosen() {
-        return for_mode(chosen.to_path_buf());
+        return for_mode(crate::folderstorm_characters::profile::cache_root(chosen.to_path_buf()));
     }
-    for_mode(default_cache_root())
+    for_mode(crate::folderstorm_characters::profile::cache_root(default_cache_root()))
 }
 
 /// The folder of the sealed asset cache (cache.rs), inside [`cache_dir`].
@@ -5259,10 +5261,7 @@ impl Settings {
         use aurora_render::{AntiAliasing, AoMethod, FsrQuality, Tonemapper};
         let mut water_effects = self.water_effects.render();
         water_effects.particle_budget = self.max_particles;
-        aurora_render::RenderSettings {
-            vr_gamma: self.camera.vr.gamma,
-            vr_vibrancy: self.camera.vr.vibrancy,
-            vr_resolution: self.camera.vr.resolution,
+        crate::folderstorm_characters::economy_render::apply(aurora_render::RenderSettings {
             render_scale_percent: self.render_scale_percent.clamp(50, 100),
             water_effects,
             aa: match self.antialiasing {
@@ -5346,7 +5345,7 @@ impl Settings {
             oit: self.blend_order == crate::graphics_presets::BLEND_ORDER_STOCHASTIC,
             // the photo window's (`snapshot::light::render_settings`)
             photo_paths: false,
-        }
+        })
     }
 
     /// Fraction of the screen resolution for a reflection quality step.

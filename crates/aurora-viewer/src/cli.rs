@@ -29,10 +29,6 @@ pub struct Cli {
     pub language: Option<String>,
     /// Additional cap for this process only, including captures and online tests.
     pub fps_limit: Option<u32>,
-    /// `--vr`: enter VR once the world shows (the restart that the VR
-    /// button offers when the headset came after startup passes it).
-    pub vr: bool,
-    pub vr_mode: crate::camera::VrView,
     /// `--grid <name>` or `--loginuri <uri>` (CmdLineGridChoice,
     /// CmdLineLoginURI): the grid the login screen starts on.
     pub grid: Option<Grid>,
@@ -49,6 +45,9 @@ pub struct Cli {
     pub uninstall: bool,
     /// Enable MCP for this viewer session.
     pub mcp_api: bool,
+    pub profile: Option<String>,
+    pub session_host: bool,
+    pub managed: bool,
     /// Log in with the currently saved account, using the native credential store.
     pub login_saved: bool,
     pub saved_account: Option<String>,
@@ -146,18 +145,18 @@ fn parse(args: impl Iterator<Item = String>) -> Cli {
             cli.title = Some(v.to_owned());
         } else if a == "--title" {
             cli.title = args.next();
-        } else if a == "--vr" {
-            cli.vr = true;
+        } else if let Some(v) = a.strip_prefix("--profile=") {
+            cli.profile = Some(v.to_owned()); // Folderstorm: --profile, before the bare SLURL below
+        } else if a == "--profile" {
+            cli.profile = args.next_if(|value| !value.starts_with('-')).or(Some(String::new())); // Folderstorm
+        } else if a == "--session-host" {
+            cli.session_host = true; // Folderstorm: the characters' host
+        } else if a == "--managed" {
+            cli.managed = true; // Folderstorm: started by the characters' host
         } else if a == "--packaged" {
             cli.packaged = true;
         } else if a == "--safe" {
             cli.safe = true;
-        } else if let Some(mode) = a.strip_prefix("--vr-mode=") {
-            cli.vr_mode = match mode {
-                "avatar" => crate::camera::VrView::Avatar,
-                "flycam" => crate::camera::VrView::Flycam,
-                _ => crate::camera::VrView::FirstPerson,
-            };
         } else if let Some(v) = a.strip_prefix("--fps-limit=") {
             cli.fps_limit = parse_fps_limit(v);
         } else if a == "--fps-limit" {
@@ -264,7 +263,9 @@ pub fn window_title() -> String {
 
 /// The parts of the window title, for the account's name to be added.
 pub(crate) fn window_title_parts() -> TitleParts<'static> {
-    title_with(get().title.as_deref(), env!("AURORA_BUILD_PROFILE"), aurora_version::version())
+    static TITLE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let title = TITLE.get_or_init(|| crate::folderstorm_characters::profile::title_text(get().title.as_deref()));
+    title_with(title.as_deref(), env!("AURORA_BUILD_PROFILE"), aurora_version::version())
 }
 
 pub(crate) struct TitleParts<'a> {

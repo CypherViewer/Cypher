@@ -77,23 +77,6 @@ const FEATURE_FACE_SELECT_SLOT: usize = 2;
 /// Bit of `FrameU::features[0]`: a temporal anti-aliasing blends the frames
 /// (common.wgsl FEATURE_TEMPORAL_AA).
 pub(crate) const FEATURE_TEMPORAL_AA: u32 = 2;
-/// Tries at setting up the XR session for one VR request, and the wait
-/// between them (`render_xr`).
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-const XR_RETRIES: u8 = 3;
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-const XR_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(750);
-/// `AURORA_DEMO_VR_CLOSED`: the frame the VR runtime is taken as closing at.
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-fn demo_vr_closed() -> Option<u64> {
-    static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| std::env::var("AURORA_DEMO_VR_CLOSED").ok()?.trim().parse().ok())
-}
-/// How often the runtime's events are read while no VR session runs: often
-/// enough to let a closing runtime go within its grace of a few seconds
-/// (`xr_frame::runtime_leaving`), one call to an in-process queue each time.
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-const XR_IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// How long a snapshot's DLSS set aside waits for the next snapshot once
 /// the window's targets are back (`Backend::dlss_aside`), and how soon after
 /// the last capture one counts as following it (`Backend::capture_ended`,
@@ -1504,7 +1487,7 @@ impl RenderError {
 /// `gpu_alloc::buffer_init` no longer panics there). Nothing fails on its
 /// own: a lost device takes every call without a word. As in `Backend`'s
 /// `Drop` (#1650), the surface is left to the process.
-fn lost_at_start(lost: &crate::device_lost::DeviceLost, surface: &Arc<wgpu::Surface<'static>>) -> Result<(), RenderError> {
+fn lost_at_start(lost: &crate::device_lost::DeviceLost, surface: &Option<Arc<wgpu::Surface<'static>>>) -> Result<(), RenderError> {
     if !lost.get() {
         return Ok(());
     }
@@ -3236,7 +3219,7 @@ pub(crate) struct Backend {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Destroyed by hand in `Drop`, unless the device is lost.
-    surface: std::mem::ManuallyDrop<Arc<wgpu::Surface<'static>>>,
+    surface: std::mem::ManuallyDrop<Option<Arc<wgpu::Surface<'static>>>>,
     /// What the window's surface is made again from, for DLSS frame
     /// generation (`renew_surface`); None off Wayland and for an external
     /// renderer.
@@ -3271,22 +3254,6 @@ pub(crate) struct Backend {
     /// (`shed_world`): a deferred remake keeps them reduced until it runs,
     /// instead of recreating them on every frame it waits.
     world_shed: bool,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    vr: Arc<crate::vr_control::Control>,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    xr_seed: Option<Box<BackendInit>>,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    xr_world: Option<Box<XrWorld>>,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    xr_finished: bool,
-    /// Failed session set-ups of the current VR request, and when the next
-    /// try may start (`XR_RETRIES`).
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    xr_retry: (u8, Option<std::time::Instant>),
-    /// When the runtime's events were last read between VR sessions
-    /// (`XR_IDLE_POLL`).
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    xr_polled: std::time::Instant,
     /// The window's size while a photo frame draws at its own size in
     /// `config` (`Capture::Snapshot`); put back by `result`.
     snapshot_window: Option<(u32, u32)>,
@@ -3996,15 +3963,6 @@ struct SecondView {
     idle: u32,
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-struct XrWorld {
-    backends: [Backend; 2],
-    mirror: crate::vr_mirror::Mirror,
-    grading: Option<crate::vr_mirror::HeadsetGrade>,
-    session: crate::xr_frame::Session,
-    runtime: openxr::Instance,
-}
-
 /// What the main thread's `Renderer` creates the backend from.
 #[derive(Clone)]
 pub(crate) struct BackendInit {
@@ -4018,10 +3976,7 @@ pub(crate) struct BackendInit {
     pub surface: Option<Arc<wgpu::Surface<'static>>>,
     pub window: Option<crate::present::WindowHandles>,
     pub external: bool,
-    pub vr: Arc<crate::vr_control::Control>,
     pub output_format: Option<wgpu::TextureFormat>,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub xr: Option<(openxr::Instance, openxr::SystemId)>,
     pub adapter: wgpu::Adapter,
     pub width: u32,
     pub height: u32,
@@ -7080,8 +7035,6 @@ impl Backend {
     fn make(init: BackendInit, egui_later: bool) -> Result<Backend, RenderError> {
         // (before any module: a reload that lands meanwhile is made again)
         let reload_seen = crate::shader_reload::promoted();
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        let xr_seed = init.xr.as_ref().map(|_| Self::seed_of(&init));
         let second_seed = (!init.external).then(|| Self::seed_of(&init));
         let BackendInit {
             device,
@@ -7090,13 +7043,7 @@ impl Backend {
             surface,
             window,
             external,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            vr,
-            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-                vr: _,
             output_format,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-                xr: _,
             adapter,
             width,
             height,
@@ -7114,9 +7061,20 @@ impl Backend {
             gpu_frames,
             small_mappable,
         } = init;
-        let surface = surface.ok_or_else(|| RenderError::Surface("no window surface given".into()))?;
+        if !external && surface.is_none() {
+            return Err(RenderError::Surface("no window surface given".into()));
+        }
         let scene = scene.ok_or_else(|| RenderError::Surface("no scene given".into()))?;
-        let caps = surface.get_capabilities(&adapter);
+        // Without a swapchain the film target is always copyable.
+        let caps = surface.as_ref().map_or_else(
+            || wgpu::SurfaceCapabilities {
+                formats: vec![wgpu::TextureFormat::Rgba8Unorm],
+                present_modes: vec![wgpu::PresentMode::Fifo],
+                usages: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                ..Default::default()
+            },
+            |s| s.get_capabilities(&adapter),
+        );
         let format = output_format
             .or_else(|| {
                 caps.formats
@@ -7187,7 +7145,10 @@ impl Backend {
         // device-lost callback, not to the error scope) and is met later in
         // the start, as before; a refusal that came with one returns the
         // loss here (`lost_at_start`).
-        if !external && let Err(why) = crate::present::try_configure_main(&surface, &device, &lost, &config) {
+        if !external
+            && let Some(window_surface) = &surface
+            && let Err(why) = crate::present::try_configure_main(window_surface, &device, &lost, &config)
+        {
             lost_at_start(&lost, &surface)?;
             log::error!("presentation: the window's surface: {why}");
             return Err(RenderError::Surface(why));
@@ -8104,18 +8065,6 @@ impl Backend {
             second_budget: Default::default(),
             last_frame_ms: 0.0,
             world_shed: false,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            vr,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            xr_seed,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            xr_world: None,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            xr_finished: false,
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            xr_retry: (0, None),
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            xr_polled: std::time::Instant::now(),
             snapshot_window: None,
             aside: None,
             film_dlss_retried: false,
@@ -12737,14 +12686,6 @@ impl Backend {
         self.pipeline_workers.append(&mut other.pipeline_workers);
     }
 
-    /// The VR eye backends' workers, before the XR world is dropped.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    fn adopt_eye_workers(&mut self, world: &mut XrWorld) {
-        for eye in &mut world.backends {
-            self.adopt_pipeline_workers(eye);
-        }
-    }
-
     /// Wait for the pipeline workers still compiling, as the renderer goes.
     /// A set still compiling when the process ran `exit` crashed it with the
     /// NVIDIA driver: the main thread in the driver's teardown
@@ -13572,11 +13513,7 @@ impl Backend {
         if self.lost.get() {
             return Err("the device is lost");
         }
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if self.xr_world.is_some() {
-            return Err("a VR session holds the window");
-        }
-        if Arc::strong_count(&self.surface) != 1 {
+        if self.surface.as_ref().map_or(0, Arc::strong_count) != 1 {
             return Err(SURFACE_SHARED);
         }
         // (its swapchain may still hold the window: `fg_presenter_left`)
@@ -13615,7 +13552,7 @@ impl Backend {
         // SAFETY: this is the window's renderer (`window` is None for any
         // other), and the host keeps the window until it is dropped.
         match unsafe { window.surface() } {
-            Ok(surface) => self.surface = std::mem::ManuallyDrop::new(Arc::new(surface)),
+            Ok(surface) => self.surface = std::mem::ManuallyDrop::new(Some(Arc::new(surface))),
             Err(e) => {
                 // A Vulkan surface on a live window fails only for want of
                 // memory; with the old one gone there is nothing to present
@@ -13650,12 +13587,13 @@ impl Backend {
         // a headset is on and the window is its mirror's: the mirror puts
         // its own mode back at its next present, and the mode reported
         // (`Mirror::present_mode`) is this one until then
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if let Some(world) = &mut self.xr_world {
-            world.mirror.window_reconfigured();
-        }
         if self.first_configuration.configured() {
-            crate::present::configure_main(&self.surface, &self.device, &self.lost, &self.config);
+            crate::present::configure_main(
+                self.surface.as_ref().expect("window presentation"),
+                &self.device,
+                &self.lost,
+                &self.config,
+            );
         } else {
             self.configure_first();
         }
@@ -13674,7 +13612,12 @@ impl Backend {
         }
         let mut config = self.config.clone();
         crate::present::refuse_for_test(&mut config);
-        let taken = crate::present::try_configure_main(&self.surface, &self.device, &self.lost, &config);
+        let taken = crate::present::try_configure_main(
+            self.surface.as_ref().expect("window presentation"),
+            &self.device,
+            &self.lost,
+            &config,
+        );
         if self.lost.get() {
             return false;
         }
@@ -13720,12 +13663,6 @@ impl Backend {
         if !self.fg_presenter_left_ended() {
             return;
         }
-        // (nor while a VR start waits for the window it was given back for:
-        // taken again each frame, a window wgpu refuses would never be
-        // given up)
-        if self.fg_presenter.is_none() && self.vr_takes_window() {
-            return;
-        }
         // (nor on a window given up: the viewer closes, `configure_first`)
         if self.first_configuration.given_up() {
             return;
@@ -13748,7 +13685,7 @@ impl Backend {
             "frame generation presents the prototype's way"
         };
         // (the second camera's hold on the surface ends: tried again)
-        if !want || (self.fg_present_refused == Some(FgRefusal::SecondCamera) && Arc::strong_count(&self.surface) == 1) {
+        if !want || (self.fg_present_refused == Some(FgRefusal::SecondCamera) && self.surface.as_ref().map_or(0, Arc::strong_count) == 1) {
             self.fg_present_refused = None;
         }
         if !want {
@@ -13790,7 +13727,13 @@ impl Backend {
             log::info!("DLSS: sl-ngx's presenter cannot have the window ({why}): {fallback}");
             return;
         }
-        match crate::dlss::Presenter::new(&self.device, &self.lost, &self.surface, &self.config, self.present_gate.share()) {
+        match crate::dlss::Presenter::new(
+            &self.device,
+            &self.lost,
+            self.surface.as_ref().expect("window presentation"),
+            &self.config,
+            self.present_gate.share(),
+        ) {
             Ok(presenter) => {
                 if alone {
                     log::info!("DLSS: sl-ngx's presenter started for Reflex alone, real frames only, under Fifo");
@@ -13807,17 +13750,6 @@ impl Backend {
                 self.configure_first();
             }
         }
-    }
-
-    /// Linux: a VR session is asked for and not made yet, with no try of it
-    /// put off (`xr_retry`): `render_xr` has the window given back for its
-    /// mirror.
-    #[cfg(all(feature = "dlss", target_os = "linux"))]
-    fn vr_takes_window(&self) -> bool {
-        self.vr.wanted()
-            && self.xr_world.is_none()
-            && self.xr_seed.as_ref().is_some_and(|seed| seed.xr.is_some())
-            && self.xr_retry.1.is_none_or(|at| Instant::now() >= at)
     }
 
     /// Linux: sl-ngx's presenter stopped (with the reason it failed, if
@@ -14885,283 +14817,6 @@ impl Backend {
     }
 
     /// Render one frame from its packet.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    fn render_xr(&mut self, mut packet: FramePacket) -> Result<FrameResult, Box<FramePacket>> {
-        if self.xr_world.is_none() {
-            if self.xr_retry.1.is_some_and(|at| std::time::Instant::now() < at) {
-                return Err(Box::new(packet));
-            }
-            // (the mirror presents to the window: sl-ngx's presenter gives
-            // it back before a session is made, or the start waits for a
-            // frame that stops it, and for wgpu to take the window)
-            #[cfg(all(feature = "dlss", target_os = "linux"))]
-            if self.xr_seed.as_ref().is_some_and(|seed| seed.xr.is_some()) {
-                self.stop_fg_presenter(None);
-                if !self.fg_presenter_left_ended() || !self.first_configuration.configured() {
-                    return Err(Box::new(packet));
-                }
-            }
-            let Some(seed) = self.xr_seed.as_ref() else {
-                return Err(Box::new(packet));
-            };
-            let Some((runtime, system)) = seed.xr.as_ref() else {
-                return Err(Box::new(packet));
-            };
-            let created = (|| -> Result<XrWorld, Box<dyn std::error::Error>> {
-                let session = crate::xr_frame::Session::new(
-                    runtime,
-                    *system,
-                    &self.device,
-                    &self.queue,
-                    self.config.format,
-                    packet.settings.vr_resolution,
-                )?;
-                self.vr.set_default_resolution(Some(session.default_resolution));
-                let mut init = (**seed).clone();
-                init.surface = Some(Arc::clone(&self.surface));
-                init.external = true;
-                init.xr = None;
-                init.width = session.width;
-                init.height = session.height;
-                init.output_format = Some(self.config.format);
-                init.scene = Some(packet.scene.clone());
-                // Eye backends own independent depth, visibility, exposure and temporal history.
-                // Scene geometry/textures and the frame's write/upload journal stay shared.
-                let left = Backend::new(init.clone())?;
-                let right = Backend::new(init)?;
-                Ok(XrWorld {
-                    backends: [left, right],
-                    mirror: crate::vr_mirror::Mirror::new(&self.device, &self.config, &self.present_modes),
-                    grading: ([packet.settings.vr_gamma, packet.settings.vr_vibrancy] != [1.0; 2] && !session.grades_on_submission())
-                        .then(|| crate::vr_mirror::HeadsetGrade::new(&self.device, session.output_template())),
-                    session,
-                    runtime: runtime.clone(),
-                })
-            })();
-            match created {
-                Ok(world) => {
-                    self.xr_world = Some(Box::new(world));
-                    self.xr_retry = (0, None);
-                    log::info!("XR world: independent eye renderers initialized");
-                }
-                // a runtime may refuse the first session while it wakes up
-                // (Virtual Desktop's on Windows, 2026-11-01): try again a
-                // little later before telling the user VR failed
-                Err(e) if self.xr_retry.0 + 1 < XR_RETRIES => {
-                    self.xr_retry = (self.xr_retry.0 + 1, Some(std::time::Instant::now() + XR_RETRY_DELAY));
-                    log::warn!("XR world initialization failed, try {} of {XR_RETRIES}: {e}", self.xr_retry.0);
-                    return Err(Box::new(packet));
-                }
-                Err(e) => {
-                    log::error!("XR world initialization failed: {e}");
-                    self.xr_retry = (0, None);
-                    self.vr.finish(true);
-                    return Err(Box::new(packet));
-                }
-            }
-        }
-        let Some(mut world) = self.xr_world.take() else {
-            return Err(Box::new(packet));
-        };
-        // a border crossing moves each renderer's weather memory once: both
-        // eyes' (each keeps its own) and the window's, idle while the
-        // headset draws and drawing again after it or on a frame the
-        // headset skips (the packet goes on without it, never applied twice)
-        let shift = std::mem::take(&mut packet.world_shift);
-        for eye in &mut world.backends {
-            eye.shift_weather(shift);
-        }
-        self.shift_weather(shift);
-        if !self.vr.wanted() {
-            world.session.request_stop();
-        }
-        let frame = world.session.begin(
-            &world.runtime,
-            packet.params.view,
-            packet.params.near,
-            packet.params.vr_rig,
-            packet.params.vr_revision,
-        );
-        let focused = world.session.focused
-            && frame
-                .as_ref()
-                .is_ok_and(|eyes| eyes.as_ref().is_some_and(|e| e.head_rotation.is_some()));
-        if !focused {
-            self.vr.set_focused(false);
-        }
-        let eyes = match frame {
-            Ok(Some(eyes)) => eyes,
-            Ok(None) => {
-                self.xr_world = Some(world);
-                return Err(Box::new(packet));
-            }
-            Err(e) => {
-                log::info!("XR world ended: {e}");
-                self.adopt_eye_workers(&mut world);
-                if world.session.runtime_lost {
-                    log::warn!("XR runtime closing: VR ends, the viewer goes on without it");
-                    self.vr.lose_runtime();
-                } else {
-                    self.vr.finish(false);
-                }
-                self.motion_cut = true;
-                self.configure_window();
-                return Err(Box::new(packet));
-            }
-        };
-        if let Some(rotation) = eyes.head_rotation {
-            self.vr.set_head_pose(crate::HeadPose {
-                rotation,
-                position: eyes.head_position,
-                rig_position: packet.params.view.inverse().w_axis.truncate(),
-                generation: self.vr.reference(eyes.reference_changed),
-                origin: packet.params.vr_origin,
-                revision: packet.params.vr_revision,
-                mode: packet.params.vr_rig,
-                sampled: std::time::Instant::now(),
-            });
-        }
-        self.vr.set_focused(focused);
-        self.vr.started();
-        // Keep the desktop egui texture atlas current, even though the headset has no UI.
-        let mirror_ui = packet.ui.take().map(|mut ui| {
-            self.ui_textures.apply(
-                &mut self.egui,
-                &self.device,
-                &self.queue,
-                &ui.textures_delta,
-                Instant::now(),
-                self.lost.get(),
-            );
-            ui.textures_delta.clear();
-            ui.retain_vr_hint();
-            let mut ui = ui.tessellate();
-            self.ui_textures.skip_missing(&self.egui, &mut ui.primitives);
-            ui
-        });
-        packet.lists.strip_viewer_overlays();
-        let mut other_lists = DrawLists::default();
-        other_lists.copy_from(&packet.lists);
-        let mut other = FramePacket {
-            output: None,
-            index: packet.index,
-            writes: Default::default(),
-            uploads: packet.uploads.empty_sibling(),
-            scene: packet.scene.clone(),
-            params: packet.params.clone(),
-            lists: other_lists,
-            ui: None,
-            outside: Default::default(),
-            surface: packet.surface,
-            settings: packet.settings,
-            hover: None,
-            picks: Vec::new(),
-            drawn: Vec::new(),
-            drawn_forgotten: Vec::new(),
-            capture: None,
-            memory_free: None,
-            equirect: None,
-            histogram: None,
-            thumbnail: None,
-            second_view: None,
-            present_gate: None,
-            motion_cut: packet.motion_cut,
-            // (moved above, every renderer once)
-            world_shift: [0.0; 2],
-            input_at: None,
-            rt: None,
-        };
-        let bounded = |value: f32, min: f32, max: f32| if value.is_finite() { value.clamp(min, max) } else { 1.0 };
-        let grade = [
-            bounded(packet.settings.vr_gamma, 0.5, 2.5),
-            bounded(packet.settings.vr_vibrancy, 0.0, 2.0),
-        ];
-        if grade == [1.0; 2] || world.session.grades_on_submission() {
-            world.grading = None;
-        }
-        let grading = (grade != [1.0; 2] && !world.session.grades_on_submission()).then(|| {
-            world
-                .grading
-                .get_or_insert_with(|| crate::vr_mirror::HeadsetGrade::new(&self.device, &eyes.textures[0]))
-        });
-        let sources = grading.as_ref().map_or(&eyes.textures, |grading| &grading.sources);
-        let apply = |p: &mut FramePacket, i: usize| {
-            let eye = eyes.cameras[i];
-            p.output = Some(sources[i].clone());
-            p.params.view = eye.view;
-            p.params.proj = eye.projection;
-            p.params.camera_pos = eye.position;
-            p.params.fov_y = 2.0 * (1.0 / eye.projection.y_axis.y).atan();
-            p.params.photo_tile = Mat4::IDENTITY;
-            p.params.photo_scale = 1.0;
-            p.params.photo_reduced = 1;
-            p.params.photo_context = crate::types::PhotoContext::None;
-            p.params.photo_job = None;
-            p.params.film_job = None;
-            // the headset shows no prompt, and a view that bends is
-            // unpleasant in it: no light of a gift there
-            p.params.gift_lights.clear();
-            p.surface.width = world.session.width;
-            p.surface.height = world.session.height;
-            if let Some(gpu) = &mut p.lists.gpu {
-                gpu.planes = crate::gpu_cull::view_planes(eye.projection * eye.view);
-                gpu.eye = eye.position;
-                gpu.pixel_scale = world.session.height as f32 * eye.projection.y_axis.y;
-            }
-        };
-        // minimised, the mirror gets 0 x 0 and draws nothing: like the
-        // desktop frames, it must not recreate the swapchain at the old size
-        let desktop_size = if packet.surface.minimised {
-            (0, 0)
-        } else {
-            (packet.surface.width, packet.surface.height)
-        };
-        apply(&mut packet, 0);
-        apply(&mut other, 1);
-        packet.hover = None;
-        packet.picks.clear();
-        packet.drawn.clear();
-        let mirror_size = desktop_size;
-        let mut first = world.backends[0].render_view(packet);
-        let _second = world.backends[1].render_view(other);
-        if let Some(grading) = grading.as_ref() {
-            grading.encode(&self.device, &self.queue, &eyes.textures, grade);
-        }
-        // (the mirror configures the window's swapchain itself, and
-        // presents without the gate; an image kept from a frame the headset
-        // skipped is one of that swapchain's, which it then makes again)
-        if self.present_gate.holds() {
-            world.mirror.image_let_go();
-        }
-        self.present_gate.release();
-        first.stats.presented = world.mirror.present(
-            &self.device,
-            &self.queue,
-            &self.surface,
-            &sources[0],
-            (mirror_size.0, mirror_size.1),
-            &mut self.egui,
-            // (no interface on a device lost during the eyes' frames; the
-            // mirror checks again at its upload, #3844)
-            mirror_ui.as_ref().filter(|_| !self.lost.get()),
-            &self.lost,
-        );
-        // the window is the mirror's while the headset is on: report the mode
-        // its swapchain has, not the eye backend's, so that the viewer's frame
-        // limiter and its frame rate target know whether the screen paces it
-        first.stats.present_mode = Some(world.mirror.present_mode(self.config.present_mode));
-        if let Err(e) = world.session.end(grade) {
-            log::error!("XR world submission failed: {e}");
-            self.adopt_eye_workers(&mut world);
-            self.vr.finish(true);
-            self.motion_cut = true;
-            self.configure_window();
-        } else {
-            self.xr_world = Some(world);
-        }
-        Ok(first)
-    }
-
     pub fn render(&mut self, mut packet: FramePacket) -> FrameResult {
         // the 360° snapshot's panorama, before the frame: projected from the
         // cube the faces filled, its readback begun and answered by a later
@@ -15223,55 +14878,6 @@ impl Backend {
 
     fn render_frame(&mut self, packet: FramePacket) -> FrameResult {
         self.poll_shader_reload();
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if self.xr_world.is_none() && !self.vr.wanted() && self.vr.state() == crate::VrState::Stopping {
-            self.vr.finish(false);
-            self.motion_cut = true;
-        }
-
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if !self.xr_finished && self.xr_seed.is_some() && packet.index >= 600 && std::env::var_os("AURORA_DEMO_XR_WORLD").is_some() {
-            self.xr_finished = true;
-            self.vr.request(true);
-        }
-        // AURORA_DEMO_VR_CLOSED=<frame>: as if the VR runtime announced its
-        // closing at that frame (the viewer's renderer only, not an eye's)
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if !self.external && demo_vr_closed() == Some(packet.index) {
-            log::warn!("AURORA_DEMO_VR_CLOSED: the VR runtime is taken as closing");
-            self.vr.lose_runtime();
-        }
-        // between sessions, the runtime may announce it is closing
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if self.xr_world.is_none()
-            && !self.vr.wanted()
-            && !self.vr.runtime_lost()
-            && self.xr_polled.elapsed() >= XR_IDLE_POLL
-            && let Some((runtime, _)) = self.xr_seed.as_ref().and_then(|seed| seed.xr.as_ref())
-        {
-            self.xr_polled = std::time::Instant::now();
-            if crate::xr_frame::runtime_leaving(runtime) {
-                log::warn!("XR runtime closing: the viewer goes on without it");
-                self.vr.lose_runtime();
-            }
-        }
-        // a new VR request starts its tries afresh
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if !self.vr.wanted() && self.xr_world.is_none() {
-            self.xr_retry = (0, None);
-        }
-        // a lost device draws nothing until the app replaces the renderer
-        // (app/gpu_recovery.rs): the frame goes to `render_view`, which
-        // retires it as a skipped one, not to the headset's eyes and mirror
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        let packet = if !self.lost.get() && self.xr_seed.is_some() && (self.vr.wanted() || self.xr_world.is_some()) {
-            match self.render_xr(packet) {
-                Ok(result) => return result,
-                Err(packet) => *packet,
-            }
-        } else {
-            packet
-        };
         let mut packet = packet;
         let second = self.second_view_packet(&mut packet);
         let result = self.render_view(packet);
@@ -15360,12 +14966,8 @@ impl Backend {
                 return;
             };
             let mut init = (**seed).clone();
-            init.surface = Some(Arc::clone(&self.surface));
+            init.surface = (*self.surface).clone();
             init.external = true;
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            {
-                init.xr = None;
-            }
             init.width = packet.surface.width;
             init.height = packet.surface.height;
             init.output_format = Some(self.config.format);
@@ -15468,7 +15070,7 @@ impl Backend {
             return;
         };
         let mut init = (**seed).clone();
-        init.surface = Some(Arc::clone(&self.surface));
+        init.surface = (*self.surface).clone();
         init.width = self.config.width;
         init.height = self.config.height;
         init.output_format = Some(self.config.format);
@@ -15654,6 +15256,7 @@ impl Backend {
         }
         self.occlusion.harvest();
         self.cull.harvest();
+        self.cull.folderstorm_release(&self.device);
         self.depth_pick.harvest();
         self.depth_pick.harvest_clicks();
         self.drawn_pick.harvest();
@@ -16031,7 +15634,7 @@ impl Backend {
             } else {
                 Some(FrameTarget::Offscreen(texture))
             }
-        } else if snapshot.is_some() {
+        } else if snapshot.is_some() || self.surface.is_none() {
             // a photo is drawn offscreen at its size, never presented
             Some(FrameTarget::Offscreen(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("snapshot"),
@@ -16090,7 +15693,12 @@ impl Backend {
             if !surface.minimised && crate::present::take_main_outdated() && !self.external {
                 self.quiet_fsr_fg();
                 self.present_gate.release();
-                crate::present::configure_main(&self.surface, &self.device, &self.lost, &self.config);
+                crate::present::configure_main(
+                    self.surface.as_ref().expect("window presentation"),
+                    &self.device,
+                    &self.lost,
+                    &self.config,
+                );
             }
             if crate::frame_gen::mode().is_none() {
                 // (AMD's with TAA or FSR: DLSS has its own frame
@@ -16104,7 +15712,6 @@ impl Backend {
                     && (metalfx || self.taa.as_ref().is_some_and(|t| t.dlss.is_none()))
                     && !external_output
                     && !self.external
-                    && !self.vr.state().engaged()
                     && !surface.minimised
                     && crate::frame_gen::resize_settled(self.frame_gen_resized, std::time::Instant::now())
                     // (nor for a while after its pacing thread ended by itself)
@@ -16132,8 +15739,16 @@ impl Backend {
         }
         .as_mut()
         .filter(|_| !self.external)
-        .and_then(|fg| fg.present_target(&self.device, &self.queue, &self.lost, &self.surface, &self.config, index))
-        {
+        .and_then(|fg| {
+            fg.present_target(
+                &self.device,
+                &self.queue,
+                &self.lost,
+                self.surface.as_ref().expect("window presentation"),
+                &self.config,
+                index,
+            )
+        }) {
             // frame generation presents it itself, after the
             // generated frame (frame_gen.rs `present`)
             Some(FrameTarget::Offscreen(target))
@@ -16145,7 +15760,7 @@ impl Backend {
             // recovery makes a new window.
             None
         } else {
-            match crate::outside::image(self.surface.get_current_texture()) {
+            match crate::outside::image(self.surface.as_ref().expect("window frame").get_current_texture()) {
                 Ok(t) => Some(FrameTarget::Surface(t)),
                 Err(why) => {
                     crate::present::main_no_image(why);
@@ -23878,7 +23493,7 @@ impl Backend {
             self.present_gate.untracked();
             if fg_generated {
                 prof.mark("fg present");
-                let second = self.surface.get_current_texture();
+                let second = self.surface.as_ref().expect("window frame").get_current_texture();
                 prof.mark("fg acquire");
                 match crate::outside::image(second) {
                     Ok(t) => {

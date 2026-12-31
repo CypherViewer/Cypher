@@ -107,8 +107,37 @@ impl App {
         if self.demo && mcp_bridge::uploads::demo::wanted() && self.world.balance.is_none() {
             self.world.balance = Some(500);
         }
-        let runs = mcp_bridge::frame(&self.settings.local_assistant, &self.local_assistant_view());
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let restricted_host = self.hosted.is_some() && self.settings.rlva_enabled;
+        #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+        let restricted_host = false;
+        let runs = mcp_bridge::frame(&self.settings.local_assistant, &self.local_assistant_view(), restricted_host);
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        self.poll_assistant_routes();
         for call in runs {
+            if call.tool == folderstorm_mcp_bridge::protocol::preferences::ROUTES {
+                #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+                self.assistant_routes(call);
+                #[cfg(not(all(target_os = "linux", feature = "cypher-host")))]
+                call.answer(Err(ToolError::new(ErrorCode::NotAllowed, "Saved routes require a hosted session")));
+                continue;
+            }
+            if matches!(
+                call.tool.as_str(),
+                folderstorm_mcp_bridge::protocol::preferences::LIST | folderstorm_mcp_bridge::protocol::preferences::OPEN
+            ) {
+                let result = self.assistant_window(&call);
+                call.answer(result);
+                continue;
+            }
+            if matches!(
+                call.tool.as_str(),
+                folderstorm_mcp_bridge::protocol::preferences::GET | folderstorm_mcp_bridge::protocol::preferences::SET
+            ) {
+                let result = self.assistant_preferences(&call);
+                call.answer(result);
+                continue;
+            }
             if call.tool == "viewer_shutdown" {
                 if self.wearable_ui.suspended_for_shape
                     || self
@@ -367,7 +396,7 @@ impl App {
     }
 
     /// Folderstorm: a task script change, sent as the object's script
-    /// editor sends it (`SaveScript` to UpdateScriptTask, Mono, the running
+    /// editor sends it (`SaveScript` to UpdateScriptTask, the reviewed target, the running
     /// flag asked, the association read with the source; `SetScriptRunning`;
     /// `ScriptReset`), checked for RLVa just before, then the running state
     /// asked (mcp-task-scripts.md). Sent once: never again automatically.
@@ -385,12 +414,12 @@ impl App {
             )));
         }
         let check = match &send.action {
-            Action::Save { .. } => NetCommand::SaveScript {
+            Action::Save { compile, .. } => NetCommand::SaveScript {
                 request: Uuid::nil(),
                 target,
                 handle: send.handle,
                 options: aurora_net::scripts::ScriptOptions {
-                    compile: aurora_net::scripts::CompileTarget::Mono,
+                    compile: *compile,
                     running: false,
                     experience: Uuid::nil(),
                 },
@@ -417,6 +446,7 @@ impl App {
         match send.action {
             Action::Save {
                 source,
+                compile,
                 running,
                 experience,
                 ..
@@ -427,7 +457,7 @@ impl App {
                     target,
                     handle: send.handle,
                     options: aurora_net::scripts::ScriptOptions {
-                        compile: aurora_net::scripts::CompileTarget::Mono,
+                        compile,
                         running,
                         experience,
                     },
@@ -548,6 +578,12 @@ impl App {
             self.build.contents_changed(send.object);
         }
         log::info!("local assistant object change: {}", send.tool);
+        let command = match command {
+            NetCommand::Build(BuildCmd::CreateTaskItem { handle, item, enabled, .. }) => {
+                NetCommand::Build(self.build.prepare_task_item(handle, *item, enabled))
+            }
+            other => other,
+        };
         self.send(command);
     }
 
@@ -686,14 +722,9 @@ impl App {
         use navigation::Control;
         let denied = || ToolError::new(ErrorCode::NotAllowed, "control unavailable or restricted");
         let command = match action {
-            Control::Stand => NetCommand::OneShotControl(aurora_net::control::STAND_UP),
-            Control::Sit(handle, target) => NetCommand::RequestSit {
-                handle,
-                target,
-                offset: glam::Vec3::ZERO,
-            },
+            Control::Seat(seat) => seat.command(&self.world)?,
             Control::Face(yaw, pitch) => {
-                if self.autopilot.is_some() || self.vr_mode.is_some() || self.world.agent.is_sitting() {
+                if self.autopilot.is_some() || self.world.agent.is_sitting() {
                     return Err(denied());
                 }
                 if self.camera.mouselook() {
@@ -707,7 +738,7 @@ impl App {
                 return Ok(());
             }
             Control::Mouselook(enabled) => {
-                if self.vr_mode.is_some() || self.avatar_studio.active || self.camera.flycam.is_some() {
+                if self.avatar_studio.active || self.camera.flycam.is_some() {
                     return Err(denied());
                 }
                 if self.camera.mouselook() != enabled {
@@ -925,7 +956,7 @@ impl App {
                     },
                     handle: self.world.main_region.unwrap_or_default(),
                     options: aurora_net::scripts::ScriptOptions {
-                        compile: aurora_net::scripts::CompileTarget::Mono,
+                        compile: save.compile,
                         running: false,
                         experience: Uuid::nil(),
                     },

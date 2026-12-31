@@ -38,7 +38,8 @@ use aurora_net::build::{BuildCmd, ObjectProps, TaskItem, derez};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::objects::LIST_WAIT;
 use folderstorm_mcp_bridge::protocol::objects::{
-    LIST, NAME_MAX, PAGE_DEFAULT, PAGE_MAX, PUT, RECONCILE, REMOVE, RENAME, REZ_IDENTIFY, SNAPSHOT_SECONDS, STATUS, TAKE, TAKE_COPY,
+    CREATE_SCRIPT, LIST, NAME_MAX, PAGE_DEFAULT, PAGE_MAX, PUT, RECONCILE, REMOVE, RENAME, REZ_IDENTIFY, SNAPSHOT_SECONDS, STATUS, TAKE,
+    TAKE_COPY,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Ledger, State, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -125,6 +126,12 @@ enum Watch {
         asset_type: i8,
         /// The source's asset, compared here only (nil: hidden).
         source_asset: Uuid,
+    },
+    CreateScript {
+        before: HashSet<Uuid>,
+        name: String,
+        lua: bool,
+        owner: Uuid,
     },
     Rename {
         item: Uuid,
@@ -237,8 +244,9 @@ pub struct Objects {
     /// Folderstorm: the roots whose owner the building group's reads asked
     /// for (mcp-building.md).
     owner_asks: HashSet<Uuid>,
-    /// Only roots requested by a permission read or a write verification.
+    /// Only prims requested by a permission read or a write verification.
     permissions: HashMap<Uuid, Option<ObjectProps>>,
+    permission_order: VecDeque<Uuid>,
 }
 
 /// One prim the tools may act on.
@@ -291,6 +299,16 @@ fn world<'a>(cx: &Ctx<'a>) -> Result<&'a World, ToolError> {
 pub(super) fn shown(world: &World, text: &str) -> String {
     let text = world.rlva_privacy.apply(text);
     receipts::clean(&text, NAME_MAX * 2)
+}
+
+/// The hosted Build editor has already obtained full simulator properties
+/// for the root. Reuse the MCP per-prim ownership and restriction checks.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_build_target(world: &World, object: Uuid, root_owner: Uuid) -> Result<Target, ToolError> {
+    match target(world, Some(root_owner), object, None)? {
+        Found::Ok(t) => Ok(t),
+        Found::Owner(_) => Err(not_allowed("select an object with confirmed ownership")),
+    }
 }
 
 /// The prim `object` if the tools may act on it (module comment): its
@@ -513,6 +531,33 @@ fn compare(sent: &SentWait, items: &[TaskItem]) -> Option<End> {
                 ..End::default()
             })
         }
+        Watch::CreateScript { before, name, lua, owner } => {
+            let new: Vec<_> = items
+                .iter()
+                .filter(|i| {
+                    !before.contains(&i.item_id)
+                        && i.asset_type == 10
+                        && i.name == *name
+                        && i.owner_id == *owner
+                        && i.creator_id == *owner
+                        && aurora_net::scripts::is_slua_item(i.flags) == *lua
+                })
+                .collect();
+            match new.as_slice() {
+                [item] => Some(End {
+                    done: true,
+                    task_item: Some(item.item_id),
+                    ..End::default()
+                }),
+                [] => None,
+                _ => Some(End {
+                    candidates: new.iter().map(|i| i.item_id).take(receipts::IDS_MAX).collect(),
+                    why: Some("more than one matching new script appeared; identity is ambiguous"),
+                    settled: true,
+                    ..End::default()
+                }),
+            }
+        }
         Watch::Rename { item, name } => match items.iter().find(|i| i.item_id == *item) {
             Some(i) if i.name == *name => Some(End {
                 done: true,
@@ -599,6 +644,7 @@ impl Objects {
                 .map(|p| p.owner_id)
                 .filter(|o| !o.is_nil())
                 .or_else(|| self.owners.get(id).map(|(o, _)| *o))
+                .or_else(|| self.permissions(*id).map(|p| p.owner_id))
         };
         seen(&object).or_else(|| root.and_then(|r| seen(&r)))
     }
@@ -959,8 +1005,11 @@ impl Objects {
         if let Some(item) = end.task_item {
             reply["task_item_id"] = json!(item);
             reply["asset_identity_verified"] = json!(end.verified);
+            if matches!(sent.watch, Watch::CreateScript { .. }) {
+                reply["item_id_confirmed"] = json!(false);
+            }
         }
-        if matches!(sent.watch, Watch::Put { .. }) && !end.done {
+        if matches!(sent.watch, Watch::Put { .. } | Watch::CreateScript { .. }) && !end.done {
             reply["candidates"] = json!(end.candidates);
         }
         if let Watch::Take { copy, .. } = sent.watch {
@@ -1005,12 +1054,78 @@ impl Objects {
         let args = &call.arguments;
         match call.tool.as_str() {
             PUT => self.plan_put(args, cx, world, now, at_send),
+            CREATE_SCRIPT => self.plan_create_script(args, cx, world, now, at_send),
             RENAME | REMOVE => self.plan_item(&call.tool, args, cx, world, now, at_send),
             TAKE | TAKE_COPY => self.plan_take(call.tool == TAKE_COPY, args, cx, world, now, at_send),
             RECONCILE => self.plan_reconcile(args, cx, world, now, at_send),
             REZ_IDENTIFY => self.plan_rez(args, cx, world),
             _ => Err(err(ErrorCode::UnknownTool, "unknown tool")),
         }
+    }
+
+    fn plan_create_script(&self, args: &Value, cx: &Ctx, world: &World, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
+        let args = known(args, &["object_id", "snapshot_id", "name", "language"])?;
+        let object = uuid(args, "object_id")?;
+        let snapshot = self.check_snapshot(text(args, "snapshot_id")?, object, now, !at_send)?;
+        let target = self.owned(&cx.objects, world, object, None)?;
+        if world.rlva_contents_locked(target.idx) {
+            return Err(not_allowed("the object's contents are locked"));
+        }
+        let name = text(args, "name")?.trim();
+        if name.is_empty() || name.len() > NAME_MAX || name.contains('|') || name.chars().any(char::is_control) {
+            return Err(invalid(format!("name must be one line of 1 to {NAME_MAX} bytes without |")));
+        }
+        if snapshot.items.iter().any(|item| item.name == name) {
+            return Err(not_allowed("give the new script a unique name in this object's contents"));
+        }
+        let language = text(args, "language")?;
+        let lua = match language {
+            "lsl" => false,
+            "slua" => true,
+            _ => return Err(invalid("language must be lsl or slua")),
+        };
+        if lua && !world.regions.get(&target.handle).is_some_and(|r| r.lua_scripts) {
+            return Err(not_allowed("the object's region does not support SLua"));
+        }
+        let item = crate::build::BuildTool::new_script_item(world, object, name.to_owned(), lua);
+        // Use the same capability and subtype as the native Contents panel.
+        // The assistant creates it stopped; compiling and running are explicit.
+        let command = if crate::build::BuildTool::contents_create_cap(world, target.idx) {
+            BuildCmd::CreateTaskItem {
+                handle: target.handle,
+                item: Box::new(item),
+                enabled: false,
+                tag: 0,
+            }
+        } else {
+            BuildCmd::RezScript {
+                handle: target.handle,
+                local_id: target.local_id,
+                item: Box::new(item),
+                enabled: false,
+                group_id: world.groups.active,
+            }
+        };
+        let summary = aurora_i18n::tr!(
+            "fs-mcp-ask-object-create-script",
+            name = name.to_owned(),
+            object = self.label(world, &snapshot.name)
+        );
+        Ok(object_work(
+            Send {
+                tool: CREATE_SCRIPT,
+                object,
+                command: Some(command),
+                watch: Watch::CreateScript {
+                    before: snapshot.items.iter().map(|i| i.item_id).collect(),
+                    name: name.to_owned(),
+                    lua,
+                    owner: world.agent_id,
+                },
+            },
+            summary.to_string(),
+            json!({"object_id": object, "name": name, "language": language, "running": false}),
+        ))
     }
 
     fn plan_put(&self, args: &Value, cx: &Ctx, world: &World, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
@@ -1380,7 +1495,10 @@ impl Objects {
             }
             _ => {}
         }
-        if matches!(send.watch, Watch::Put { .. } | Watch::Rename { .. } | Watch::Remove { .. }) {
+        if matches!(
+            send.watch,
+            Watch::Put { .. } | Watch::CreateScript { .. } | Watch::Rename { .. } | Watch::Remove { .. }
+        ) {
             *self.edits.entry(send.object).or_default() += 1;
         }
         self.keep_facts(operation.clone(), facts);
@@ -1515,9 +1633,15 @@ impl Objects {
     }
 
     pub(super) fn request_permissions(&mut self, object: Uuid, handle: u64, local_id: u32) {
-        if self.permissions.len() >= 256 {
-            self.permissions.clear();
+        // A full selection can have 256 permission reads. Roll the
+        // oldest one off instead of dropping the first half of a batch.
+        self.permission_order.retain(|key| *key != object);
+        if self.permission_order.len() >= super::building::REVISIONS_MAX
+            && let Some(old) = self.permission_order.pop_front()
+        {
+            self.permissions.remove(&old);
         }
+        self.permission_order.push_back(object);
         self.permissions.insert(object, None);
         if !self
             .wants

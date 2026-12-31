@@ -18,7 +18,7 @@ use crate::world::inventory::{FetchState, Folder, actions};
 use aurora_net::build::{ObjectProps, TaskItem};
 use aurora_net::inventory::InvFolder;
 use aurora_net::scripts::experiences::ScriptExperiences;
-use aurora_net::scripts::{ScriptSaved, ScriptTarget};
+use aurora_net::scripts::{CompileTarget, ScriptSaved, ScriptTarget};
 use aurora_net::{ChatMessage, ChatSourceType, ChatType, NetEvent};
 use folderstorm_mcp_bridge::protocol::objects::{LIST, STATUS as OPERATION_STATUS};
 use folderstorm_mcp_bridge::protocol::task_scripts::{DEBUG_POLL, GET, PREVIEW, RESET, SAVE, SET_RUNNING, STATUS};
@@ -181,7 +181,7 @@ impl Sim {
     /// a no-copy script, an SLua script, a notecard.
     fn plaza() -> Sim {
         let mut lua = task_item(4, "Lua", 10, 0x7fff_ffff);
-        lua.flags = 1;
+        lua.flags = 0x0100_0001;
         let items = vec![
             task_item(1, "Door", 10, 0x7fff_ffff),
             task_item(2, "Sealed", 10, 0x7fff_ffff & !actions::MODIFY),
@@ -196,6 +196,7 @@ impl Sim {
             experiences.insert(item.item_id, Ok(Uuid::nil()));
         }
         experiences.insert(script_id(1), Ok(EXPERIENCE));
+        sources.insert(script_id(4), "print(1)".into());
         Sim {
             owner: DEMO_AGENT,
             serial: 5,
@@ -271,7 +272,11 @@ impl Sim {
                         object_id: query.object,
                         item_id: query.item,
                         running,
-                        compile: Some(aurora_net::scripts::CompileTarget::Mono),
+                        compile: self
+                            .items
+                            .iter()
+                            .find(|i| i.item_id == query.item)
+                            .map(|i| CompileTarget::for_item(i.flags)),
                     },
                     now,
                 );
@@ -424,6 +429,8 @@ fn a_read_gives_the_source_and_a_hash_never_an_asset_id() {
     let now = Instant::now();
     let read = get(&mut desk, &world, &mut sim, script_id(1), now).expect("read");
     assert_eq!(read["text"], SOURCE);
+    assert_eq!(read["language"], "lsl");
+    assert_eq!(read["compiler"], "mono");
     assert_eq!(read["editable"], true, "{read}");
     assert_eq!(read["complete"], true);
     assert_eq!(read["experience"], "kept");
@@ -451,10 +458,16 @@ fn reads_follow_the_script_editor_rights_and_the_prim_rules() {
     // a notecard is not a script
     let e = get(&mut desk, &world, &mut sim, script_id(5), now).expect_err("refused");
     assert_eq!(e.code, ErrorCode::InvalidArguments);
-    // SLua and an unknown association: readable, not editable
+    // A future script subtype must not be mistaken for LSL.
+    sim.items[3].flags = 2;
+    let e = get(&mut desk, &world, &mut sim, script_id(4), now).expect_err("unsupported subtype");
+    assert_eq!(e.code, ErrorCode::InvalidArguments);
+    sim.items[3].flags = 1;
+    // An unknown association makes either language read-only.
+    sim.experiences.insert(script_id(4), Err("no capability".into()));
     let lua = get(&mut desk, &world, &mut sim, script_id(4), now).expect("read");
     assert_eq!(lua["editable"], false);
-    assert!(lua["not_editable"].as_str().is_some_and(|w| w.contains("SLua")));
+    assert!(lua["not_editable"].as_str().is_some_and(|w| w.contains("Experience")));
     assert!(lua["snapshot_hash"].is_null());
     sim.experiences.insert(script_id(1), Err("no capability".into()));
     let unknown = get(&mut desk, &world, &mut sim, script_id(1), now).expect("read");
@@ -509,6 +522,96 @@ fn viewscript_refuses_reads_and_saves_and_edit_refuses_saves() {
 }
 
 #[test]
+fn slua_needs_explicit_language_and_preserves_the_experience_and_requested_state() {
+    let world = plaza();
+    let mut sim = Sim::plaza();
+    let item = script_id(4);
+    sim.experiences.insert(item, Ok(EXPERIENCE));
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let read = get(&mut desk, &world, &mut sim, item, now).expect("read SLua");
+    assert_eq!(read["language"], "slua");
+    assert_eq!(read["compiler"], "luau");
+    assert_eq!(read["editable"], true);
+    let preview = json!({
+        "object_id": the_box(), "item_id": item, "snapshot_hash": read["snapshot_hash"],
+        "text": "print(2)", "language": "slua",
+    });
+    let result = take(&mut desk, &world, PREVIEW, preview, now);
+    let diff = answered(&result).expect("preview SLua");
+    assert_eq!(diff["compiler"], "luau");
+    assert_eq!(diff["unchanged"], false);
+    let mut args = save_args(&read, "print(2)", "lua-ok");
+    args["language"] = json!("slua");
+    args["compiler"] = json!("luau");
+    args["running"] = json!(true);
+    let answer = take(&mut desk, &world, SAVE, args, now);
+    let send = run(&mut desk, &world, &mut sim, now).expect("sent");
+    assert!(matches!(send.action, Action::Save {
+        compile: CompileTarget::Luau, running: true, experience: EXPERIENCE, source, ..
+    } if source == "print(2)"));
+    let saved = answered(&answer).expect("saved SLua");
+    assert_eq!(saved["source_saved"], true);
+    assert_eq!(saved["compiled"], true);
+    assert_eq!(saved["language"], "slua");
+    assert_eq!(saved["compiler"], "luau");
+    assert_eq!(saved["requested_running"], true);
+    let again = take(&mut desk, &world, SAVE, save_args(&saved, SOURCE, "lua-implicit"), now);
+    assert_eq!(
+        refused_code(&again),
+        ErrorCode::InvalidArguments,
+        "the upload's snapshot stays SLua"
+    );
+    let snap = snapshot(&mut desk, &world, &mut sim, now);
+    let answer = take(
+        &mut desk,
+        &world,
+        STATUS,
+        json!({"object_id": the_box(), "snapshot_id": snap, "item_id": item}),
+        now,
+    );
+    sim.serve(&mut desk, &world, now);
+    let status = answered(&answer).expect("status");
+    assert_eq!(status["language"], "slua");
+    assert_eq!(status["compiler"], "luau");
+    assert_eq!(status["mono"], false);
+    assert_eq!(status["running"], true);
+}
+
+#[test]
+fn task_script_edits_cannot_convert_a_script_or_reuse_changed_rights() {
+    let world = plaza();
+    let mut sim = Sim::plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let lua = get(&mut desk, &world, &mut sim, script_id(4), now).expect("read SLua");
+    let lsl = get(&mut desk, &world, &mut sim, script_id(1), now).expect("read LSL");
+    for (id, read, options) in [
+        ("implicit", &lua, json!({})),
+        ("target", &lua, json!({"compiler":"luau"})),
+        ("mono", &lua, json!({"language":"slua","compiler":"mono"})),
+        ("mismatch", &lsl, json!({"language":"slua"})),
+    ] {
+        let mut args = save_args(read, "print(2)", id);
+        args.as_object_mut()
+            .expect("args")
+            .extend(options.as_object().expect("options").clone());
+        let answer = take(&mut desk, &world, SAVE, args, now);
+        assert_eq!(refused_code(&answer), ErrorCode::InvalidArguments, "{id}");
+    }
+    sim.items[3].flags = 0;
+    sim.items[0].owner_mask &= !actions::MODIFY;
+    desk.task_script_observe(&sim.listing(), now);
+    let mut args = save_args(&lua, "print(3)", "changed-language");
+    args["language"] = json!("slua");
+    let answer = take(&mut desk, &world, SAVE, args, now);
+    assert_eq!(refused_code(&answer), ErrorCode::Stale);
+    let answer = take(&mut desk, &world, SAVE, save_args(&lsl, SOURCE, "changed-rights"), now);
+    assert_eq!(refused_code(&answer), ErrorCode::Stale);
+    assert!(run(&mut desk, &world, &mut sim, now).is_none());
+}
+
+#[test]
 fn a_save_asks_keeps_the_experience_and_answers_with_the_uploads_snapshot() {
     let world = plaza();
     let mut sim = Sim::plaza();
@@ -525,6 +628,7 @@ fn a_save_asks_keeps_the_experience_and_answers_with_the_uploads_snapshot() {
     assert!(matches!(
         send.action,
         Action::Save {
+            compile: CompileTarget::Mono,
             running: false,
             experience: EXPERIENCE,
             ..

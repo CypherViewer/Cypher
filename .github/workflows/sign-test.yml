@@ -44,7 +44,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          cargo build --release --locked -p aurora-viewer --features xr-static-loader
+          cargo build --release --locked -p aurora-viewer
           "VERSION=$((Get-Item target/release/aurora-viewer.exe).VersionInfo.ProductVersion)" >> $env:GITHUB_ENV
       - name: Sign (test certificate)
         uses: ./.github/actions/signpath-sign

@@ -39,6 +39,7 @@ on:
       - .github/workflows/release.yml
       - scripts/package.ps1
       - scripts/build-tailslide.ps1
+      - scripts/prepare-luau.py
       - scripts/build-cypher-installer.ps1
       - packaging/windows/**
       - crates/folderstorm-mcp/**
@@ -104,8 +105,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:TAG -ne 'dry-run') { $env:AURORA_VERSION_TAG = $env:TAG }
-          # the OpenXR loader built in: the published exe needs nothing beside it
-          cargo build --release --locked -p aurora-viewer --features xr-static-loader
+          cargo build --release --locked -p aurora-viewer
           cargo build --release --locked -p folderstorm-mcp
           ./scripts/build-tailslide.ps1
       - name: Verify compiled version
@@ -438,7 +438,7 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) { print $2; exit }')"
           if [ -z "$identity" ]; then echo "no Developer ID Application identity of team $TEAM_ID in the certificate"; exit 1; fi
-          for tool in cypher-mcp tailslide; do
+          for tool in cypher-mcp tailslide luau-compile; do
             codesign --force --options runtime --timestamp --sign "$identity" "$APP/Contents/MacOS/$tool"
           done
           codesign --force --options runtime --timestamp --entitlements packaging/macos/aurora-viewer.entitlements --sign "$identity" "$APP"
@@ -459,7 +459,7 @@ jobs:
       - name: Sign (ad hoc)
         if: env.SIGNED != 'true'
         run: |
-          for tool in cypher-mcp tailslide; do
+          for tool in cypher-mcp tailslide luau-compile; do
             codesign --force --sign - "$APP/Contents/MacOS/$tool"
           done
           codesign --force --sign - "$APP"

@@ -70,11 +70,6 @@
         "tooltip": ""
       },
       {
-        "icon": "device-vision-pro-filled",
-        "command": "vr_view",
-        "tooltip": ""
-      },
-      {
         "icon": "separator-vertical",
         "command": "divider:aurora-camera-inventory",
         "tooltip": ""

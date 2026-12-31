@@ -173,7 +173,9 @@ fn every_tool_is_listed_whatever_the_viewer() {
     .expect("json");
     assert_eq!(
         a["result"]["tools"].as_array().expect("tools").len(),
-        folderstorm_mcp_bridge::protocol::all().count()
+        folderstorm_mcp_bridge::protocol::all()
+            .filter(|t| t.name != folderstorm_mcp_bridge::protocol::preferences::ROUTES)
+            .count()
             + folderstorm_mcp::routing::LOCAL_TOOLS.len()
             + folderstorm_mcp_bridge::controller::HOST_TOOLS.len()
     );
@@ -311,6 +313,60 @@ fn a_tool_the_viewer_lacks_is_refused_before_sending() {
             .expect("text")
             .starts_with("unsupported:")
     );
+}
+
+#[test]
+fn discovery_never_sends_grouped_edits_to_a_building_v2_viewer() {
+    for version in [2, 3] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let session = "vs-0123456789abcdef0123456789abcdef";
+        let other = OtherViewer::start(
+            dir.path(),
+            205,
+            json!({
+                "api":1, "product":"P", "version":"x", "read_allowed":true,
+                "capabilities":{"building":version,"login_binding":1,"receipts":1},
+                "viewer_session":session
+            }),
+        );
+        let mut v = viewer(dir.path());
+        let root = "00000000-0000-0000-0000-000000000001";
+        let child = "00000000-0000-0000-0000-000000000002";
+        let children = json!([{"object_id":child,"revision":"child-read"}]);
+        for (name, args) in [
+            (
+                "build_object_link",
+                json!({"object_id":root,"revision":"root-read","children":children,"client_request_id":"link"}),
+            ),
+            (
+                "build_object_unlink",
+                json!({"object_id":root,"revision":"root-read","all":true,"client_request_id":"dissolve"}),
+            ),
+            (
+                "build_object_edit",
+                json!({"object_id":root,"revision":"root-read","children":children,"action":"unlink","client_request_id":"detach"}),
+            ),
+        ] {
+            let result = v.call(name, args.clone());
+            if version == 2 {
+                assert_eq!(result.expect_err("unsupported").code, ErrorCode::Unsupported);
+                assert!(other.calls().is_empty());
+            } else {
+                result.expect("accepted");
+                let sent = other.calls().pop().expect("forwarded");
+                assert_eq!(sent["tool"], name);
+                assert_eq!(sent["arguments"], args);
+                assert_eq!(sent["session"], session);
+                assert_eq!(sent["features"]["building"], 3);
+            }
+        }
+        v.call(
+            "build_object_edit",
+            json!({"action":"unlink","object_id":child,"revision":"child-read","client_request_id":"one"}),
+        )
+        .expect("single-child edits remain compatible");
+        assert_eq!(other.calls().len(), if version == 2 { 1 } else { 4 });
+    }
 }
 
 #[test]

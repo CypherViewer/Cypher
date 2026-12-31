@@ -1,0 +1,467 @@
+/* Native compact transform inspector, with the three axis inputs side-by-side. */
+#buildTools {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  height: 100%;
+  min-width: 0;
+  padding: 6px 10px 10px;
+  font-size: 13px;
+}
+#buildTools :is(.buildBar, .buildTitle, .buildGrid, .buildShape, button) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-width: 0;
+  margin: 0;
+}
+#buildTools :is(small, .buildEmpty, .buildDescription) {
+  color: var(--soft);
+  font-size: 12px;
+}
+#buildTools .buildEmpty {
+  padding: 20px 15px;
+  text-align: center;
+}
+#buildTools .buildIcon,
+#buildTools svg {
+  display: block;
+  flex: none;
+  height: 16px;
+  width: 16px;
+}
+#buildTools .buildTitle {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+#buildTools .buildTitle .buildIcon {
+  color: var(--green);
+}
+#buildTools .buildBody {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  padding: 4px;
+  overscroll-behavior: contain;
+}
+#buildTools .buildBody > * {
+  flex: none;
+}
+#buildTools .buildDescription {
+  overflow-wrap: anywhere;
+  max-height: 4.1em;
+  overflow: auto;
+}
+#buildTools :is(input, select, button) {
+  font-size: 13px;
+  margin: 0;
+  min-height: 28px;
+  padding: 4px 6px;
+}
+#buildTools :is(input, select) {
+  background: var(--field);
+  min-width: 0;
+}
+#buildTools input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+#buildTools input:invalid {
+  border-color: var(--bad);
+}
+#buildTools input:disabled {
+  color: var(--soft);
+}
+#buildTools button {
+  padding-inline: 10px;
+}
+#buildTools .buildBar:first-child button {
+  background: none;
+  flex: 1;
+}
+#buildTools .buildBar:first-child button:is(:hover, [aria-pressed="true"]) {
+  background: var(--raised);
+  color: var(--green);
+}
+#buildTools .buildBar:last-child {
+  justify-content: end;
+}
+#buildTools .buildApply {
+  background: var(--accent);
+  color: var(--ink);
+}
+#buildTools .buildVector {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  padding: 8px 9px;
+  background: var(--bar);
+  border-radius: var(--radius);
+}
+#buildTools .buildVector strong {
+  grid-column: 1/-1;
+  font-weight: 600;
+}
+#buildTools .buildVector label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--green);
+}
+#buildTools .buildAxis {
+  cursor: ew-resize;
+  user-select: none;
+}
+#buildTools .buildAxis input {
+  cursor: text;
+}
+#buildTools .buildExpression {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+#buildTools .buildExpression small {
+  grid-column: 1/-1;
+}
+#buildTools .buildExpression + .buildBar:last-child {
+  display: none;
+}
+#buildTools input::-webkit-inner-spin-button {
+  appearance: none;
+}
+#buildTools .buildGrid {
+  justify-content: end;
+  color: var(--soft);
+}
+#buildTools .buildGrid input {
+  width: 73px;
+}
+#buildTools .buildHint:empty {
+  display: none;
+}
+#buildTools .buildShape {
+  margin-block: 8px;
+}
+#buildTools .buildShape select {
+  flex: 1;
+}
+@container (width < 325px) {
+  #buildTools .buildVector {
+    padding: 6px 5px;
+    gap: 4px;
+  }
+  #buildTools .buildVector label {
+    gap: 2px;
+  }
+  #buildTools .buildVector input {
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+}
+
+#buildTools .buildVector strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#buildTools .buildVector .buildUniform {
+  font-weight: 400;
+  color: var(--soft);
+  cursor: pointer;
+}
+#buildTools .buildUniform input {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+}
+#buildTools .buildTabs button {
+  flex: 1;
+  justify-content: center;
+}
+#buildTools .buildTabs button[aria-pressed="true"] {
+  color: var(--green);
+  background: var(--bar);
+}
+#buildTools .buildGeometry {
+  display: grid;
+  grid-template-columns: 1.25fr repeat(2, minmax(0, 1fr));
+  align-items: center;
+  background: var(--bar);
+  padding: 9px;
+  gap: 7px;
+  border-radius: var(--radius);
+}
+#buildTools .buildGeometry strong {
+  color: var(--green);
+}
+#buildTools .buildGeometry select {
+  grid-column: span 2;
+  width: 100%;
+}
+#buildTools .buildGeometry input {
+  width: 100%;
+}
+
+#buildTools .buildVectorActions {
+  display: flex;
+  gap: 3px;
+}
+#buildTools .buildVectorActions button {
+  margin: 0;
+  padding: 3px;
+  min-height: 22px;
+  color: var(--soft);
+  background: transparent;
+}
+#buildTools .buildVectorActions button:enabled:hover {
+  color: var(--green);
+  background: var(--raised);
+}
+#buildTools .buildVectorMenu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+#buildTools .buildVectorMenu button {
+  width: 100%;
+  text-align: start;
+  background: transparent;
+}
+#buildTools .buildVectorMenu button:enabled:is(:hover, :focus-visible) {
+  background: var(--raised);
+}
+@container (width < 325px) {
+  #buildTools .buildGeometry {
+    gap: 5px;
+    padding: 5px;
+  }
+  #buildTools .buildGeometry input {
+    font-size: 12px;
+    padding: 3px;
+  }
+}
+
+#buildTools .buildTabs {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#buildTools .buildTabs button {
+  min-width: max-content;
+  flex: 1 1 auto;
+  font-size: 12px;
+  padding-inline: 4px;
+}
+#buildTools .buildParts {
+  margin: 0;
+  gap: 4px;
+}
+#buildTools .buildParts span {
+  color: var(--soft);
+  margin-inline-end: 3px;
+}
+#buildTools .buildParts button {
+  justify-content: center;
+  padding: 4px;
+  min-width: 28px;
+  background: transparent;
+  color: var(--soft);
+}
+#buildTools .buildParts button:enabled:is(:hover, :focus-visible) {
+  background: var(--raised);
+  color: var(--green);
+}
+@container (width < 275px) {
+  #buildTools .buildParts span {
+    display: none;
+  }
+}
+#buildTools .buildLinkEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+#buildTools .buildLinkEditor strong {
+  color: var(--green);
+  margin-top: 4px;
+  font-weight: 600;
+}
+#buildTools .buildLinkEditor .buildBar {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#buildTools .buildLinkEditor button {
+  flex: auto;
+  justify-content: center;
+  font-size: 12px;
+  padding-inline: 7px;
+}
+#buildTools :is(.buildLinkList, .buildDetachList) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--bar);
+  border-radius: var(--radius);
+  max-height: 170px;
+  overflow: auto;
+  padding: 4px;
+}
+#buildTools .buildLinkRow,
+#buildTools .buildLinkEditor label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 3px 5px;
+  border-radius: var(--radius);
+}
+#buildTools .buildLinkEditor label {
+  flex: 1;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#buildTools .buildLinkRow button {
+  flex: none;
+}
+#buildTools .buildLinkRow small {
+  display: block;
+}
+#buildTools .buildLinkEditor input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+#buildTools .buildLinkEditor label:is(:hover, :has(:checked)) {
+  color: var(--green);
+  background: var(--raised);
+}
+#buildTools .buildDetachList {
+  grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));
+}
+#buildTools .buildLinkEditor .buildRootChoice {
+  justify-content: space-between;
+}
+#buildTools .buildRootChoice button {
+  flex: none;
+  min-width: 92px;
+}
+#buildTools .buildRootChoice button:enabled {
+  background: var(--accent);
+  color: var(--ink);
+}
+@container (width < 340px) {
+  #buildTools .buildLinkEditor {
+    gap: 4px;
+  }
+  #buildTools .buildLinkRow {
+    padding: 1px 3px;
+  }
+}
+#buildTools .buildFace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+#buildTools .buildFace dd:has(input[type="color"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#buildTools .buildFace .buildGeneral input[type="color"] {
+  flex: 1;
+  min-width: 30px;
+}
+#buildTools .buildFace output {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+#buildTools .buildGeneral {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px;
+  background: var(--bar);
+  border-radius: var(--radius);
+  margin: 0;
+}
+#buildTools .buildGeneral dt {
+  color: var(--soft);
+}
+#buildTools .buildGeneral dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#buildTools .buildContents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#buildTools .buildContents button {
+  padding-inline: 6px;
+  flex: 1;
+  justify-content: center;
+}
+#buildTools .buildItem {
+  display: grid;
+  padding: 6px;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+#buildTools .buildItem:has(.buildRead) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+#buildTools .buildRead {
+  grid-area: 1 / 2 / 3 / 3;
+}
+#buildTools .buildItem:nth-child(odd) {
+  background: var(--bar);
+}
+#buildTools .buildItem strong {
+  font-weight: 500;
+}
+@container (width < 330px) {
+  #buildTools .buildContents .buildIcon {
+    display: none;
+  }
+  #buildTools .buildTabs button {
+    font-size: 11.5px;
+    padding-inline: 2px;
+  }
+}
+
+#buildTools .buildTitle .buildVectorActions {
+  margin-left: auto;
+  flex: none;
+}
+#buildTools .buildGeneral input:not([type="checkbox"]),
+#buildTools .buildGeneral select {
+  width: 100%;
+}
+#buildTools .buildGeneral input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  display: block;
+}
+
+#buildTools .buildGeneral input[type="color"] {
+  height: 28px;
+  padding: 2px;
+}

@@ -4289,6 +4289,7 @@ fn rlva_locked_attachment_and_restrained_seat_keep_their_contents_place_and_link
                 item: item(),
             },
             BuildCmd::CreateTaskItem {
+                enabled: true,
                 handle,
                 item: item(),
                 tag: 1,

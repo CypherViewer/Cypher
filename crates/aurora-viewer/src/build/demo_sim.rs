@@ -674,7 +674,17 @@ impl DemoSim {
                 vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
             }
             BuildCmd::Link { handle, local_ids } => {
-                let ids = Self::uuids(world, *handle, local_ids);
+                // The wire message carries roots only. The simulator
+                // flattens every incoming family under the chosen root.
+                // Snapshot all transforms before applying a single update.
+                let mut seen = std::collections::HashSet::new();
+                let ids: Vec<_> = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id))
+                    .flat_map(|idx| super::family(world, idx))
+                    .filter_map(|idx| world.objects.get(idx).map(|o| o.full_id))
+                    .filter(|id| seen.insert(*id))
+                    .collect();
                 let Some(root) = ids.first().and_then(|id| world.objects.index_of_uuid(id)) else {
                     return Vec::new();
                 };
@@ -979,15 +989,17 @@ impl DemoSim {
                             },
                         ));
                     }
-                    self.running
-                        .insert((id, script_id), (*enabled, aurora_net::scripts::CompileTarget::Mono));
+                    self.running.insert(
+                        (id, script_id),
+                        (*enabled, aurora_net::scripts::CompileTarget::for_item(item.flags)),
+                    );
                 }
                 self.props_of(world, id).inventory_serial = serial;
                 self.reply_props(world, &ids)
             }
             // CreateTaskInventoryItem: the region writes the new item, a
             // running Mono or Luau script or an empty notecard
-            BuildCmd::CreateTaskItem { item, tag, .. } => {
+            BuildCmd::CreateTaskItem { item, enabled, tag, .. } => {
                 let id = item.parent_id;
                 if world.objects.index_of_uuid(&id).is_none() {
                     return vec![NetEvent::CapReply {
@@ -1011,7 +1023,7 @@ impl DemoSim {
                     } else {
                         aurora_net::scripts::CompileTarget::Mono
                     };
-                    self.running.insert((id, item_id), (true, vm));
+                    self.running.insert((id, item_id), (*enabled, vm));
                 }
                 self.props_of(world, id).inventory_serial = serial;
                 let mut events = self.reply_props(world, &[id]);

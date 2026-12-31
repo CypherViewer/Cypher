@@ -208,7 +208,7 @@ impl App {
     /// an edit ends the offsets a force put in place, as an edit in
     /// Preferences does (`preserve_camera_settings`). Saved once the
     /// pointer is released; its save goes the Controls window's way.
-    pub(super) fn camera_position_window(&mut self, ctx: &egui::Context, p: &Palette) {
+    pub(super) fn camera_position_window(&mut self, ctx: &egui::Context, p: &Palette) -> bool {
         self.camera_position_demo();
         let locked = self.world.rlva.camera_preset_locked(uuid::Uuid::nil());
         let mut open = self.panels.camera_position;
@@ -221,9 +221,11 @@ impl App {
         if out.save_settings {
             self.settings.save();
         }
+        let changed = out.save_settings || out.save.is_some();
         if let Some(name) = out.save {
             self.control_action(ControlAction::SaveShot(name));
         }
+        changed
     }
 
     /// AURORA_DEMO_CONTROLS=position | classic-position (#4587): the

@@ -322,12 +322,10 @@ What each part tells the one who fixes it:
   during the session (Preferences › Graphics, on by default), how many, and for the first
   five when in the session, how long the recovery took and whether it came
   back with the safe graphics. Only shown when the session ended badly later.
-- **Renderer restarts that failed**: the starts of a new renderer that
-  failed, after a graphics card reset or when the viewer reopens without
-  the VR runtime: how many, how many of them gave up (the viewer then
-  closes), and for the first five when in the session, why, and how it
-  went on: the renderer was started again, the viewer gave up, or the
-  session ended in the wait before the next start
+- **Renderer restarts that failed** counts failed attempts to restart the
+  renderer after a graphics card reset and how many forced the viewer to
+  close. For the first five failures it records the time, reason and outcome.
+  The viewer either tried again, gave up or closed before the next attempt
   (`2 (1 gave up): at 310 s, the new device was lost while the renderer
   started, started again; at 312 s, the renderer's start panicked on the
   new device, gave up`). The reasons are fixed words: the new device was
@@ -372,9 +370,6 @@ What each part tells the one who fixes it:
   dump names stay local; the registry values and dumps are read when the
   report is built and may have changed since the crash. The queries share
   one two-second budget.
-- **XR runtime**: the VR runtime of the session, as a fixed name (SteamVR,
-  Meta, Virtual Desktop, Monado, Windows Mixed Reality or other), and
-  whether it created the Vulkan device. Only shown when one was loaded.
 - **Last state**: screen, frame rate, frame time, window size, graphics
   preset, memory (the viewer's working set, and what it has committed,
   resident or paged out; of that, on Windows, what its own allocator has
@@ -428,7 +423,7 @@ What each part tells the one who fixes it:
   window state. It also tells the cause of a GPU loss
   apart from another: the graphics switches on (shadows level, contact
   shadows, ambient occlusion, SSR, anti-aliasing, bloom, indirect light,
-  probes, render scale, draw distance, VR, and photo when one was drawn in
+  probes, render scale, draw distance, and photo when one was drawn in
   the last 10 seconds), every option of Preferences › Graphics (a switch's
   word when it is on, a level or an amount as its word and a number, a
   fraction in hundredths, an option only while the page lets it be chosen,

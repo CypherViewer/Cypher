@@ -337,18 +337,10 @@ impl BuildTool {
     /// writes its default SLua script.
     pub fn new_script(&mut self, world: &World, idx: usize, lua: bool) {
         let Some(o) = world.objects.get(idx) else { return };
-        let mut item = Self::new_task_item(
-            world,
-            o.full_id,
-            AT_LSL_TEXT,
-            IT_LSL,
-            aurora_i18n::tr!("extra-new-script").into(),
-            new_script_description(now_unix()),
-        );
-        item.flags = u32::from(lua);
+        let item = Self::new_script_item(world, o.full_id, aurora_i18n::tr!("extra-new-script").into(), lua);
         let (handle, local_id, object_id) = (o.key.region, o.key.local_id, o.full_id);
         if Self::contents_create_cap(world, idx) {
-            self.create_task_item(handle, item);
+            self.create_task_item(handle, item, true);
             return;
         }
         self.send(BuildCmd::RezScript {
@@ -377,18 +369,30 @@ impl BuildTool {
             aurora_i18n::tr!("common-new-notecard").into(),
             new_item_description(now_unix(), "note card"),
         );
-        self.create_task_item(o.key.region, item);
+        self.create_task_item(o.key.region, item, true);
     }
 
-    fn create_task_item(&mut self, handle: aurora_net::RegionHandle, item: TaskItem) {
+    pub(crate) fn new_script_item(world: &World, object: Uuid, name: String, lua: bool) -> TaskItem {
+        let mut item = Self::new_task_item(world, object, AT_LSL_TEXT, IT_LSL, name, new_script_description(now_unix()));
+        item.flags = u32::from(lua);
+        item
+    }
+
+    fn create_task_item(&mut self, handle: aurora_net::RegionHandle, item: TaskItem, enabled: bool) {
+        let command = self.prepare_task_item(handle, item, enabled);
+        self.send(command);
+    }
+
+    pub(crate) fn prepare_task_item(&mut self, handle: aurora_net::RegionHandle, item: TaskItem, enabled: bool) -> BuildCmd {
         let tag = self.next_tag;
         self.next_tag += 1;
         self.caps.insert(tag, super::edits::CapPurpose::CreateTaskItem(item.parent_id));
-        self.send(BuildCmd::CreateTaskItem {
+        BuildCmd::CreateTaskItem {
             handle,
             item: Box::new(item),
+            enabled,
             tag,
-        });
+        }
     }
 
     /// The CreateTaskInventoryItem answer: on success the listing is asked

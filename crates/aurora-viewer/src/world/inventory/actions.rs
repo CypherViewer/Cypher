@@ -82,17 +82,13 @@ pub const FULL: u32 = COPY | MODIFY | TRANSFER;
 /// either: no window reads the rights then, and the stricter answer is the
 /// safe one.
 pub fn agent_mask(item: &InvItem, agent: Uuid) -> u32 {
-    if owned_by(item, agent) {
-        item.owner_mask
-    } else {
-        item.everyone_mask
-    }
+    aurora_net::inventory::agent_mask(item, agent)
 }
 
 /// Whether `agent` owns `item` itself, as [`agent_mask`] reads it: not a
 /// group's item, nor someone else's (the Library's account included).
 fn owned_by(item: &InvItem, agent: Uuid) -> bool {
-    owns(item.group_owned, item.owner, agent)
+    aurora_net::inventory::owned_by(item, agent)
 }
 
 /// LLPermissions::allowOperationBy's owner branch: not group-owned, and the

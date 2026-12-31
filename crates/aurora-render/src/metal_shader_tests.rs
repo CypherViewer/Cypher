@@ -166,7 +166,7 @@ fn modules() -> Vec<Module> {
     let far_files_terrain: &[&str] = &["common.wgsl", "water_spectrum.wgsl", "object.wgsl", "env.wgsl", "far_terrain.wgsl"];
     let st_files: &[&str] = &["common.wgsl", "water_spectrum.wgsl", "object.wgsl", "env.wgsl"];
 
-    let mut list = vec![
+    vec![
         // the scene, the impostors and what is made of the same three files
         module("scene, every path", scene_files, move |f| {
             crate::renderer::scene_shader_source(f, all)
@@ -401,10 +401,7 @@ fn modules() -> Vec<Module> {
         traced("gi trace, counted", &["gi_trace.wgsl", "gi_count.wgsl"], |_| {
             crate::rt_gi_probes::trace_source(true)
         }),
-    ];
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    list.push(module("headset grade", &[], |_| crate::vr_mirror::HEADSET_GRADE_SHADER.to_owned()));
-    list
+    ]
 }
 
 /// Cuts a long message to its first lines.

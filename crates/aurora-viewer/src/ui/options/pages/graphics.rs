@@ -753,6 +753,7 @@ fn frames_per_second(cx: &mut Cx) {
             &field!(gaming_mode_leave_on_focus),
         );
     });
+    super::folderstorm_characters::group(cx);
 }
 
 /// Power saving's limits (power_saving.rs): the frame rate in Low Power

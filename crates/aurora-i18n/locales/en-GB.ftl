@@ -958,3 +958,13 @@ fs-mcp-ask-build-surface = Change face { $face } of the object “{ $object }”
 fs-mcp-ask-favorite-add = Add { $what } to Favourites
 fs-mcp-ask-favorite-remove = Remove { $what } from Favourites
 fs-mcp-edit-hint = Create folders and new items (notecards, scripts, landmarks…), rename items and folders, change descriptions, favourites and pictures. System folders, the Library and items without Modify permission stay as they are.
+
+# Cypher session host
+folderstorm-colour = Colour
+folderstorm-colour-none = No colour
+folderstorm-condensed-off-help = Back to a card per character, with every choice: standby, sound, monitor, alias and colour, close, add or remove a character, hotkeys.
+folderstorm-condensed-on-help = One line per character: its colour, its name, where it is, what is unread or waits for an answer, and its quick action. The cards and their choices are one click away.
+folderstorm-controller-metadata-help = The list then also gives each character's name, alias and colour, and what its monitor shows. Off: only the profile names, their states and which one is active.
+folderstorm-identity = Alias and colour
+folderstorm-identity-help = Alias and colour: a name and a colour of your choice for this character, to tell the characters apart in the host's windows.
+folderstorm-settings-characters-intro = One character's own settings: its name in the host, its colour, how it waits behind the active one, Attention and its alerts.

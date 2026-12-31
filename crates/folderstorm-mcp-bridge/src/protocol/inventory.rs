@@ -301,6 +301,7 @@ mod tests {
                 + super::super::gestures::GESTURE_TOOLS.len() // Folderstorm: gestures
                 + super::super::posing::POSE_TOOLS.len() // Folderstorm: own posing
                 + super::super::camera_read::CAMERA_READ_TOOLS.len() // Folderstorm: camera read
+                + super::super::preferences::TOOLS.len()
                 + super::super::uploads::UPLOAD_TOOLS.len() // Folderstorm: file uploads
         );
         for read in [

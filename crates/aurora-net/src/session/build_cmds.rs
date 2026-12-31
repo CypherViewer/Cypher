@@ -30,6 +30,18 @@ const CREATE_TASK_ITEM: &str = "CreateTaskInventoryItem";
 /// Most objects per message (LLSelectMgr::sendListToRegions MAX_OBJECTS_PER_PACKET).
 pub(super) const MAX_PER_PACKET: usize = 254;
 
+/// LLSelectMgr::sendDelink sends individuals. Unlike ObjectLink, a later
+/// packet must never repeat the first prim. Build one message at a time.
+fn delink_packets(local_ids: &[u32], agent_id: uuid::Uuid, session_id: uuid::Uuid) -> impl Iterator<Item = ObjectDelink> {
+    local_ids.chunks(MAX_PER_PACKET).map(move |chunk| ObjectDelink {
+        agent_data: object_delink::AgentData { agent_id, session_id },
+        object_data: chunk
+            .iter()
+            .map(|&object_local_id| object_delink::ObjectData { object_local_id })
+            .collect(),
+    })
+}
+
 /// Keep variable-length object-name and description messages within the UDP
 /// packet limit as well as the protocol's block-count limit.
 pub(super) fn mtu_bounded_ranges<T>(items: &[T], mut packet_len: impl FnMut(&[T]) -> usize) -> Vec<Range<usize>> {
@@ -203,14 +215,9 @@ impl Session<'_> {
             }
             BuildCmd::Delink { handle, local_ids } => {
                 let Some(addr) = self.sim_for_handle(handle) else { return };
-                let mut m = ObjectDelink::default();
-                m.agent_data.agent_id = agent_id;
-                m.agent_data.session_id = session_id;
-                m.object_data = local_ids
-                    .iter()
-                    .map(|&id| object_delink::ObjectData { object_local_id: id })
-                    .collect();
-                self.send(addr, &m, true);
+                for m in delink_packets(&local_ids, agent_id, session_id) {
+                    self.send(addr, &m, true);
+                }
             }
             BuildCmd::Attach { handle, point, objects } => {
                 let Some(addr) = self.sim_for_handle(handle) else { return };
@@ -885,9 +892,14 @@ impl Session<'_> {
                 m.script.item_id = item_id;
                 self.send(addr, &m, true);
             }
-            BuildCmd::CreateTaskItem { handle, item, tag } => {
+            BuildCmd::CreateTaskItem {
+                handle,
+                item,
+                enabled,
+                tag,
+            } => {
                 // an LLSD POST, answered like the other region capabilities
-                let body = crate::task_inventory::create_item_body(&item);
+                let body = crate::task_inventory::create_item_body(&item, enabled);
                 self.on_build_more(BuildCmd::Cap {
                     handle,
                     cap: CREATE_TASK_ITEM.into(),
@@ -1088,6 +1100,33 @@ pub(super) fn parse_family(m: &msgs::ObjectPropertiesFamily) -> ObjectProps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delink_packets_round_trip_every_prim_once_at_protocol_boundaries() {
+        let agent = uuid::Uuid::from_bytes([0xff; 16]);
+        let session = uuid::Uuid::from_bytes([0xfe; 16]);
+        for count in [0, 1, 2, 253, 254, 255, 256, 507, 508, 509, 10001] {
+            let ids: Vec<u32> = (1..=count).rev().collect();
+            let mut received = Vec::new();
+            let mut bytes = Vec::new();
+            for (index, message) in delink_packets(&ids, agent, session).enumerate() {
+                aurora_msg::build_packet(&message, index as u32, true, false, &[], &mut bytes);
+                assert!(bytes.len() <= aurora_msg::packet::MTU);
+                let packet = aurora_msg::parse_packet(&bytes).expect("valid datagram");
+                assert_eq!(packet.id, ObjectDelink::ID);
+                assert!(packet.reliable());
+                let decoded: ObjectDelink = packet.decode().expect("valid delink");
+                assert_eq!(decoded.agent_data.agent_id, agent);
+                assert_eq!(decoded.agent_data.session_id, session);
+                // Check the wire limit independently of the dispatch constant.
+                assert_eq!(received.len(), index * 254);
+                assert!(!decoded.object_data.is_empty());
+                assert_eq!(decoded.object_data.len(), (ids.len() - received.len()).min(254));
+                received.extend(decoded.object_data.into_iter().map(|o| o.object_local_id));
+            }
+            assert_eq!(received, ids, "no missing, repeated or reordered prims for {count} IDs");
+        }
+    }
 
     #[test]
     fn multi_root_name_packets_stay_within_mtu_and_preserve_every_root() {

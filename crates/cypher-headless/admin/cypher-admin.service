@@ -1,0 +1,22 @@
+[Unit]
+Description=Cypher remote administration and session supervisor
+After=cypher@main.service
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.local/state/cypher-admin/config
+ExecStart=%h/.local/share/cypher-admin/venv/bin/python %h/.local/share/cypher-admin/server.py
+Restart=always
+RestartSec=4
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/cypher-admin
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+
+[Install]
+WantedBy=default.target

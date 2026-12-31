@@ -1109,11 +1109,7 @@ fn toolbar_migration_uses_the_first_connected_accounts_layout_not_another_accoun
     let common = restored.toolbar.as_ref().expect("migrated toolbar");
     assert_eq!(
         common.buttons(&layout()).iter().map(|b| b.command.as_str()).collect::<Vec<_>>(),
-        if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
-            vec!["inventory", "vr_view", "director"]
-        } else {
-            vec!["inventory", "director"]
-        }
+        vec!["inventory", "director"]
     );
     assert!(common.locked);
     assert!(!restored.migrate_toolbar(first));
@@ -1959,12 +1955,12 @@ fn toolbar_catalogue_holds_firestorm_commands_and_runs_the_ready_ones() {
     let skin = Layout::default();
     let all = catalogue(&skin);
     // every command but bar_account and bar_system, which stay out of the catalogue
-    assert_eq!(all.len(), 129);
+    assert_eq!(all.len(), COMMANDS.len() - 2);
     assert!(
         !all.iter()
             .any(|button| matches!(button.command.as_str(), "bar_account" | "bar_system"))
     );
-    assert_eq!(COMMANDS.len(), 131);
+    assert_eq!(COMMANDS.len(), 130);
     let mut ids: Vec<_> = COMMANDS.iter().map(|c| c.id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1989,7 +1985,7 @@ fn toolbar_catalogue_holds_firestorm_commands_and_runs_the_ready_ones() {
         // "Floating block" and "Interfaces" become blocks where they are dropped
         if matches!(
             command.id,
-            "speak" | "favorites" | "aurora_menu" | "vr_view" | drawers::FLOATING | drawers::INTERFACES
+            "speak" | "favorites" | "aurora_menu" | drawers::FLOATING | drawers::INTERFACES
         ) || structure::is_separator(command.id)
             || structure::is_divider(command.id)
             || structure::is_block(command.id)
@@ -2125,49 +2121,20 @@ fn toolbar_drop_anywhere_on_the_window_removes_the_button() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 #[test]
-fn vr_toolbar_migration_preserves_customization_and_manual_removal() {
+fn legacy_headset_controls_are_removed_without_reordering_other_buttons() {
     let mut settings = ToolbarSettings {
-        buttons: Some(vec![button("inventory"), button("view"), button("preferences")]),
+        buttons: Some(vec![button("inventory"), button("vr_view"), button("view")]),
+        left: vec![button("vr_view")],
+        vr_button_migrated: true,
         ..Default::default()
     };
     assert!(settings.migrate_vr_button());
-    let commands: Vec<_> = settings
-        .buttons
-        .as_ref()
-        .expect("custom toolbar")
-        .iter()
-        .map(|b| b.command.as_str())
-        .collect();
-    assert_eq!(commands, ["inventory", "view", "vr_view", "preferences"]);
-    settings
-        .buttons
-        .as_mut()
-        .expect("custom toolbar")
-        .retain(|b| b.command != "vr_view");
     assert!(!settings.migrate_vr_button());
-    assert!(
-        !settings
-            .buttons
-            .as_ref()
-            .expect("custom toolbar")
-            .iter()
-            .any(|b| b.command == "vr_view")
-    );
-    let mut empty = ToolbarSettings {
-        buttons: Some(vec![]),
-        ..Default::default()
-    };
-    empty.migrate_vr_button();
-    assert!(empty.buttons.expect("explicit empty toolbar").is_empty());
-    let mut side = ToolbarSettings {
-        buttons: Some(vec![button("view")]),
-        left: vec![button("vr_view")],
-        ..Default::default()
-    };
-    side.migrate_vr_button();
-    assert_eq!(side.buttons.expect("custom toolbar").len(), 1);
+    assert!(settings.left.is_empty());
+    assert!(command("vr_view").is_none());
+    let names: Vec<_> = settings.buttons.as_ref().unwrap().iter().map(|b| b.command.as_str()).collect();
+    assert_eq!(names, ["inventory", "view"]);
 }
 
 #[test]

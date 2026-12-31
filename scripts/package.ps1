@@ -60,6 +60,13 @@ if ($McpExe) {
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Tailslide is missing; run scripts/build-tailslide.ps1 before packaging.' }
     Copy-Item -LiteralPath $McpExe -Destination (Join-Path $Out $sidecarName) -ErrorAction Stop
     Copy-Item -LiteralPath $compiler -Destination (Join-Path $Out $compilerName) -ErrorAction Stop
+    # The compiler is shipped with MCP, never the Luau interpreter.
+    $python = if ($windows) { 'python' } else { 'python3' }
+    & $python (Join-Path $Source 'scripts/prepare-luau.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the pinned Luau compiler.' }
+    $luau = if ($windows) { 'luau-compile.exe' } else { 'luau-compile' }
+    Copy-Item -LiteralPath (Join-Path $Source "target/luau/$luau") -Destination $Out -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $Source 'packaging/licenses/luau') -Destination (Join-Path $Out 'assets/luau') -Recurse -ErrorAction Stop
     $compilerNotices = Join-Path $Out 'assets/tailslide'
     New-Item -ItemType Directory -Force -Path $compilerNotices | Out-Null
     foreach ($notice in @('LICENSE', 'NOTICE.txt', 'THIRD-PARTY-NOTICES.txt', 'REVISION.txt')) {

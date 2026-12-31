@@ -1,0 +1,330 @@
+/* ui/people.rs tab pills and ui/people/{nearby,rows,sheet}. */
+#people {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 6px;
+  padding: 4px 10px 10px;
+  container-type: inline-size;
+}
+#people svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+#people button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: none;
+  min-height: 26px;
+  padding: 3px 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+#people button:is(:enabled:hover, [aria-pressed="true"]) {
+  background: var(--raised);
+}
+#people .peopleTabs,
+#people .peopleToolbar,
+#people .peopleHead,
+#people .personActions,
+#people .personLinks,
+#people .personHeader {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+#people .peopleTabs button {
+  padding-inline: 9px;
+}
+#people .peopleTabs small {
+  color: var(--green);
+  font-weight: 600;
+}
+#people .peopleContent {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+#people .peopleMain,
+#personDetails {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 5px;
+}
+#people #peopleFilter,
+#people #peopleSort {
+  padding: 4px 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  min-height: 28px;
+}
+#people #peopleFilter {
+  flex: 1;
+}
+#people #peopleSort {
+  max-width: 40%;
+  width: auto;
+  background: var(--raised);
+  border: none;
+}
+#peopleCounts {
+  flex: 1;
+  min-width: 0;
+  color: var(--soft);
+  font-size: 12px;
+}
+#peopleStatus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--soft);
+}
+#peopleList {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+}
+#peopleList h3 {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 3px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--soft);
+}
+#peopleList .personRow {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-height: 42px;
+  margin-bottom: 3px;
+  border-radius: var(--radius);
+}
+#peopleList .personRow:is(:hover, :focus-within, [aria-current="true"]) {
+  background: var(--raised);
+}
+#peopleList .personRow[aria-current="true"] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+#peopleList .pickPerson {
+  width: 100%;
+  height: 42px;
+  padding: 4px 8px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 8px;
+}
+#peopleList .pickPerson:disabled {
+  opacity: 1;
+  cursor: default;
+}
+#people .peopleDisc {
+  background: var(--field);
+  color: var(--green);
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+}
+#peopleList .personNames {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+#peopleList :is(.personNames strong, .personNames small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#peopleList .personNames strong {
+  font-weight: 600;
+}
+#peopleList small {
+  font-size: 12px;
+}
+#peopleList .peopleValue {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--soft);
+  flex: none;
+}
+#peopleList [data-band="0"] .peopleValue {
+  color: var(--teal, var(--green));
+}
+#peopleList [data-band="1"] .peopleValue {
+  color: var(--accent);
+}
+#peopleList [data-band="2"] .peopleValue {
+  color: var(--amber, var(--text));
+}
+#peopleList [data-status="Online"] .peopleDisc {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#peopleList .personActions {
+  position: absolute;
+  right: 4px;
+  padding-inline: 4px;
+  background: var(--raised);
+  border-radius: var(--radius);
+  opacity: 0;
+  pointer-events: none;
+}
+#peopleList .personActions button {
+  width: 26px;
+  height: 24px;
+  min-height: 24px;
+}
+#peopleList .personActions button:hover {
+  background: var(--field);
+}
+#peopleList .personRow:is(:hover, :focus-within) .personActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+#people.dense .personRow,
+#people.dense .pickPerson {
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+}
+#people.dense .pickPerson {
+  padding-block: 0;
+}
+#people.dense .peopleDisc,
+#people.dense .personNames small {
+  display: none;
+}
+#people #personDetails {
+  flex: 0 0 330px;
+  gap: 10px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--bar) 70%, transparent);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+}
+#personDetails .personHeader {
+  gap: 8px;
+}
+#personDetails .personHeader > div {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+#personDetails #personAvatar {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+#personDetails .personLinks {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#people .personLinks button {
+  background: var(--raised);
+  min-height: 28px;
+}
+#people .personLinks #personIM {
+  background: var(--accent);
+  color: var(--ink);
+}
+#personAccess {
+  font-size: 13px;
+}
+#personAccess h4 {
+  font-size: inherit;
+  margin: 4px 0;
+}
+#personAccess .avTick {
+  min-height: 25px;
+}
+#personAccess .avTick input {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#personContact {
+  display: grid;
+  gap: 6px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+#personContact :is(form, div) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+#personContact div {
+  flex-wrap: wrap;
+}
+#personContact input {
+  flex: 1;
+  min-width: 0;
+}
+#personContact :is(input, select) {
+  margin: 0;
+  padding: 5px 6px;
+  font-size: 13px;
+  max-width: 100%;
+}
+#personContact select {
+  width: auto;
+}
+#people #personContact button {
+  max-width: 100%;
+  background: var(--raised);
+}
+#personContact span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#personFacts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+#personFacts dt {
+  color: var(--soft);
+}
+#personFacts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+@container (max-width:589px) {
+  #people .peopleContent:has(#personDetails:not([hidden])) .peopleMain {
+    display: none;
+  }
+  #people #personDetails {
+    flex: 1;
+  }
+}
+@container (max-width:360px) {
+  #peopleCounts {
+    font-size: 11px;
+  }
+  #peopleList .pickPerson {
+    padding-inline: 4px;
+  }
+}

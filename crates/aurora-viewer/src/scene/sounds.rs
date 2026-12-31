@@ -574,7 +574,7 @@ impl SoundManager {
             .is_some_and(|entry| matches!(entry.state, 3 | 5) || (entry.state == 4 && entry.failures > 0))
     }
 
-    fn ready(&mut self, id: &Uuid) -> Option<Arc<SoundClip>> {
+    pub(crate) fn ready(&mut self, id: &Uuid) -> Option<Arc<SoundClip>> {
         let c = self.clips.get_mut(id)?;
         let clip = c.clip.clone()?;
         self.used += 1;

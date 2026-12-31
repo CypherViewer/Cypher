@@ -162,7 +162,9 @@ impl App {
         }
         let received: Vec<String> = self.external.rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         for url in received {
-            self.open_external_url(&url, true);
+            if !self.folderstorm_raise_request(&url) {
+                self.open_external_url(&url, true);
+            }
         }
         if matches!(self.screen, Screen::World) && !self.external.waiting.is_empty() {
             for request in std::mem::take(&mut self.external.waiting) {

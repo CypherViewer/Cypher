@@ -651,6 +651,18 @@ impl Updater {
         if self.busy() {
             return;
         }
+        if crate::folderstorm_characters::updates::held() {
+            self.quiet_download = false;
+            if show {
+                self.open = true;
+            } else {
+                self.notice = Some(Notice {
+                    version: release.version,
+                    ready: false,
+                });
+            }
+            return;
+        }
         let refusal = self.blocked.or_else(|| {
             (!aurora_updater::installs_here() || release.archive.is_none() || release.sha256.is_none()).then_some(Failure::Unsupported)
         });
@@ -705,6 +717,9 @@ impl Updater {
         self.cancel.cancel();
     }
     pub fn restart(&mut self) {
+        if crate::folderstorm_characters::updates::held() {
+            return;
+        }
         let Some(work) = self.prepared.take() else { return };
         let Some(release) = &self.release else { return };
         let version = release.version.clone();

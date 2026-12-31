@@ -91,7 +91,7 @@ const ROW_H: f32 = 18.0;
 const GP_SESSION_JOIN: u64 = 1 << 16;
 /// IM dialogs.
 const IM_FRIENDSHIP_OFFERED: u8 = 38;
-const IM_TELEPORT_REQUEST: u8 = 26;
+pub(crate) const IM_TELEPORT_REQUEST: u8 = 26;
 /// Invitees of one teleport offer (OFFER_RECIPIENT_LIMIT, handle_lure_callback).
 const MAX_LURES: usize = 250;
 /// Length of the invitation (teleport_offer_invitation_max_length: 254 less

@@ -125,9 +125,13 @@ impl App {
             return;
         }
         let work = if self.demo { self.autotune_demo_work(work) } else { work };
+        // A hosted viewer may have X11 focus with no stream, or no focus
+        // while streaming. Only time frames for an active observer.
+        let foreground = self.in_front();
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let foreground = self.hosted.as_ref().map_or(foreground, cypher_headless::Hosted::watching);
         let paused = work.is_none()
-            || !self.in_front()
-            || self.vr_camera.is_some()
+            || !foreground
             || !self.in_world()
             || self.world.teleporting
             || self.settings.photo_held.is_some()

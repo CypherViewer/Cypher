@@ -105,7 +105,6 @@ pub enum Page {
     #[default]
     Graphics,
     Camera,
-    Vr,
     Avatars,
     Build,
     Chat,
@@ -130,11 +129,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 25] = [
+    pub const ALL: [Page; 24] = [
         Page::Aurora,
         Page::Graphics,
         Page::Camera,
-        Page::Vr,
         Page::Avatars,
         Page::Build,
         Page::Chat,
@@ -164,7 +162,6 @@ impl Page {
             Page::Aurora => "aurora",
             Page::Graphics => "graphics",
             Page::Camera => "camera",
-            Page::Vr => "vr",
             Page::Avatars => "avatars",
             Page::Build => "build",
             Page::Chat => "chat",
@@ -194,7 +191,6 @@ impl Page {
             Page::Aurora => aurora_i18n::tr!("ui-options-aurora"),
             Page::Graphics => aurora_i18n::tr!("ui-options-graphics"),
             Page::Camera => aurora_i18n::tr!("common-camera"),
-            Page::Vr => aurora_i18n::tr!("vr-preferences-title"),
             Page::Avatars => aurora_i18n::tr!("ui-options-avatars"),
             Page::Build => aurora_i18n::tr!("common-build"),
             Page::Chat => aurora_i18n::tr!("common-chat"),
@@ -225,7 +221,6 @@ impl Page {
             Page::Aurora => aurora_i18n::tr!("ui-options-aurora-intro"),
             Page::Graphics => aurora_i18n::tr!("ui-options-about-graphics"),
             Page::Camera => aurora_i18n::tr!("ui-options-about-camera"),
-            Page::Vr => aurora_i18n::tr!("vr-preferences-about"),
             Page::Avatars => aurora_i18n::tr!("ui-options-about-avatars"),
             Page::Build => aurora_i18n::tr!("ui-options-about-build-page"),
             Page::Chat => aurora_i18n::tr!("ui-options-about-chat"),
@@ -255,7 +250,6 @@ impl Page {
             Page::Aurora => "sparkles-filled",
             Page::Graphics => "device-desktop-filled",
             Page::Camera => "camera-filled",
-            Page::Vr => "device-vision-pro-filled",
             Page::Avatars => "user-filled",
             // the build tools' icon (Command_Build_Icon)
             Page::Build => "box",
@@ -505,7 +499,6 @@ pub struct OptionsUi {
     game_control_show_all: bool,
     /// Auto calibrate under way (sampled by the app).
     pub game_control_calibration: Option<pages::game_controls::Calibration>,
-    pub vr_default_resolution: Option<[u32; 2]>,
     pub flycam_active: bool,
     pub anti_spam_blocks: Vec<(crate::world::anti_spam::Queue, uuid::Uuid, String)>,
     pub anti_spam_version: u64,
@@ -2326,6 +2319,33 @@ pub fn phototools_section(
     r.changed |= changed;
     st.defaults = Some(d);
     r
+}
+
+/// Borrow the same rows as desktop Preferences, like Phototools does.
+/// The caller provides a separate, restricted draft and the permitted paths.
+/// There is deliberately no platform output, page reset or app action here.
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn hosted_rows(ui: &mut egui::Ui, p: &Palette, s: &mut Settings, st: &mut OptionsUi, fields: &[&'static str]) -> bool {
+    let defaults = st.defaults.take().unwrap_or_else(|| Box::new(Settings::default()));
+    let mut result = OptionsResult::default();
+    let (page, tab) = (st.page, st.tab);
+    let title = page.tabs().get(tab).copied().unwrap_or_else(|| page.name());
+    let width = (super::widgets::scrolled_width(ui) - 6.0).max(0.0);
+    crate::ui::scroll_area::ScrollArea::both()
+        .id_salt(("hosted-options", page, tab))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(width);
+            let mut cx = Cx::new(ui, *p, s, &defaults, st, &mut result, Mode::Show, "");
+            cx.enter(page, tab);
+            cx.group(title, |cx| cx.borrow(page, tab, fields));
+            let changed = cx.changed;
+            drop(cx);
+            result.changed |= changed;
+        });
+    st.defaults = Some(defaults);
+    result.changed
 }
 
 /// Puts the rows of `page` (every page: `None`) back to their defaults.

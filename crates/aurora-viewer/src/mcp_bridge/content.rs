@@ -29,6 +29,7 @@ use super::tools::{Ctx, err, ready, uuid_arg};
 use crate::world::inventory::{Inventory, actions};
 use aurora_net::inventory::InvItem;
 use aurora_net::inventory::notecard::{FIRST_EMBEDDED_CHAR, Notecard};
+use aurora_net::scripts::CompileTarget;
 use base64::Engine as _;
 use folderstorm_mcp_bridge::protocol::content::{
     self as catalogue, DIFF_MAX, ERRORS_BYTES_MAX, ERRORS_MAX, FETCH_WAIT, GET, OUTCOMES_MAX, SAVE_SCRIPT, SNAPSHOT_LIFE, SNAPSHOTS_MAX,
@@ -202,8 +203,15 @@ pub fn unsavable(inv: &Inventory, item: &InvItem, kind: Kind) -> Option<&'static
     {
         return Some("the Marketplace Listings folder is not changed by an assistant");
     }
-    if kind == Kind::Script && aurora_net::scripts::is_slua_item(item.flags) {
-        return Some("an SLua script: the assistant saves LSL scripts only");
+    if kind == Kind::Script {
+        // Never treat an unknown script subtype as LSL. The low byte is
+        // ScriptSubtype_t, as in aurora_net::scripts::is_slua_item.
+        if item.flags & 0xff > 1 {
+            return Some("this script subtype cannot be compiled by the assistant");
+        }
+        if aurora_net::scripts::is_slua_item(item.flags) && !aurora_net::inventory::owned_by(item, inv.owner) {
+            return Some("the SLua script must belong to this avatar");
+        }
     }
     None
 }
@@ -270,7 +278,7 @@ struct Snapshot {
     hash: String,
     item: Uuid,
     asset: Uuid,
-    kind: Kind,
+    compile: Option<CompileTarget>,
     text: String,
     card: Option<Notecard>,
     made: Instant,
@@ -282,6 +290,7 @@ struct GetWait {
     item: Uuid,
     asset: Uuid,
     kind: Kind,
+    compile: Option<CompileTarget>,
     /// The app's request (a script's `LoadScript`).
     request: Uuid,
     asked: bool,
@@ -302,6 +311,8 @@ pub struct Fetch {
 pub struct Save {
     pub item: Uuid,
     pub kind: Kind,
+    /// Used only by the script arm of the native inventory uploader.
+    pub compile: CompileTarget,
     /// A notecard's asset as `Notecard::encode` wrote it, or a script's
     /// source in UTF-8.
     pub data: Vec<u8>,
@@ -348,6 +359,7 @@ struct Record {
     operation_id: String,
     item: Uuid,
     kind: Kind,
+    compile: Option<CompileTarget>,
     /// None: unknown (sent, no answer yet).
     source_saved: Option<bool>,
     compiled: Option<bool>,
@@ -368,6 +380,7 @@ impl Record {
             "source_saved": self.source_saved,
         });
         if self.kind == Kind::Script {
+            describe_compile(&mut out, self.compile);
             out["compiled"] = json!(self.compiled);
             out["compile_checked"] = json!(self.compile_checked);
             out["errors"] = self.errors.clone();
@@ -433,19 +446,27 @@ impl Content {
         *self.salt.get_or_insert_with(|| *Uuid::new_v4().as_bytes())
     }
 
-    fn hash(&mut self, item: Uuid, asset: Uuid, kind: Kind, text: &str) -> String {
+    fn hash(&mut self, item: Uuid, asset: Uuid, compile: Option<CompileTarget>, text: &str) -> String {
         let mut h = Sha256::new();
         h.update(self.salt());
         h.update(item.as_bytes());
         h.update(asset.as_bytes());
-        h.update([kind as u8]);
+        h.update(compile.map_or("notecard", CompileTarget::name).as_bytes());
         h.update(text.as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// Keep a snapshot; its hash.
-    fn remember(&mut self, item: Uuid, asset: Uuid, kind: Kind, text: String, card: Option<Notecard>, now: Instant) -> String {
-        let hash = self.hash(item, asset, kind, &text);
+    fn remember(
+        &mut self,
+        item: Uuid,
+        asset: Uuid,
+        compile: Option<CompileTarget>,
+        text: String,
+        card: Option<Notecard>,
+        now: Instant,
+    ) -> String {
+        let hash = self.hash(item, asset, compile, &text);
         self.snapshots
             .retain(|s| s.hash != hash && now.saturating_duration_since(s.made) < SNAPSHOT_LIFE);
         if self.snapshots.len() >= SNAPSHOTS_MAX {
@@ -455,7 +476,7 @@ impl Content {
             hash: hash.clone(),
             item,
             asset,
-            kind,
+            compile,
             text,
             card,
             made: now,
@@ -476,7 +497,7 @@ impl Content {
         if snapshot.item != item.id {
             return Err(invalid("this snapshot_hash belongs to another item"));
         }
-        if snapshot.asset != item.asset_id {
+        if snapshot.asset != item.asset_id || snapshot.compile != item_compile(item) {
             return Err(stale(STALE_ASSET));
         }
         Ok(snapshot)
@@ -490,11 +511,11 @@ impl Content {
             let (item, kind) = target(cx.inv, item_arg(&call.arguments)?)?;
             rlva_read(kind, &cx.content)?;
             readable(cx.inv, item, kind)?;
-            Ok((item.id, item.asset_id, kind))
+            Ok((item.id, item.asset_id, kind, item_compile(item)))
         })();
         match checked {
             Err(e) => call.answer(Err(e)),
-            Ok((item, asset, kind)) => {
+            Ok((item, asset, kind, compile)) => {
                 // a new item without an asset: the text the viewer shows
                 let loaded = asset.is_nil().then(|| {
                     Ok(match kind {
@@ -502,6 +523,9 @@ impl Content {
                             card: Notecard::default(),
                             version1: false,
                         },
+                        // The default script template is LSL. Do not insert it
+                        // into a newly created, empty SLua script.
+                        Kind::Script if compile == Some(CompileTarget::Luau) => Loaded::Script(String::new()),
                         Kind::Script => Loaded::Script(aurora_net::scripts::DEFAULT_SOURCE.to_owned()),
                     })
                 });
@@ -510,6 +534,7 @@ impl Content {
                     item,
                     asset,
                     kind,
+                    compile,
                     request: Uuid::new_v4(),
                     asked: loaded.is_some(),
                     loaded,
@@ -602,7 +627,7 @@ impl Content {
             .items
             .get(&wait.item)
             .ok_or_else(|| err(ErrorCode::NotFound, "the item is gone"))?;
-        if item.asset_id != wait.asset {
+        if item.asset_id != wait.asset || Kind::of(item.asset_type) != Some(wait.kind) || item_compile(item) != wait.compile {
             return Err(stale("the item was saved while it was being read: read it again"));
         }
         rlva_read(wait.kind, limits)?;
@@ -662,6 +687,7 @@ impl Content {
                 card = Some(c.clone());
             }
             Loaded::Script(source) => {
+                describe_compile(&mut out, wait.compile);
                 out["preprocessed"] =
                     json!(source.contains("//start_unprocessed_text\n/*") && source.contains("*/\n//end_unprocessed_text"));
             }
@@ -670,7 +696,7 @@ impl Content {
         match why {
             Some(why) => out["not_editable"] = json!(why),
             None => {
-                out["snapshot_hash"] = json!(self.remember(item.id, item.asset_id, wait.kind, text, card, now));
+                out["snapshot_hash"] = json!(self.remember(item.id, item.asset_id, wait.compile, text, card, now));
             }
         }
         Ok(out)
@@ -679,13 +705,13 @@ impl Content {
     /// `inventory_content_preview`: what a save would change and refuse.
     /// `save` is what the levels say of a save now.
     pub fn preview(&self, args: &Value, cx: &Ctx, save: Decision, now: Instant) -> Result<Value, ToolError> {
-        known(args, &["item_id", "snapshot_hash", "text", "compiler"])?;
+        known(args, &["item_id", "snapshot_hash", "text", "compiler", "language"])?;
         ready(cx)?;
         let (item, kind) = target(cx.inv, item_arg(args)?)?;
         rlva_read(kind, &cx.content)?;
         readable(cx.inv, item, kind)?;
-        compiler(args, kind)?;
         let snapshot = self.snapshot(args, item, now)?;
+        validate_compile(args, snapshot.compile)?;
         let text = args["text"].as_str().ok_or_else(|| invalid("`text` is required"))?;
         let mut problems = Vec::new();
         if let Err(e) = check_text(text, snapshot) {
@@ -701,7 +727,7 @@ impl Content {
             problems.push(EDITOR_OPEN.to_owned());
         }
         let d = diff::diff(&snapshot.text, text, DIFF_MAX);
-        Ok(json!({
+        let mut preview = json!({
             "item_id": item.id,
             "kind": kind.name(),
             "unchanged": text == snapshot.text,
@@ -718,7 +744,9 @@ impl Content {
                 Decision::Ask => "ask",
                 Decision::Refuse => "never",
             },
-        }))
+        });
+        describe_compile(&mut preview, snapshot.compile);
+        Ok(preview)
     }
 
     /// A save taken by the desk: checked against its snapshot now, and its
@@ -729,7 +757,7 @@ impl Content {
         let tool_kind = Kind::of_tool(tool).ok_or_else(|| err(ErrorCode::UnknownTool, "unknown tool"))?;
         match tool_kind {
             Kind::Notecard => known(args, &["item_id", "snapshot_hash", "text"])?,
-            Kind::Script => known(args, &["item_id", "snapshot_hash", "text", "compiler"])?,
+            Kind::Script => known(args, &["item_id", "snapshot_hash", "text", "compiler", "language"])?,
         }
         ready(cx)?;
         let (item, kind) = target(cx.inv, item_arg(args)?)?;
@@ -739,13 +767,13 @@ impl Content {
                 Kind::Script => "that item is a script: use inventory_save_compile_script",
             }));
         }
-        compiler(args, kind)?;
         rlva_save(kind, &cx.content)?;
         readable(cx.inv, item, kind)?;
         if let Some(why) = unsavable(cx.inv, item, kind) {
             return Err(not_allowed(why));
         }
         let snapshot = self.snapshot(args, item, now)?;
+        validate_compile(args, snapshot.compile)?;
         let text = args["text"].as_str().ok_or_else(|| invalid("`text` is required"))?;
         check_text(text, snapshot)?;
         let data = match &snapshot.card {
@@ -777,6 +805,7 @@ impl Content {
             "item_id": item.id,
             FROZEN: {
                 "kind": kind.name(),
+                "compiler":snapshot.compile.map(CompileTarget::name),
                 "asset": item.asset_id,
                 "name": item.name,
                 "data": base64::engine::general_purpose::STANDARD.encode(&data),
@@ -805,6 +834,7 @@ impl Content {
             operation_id,
             item,
             kind,
+            compile: frozen_compile(frozen),
             source_saved: None,
             compiled: None,
             compile_checked: None,
@@ -834,7 +864,7 @@ impl Content {
                 };
                 let embedded = frozen["embedded"].as_u64().unwrap_or(0) > 0;
                 if !saved.asset.is_nil() && saved.item == item && !embedded && (kind == Kind::Script || card.is_some()) {
-                    let hash = self.remember(item, saved.asset, kind, text, card, now);
+                    let hash = self.remember(item, saved.asset, record.compile, text, card, now);
                     reply["snapshot_hash"] = json!(hash);
                     record.snapshot_hash = Some(hash);
                 } else {
@@ -844,7 +874,7 @@ impl Content {
                     let errors = compile_errors(&saved.errors);
                     reply["compiled"] = json!(saved.compiled);
                     reply["compile_checked"] = json!(saved.checked);
-                    reply["compiler"] = json!("mono");
+                    describe_compile(&mut reply, record.compile);
                     reply["errors"] = errors.clone();
                     record.compiled = saved.compiled;
                     record.compile_checked = Some(saved.checked);
@@ -882,6 +912,7 @@ impl Content {
                 .and_then(|s| Uuid::parse_str(s).ok())
                 .unwrap_or_default(),
             kind: if frozen["kind"] == "script" { Kind::Script } else { Kind::Notecard },
+            compile: frozen_compile(frozen),
             source_saved: None,
             compiled: None,
             compile_checked: None,
@@ -1033,14 +1064,56 @@ fn frozen_asset(frozen: &Value) -> Option<Uuid> {
 const EDITOR_OPEN: &str =
     "the item is open in the viewer's notecard window or script editor: close it there first, so that no unsaved work is overwritten";
 
-/// `compiler`: absent or `mono`, scripts only.
-fn compiler(args: &Value, kind: Kind) -> Result<(), ToolError> {
-    match (&args["compiler"], kind) {
-        (Value::Null, _) => Ok(()),
-        (_, Kind::Notecard) => Err(invalid("`compiler` is for scripts only")),
-        (v, Kind::Script) if v.as_str().is_some_and(|c| catalogue::COMPILERS.contains(&c)) => Ok(()),
-        _ => Err(invalid("`compiler` must be \"mono\"")),
+/// Source language and compile target are different things. In particular,
+/// LSL running on a Luau VM is still LSL source.
+pub(super) fn language(compile: CompileTarget) -> &'static str {
+    if compile == CompileTarget::Luau { "slua" } else { "lsl" }
+}
+
+fn item_compile(item: &InvItem) -> Option<CompileTarget> {
+    (Kind::of(item.asset_type) == Some(Kind::Script)).then(|| CompileTarget::for_item(item.flags))
+}
+
+fn describe_compile(out: &mut Value, compile: Option<CompileTarget>) {
+    if let Some(compile) = compile {
+        out["language"] = json!(language(compile));
+        out["compiler"] = json!(compile.name());
     }
+}
+
+fn frozen_compile(frozen: &Value) -> Option<CompileTarget> {
+    match frozen["compiler"].as_str() {
+        Some("mono") => Some(CompileTarget::Mono),
+        Some("luau") => Some(CompileTarget::Luau),
+        _ => None,
+    }
+}
+
+/// Selecting a compiler cannot opt an older caller into a language change.
+pub(super) fn requested_compile(args: &Value) -> Result<CompileTarget, ToolError> {
+    let target = match args.get("language") {
+        None => CompileTarget::Mono,
+        Some(v) if v == "lsl" => CompileTarget::Mono,
+        Some(v) if v == "slua" => CompileTarget::Luau,
+        _ => return Err(invalid("language must be lsl or slua")),
+    };
+    if args.get("compiler").is_some_and(|v| v.as_str() != Some(target.name())) {
+        return Err(invalid("compiler must match language (lsl uses mono, slua uses luau)"));
+    }
+    Ok(target)
+}
+
+fn validate_compile(args: &Value, expected: Option<CompileTarget>) -> Result<(), ToolError> {
+    if let Some(expected) = expected {
+        if requested_compile(args)? != expected {
+            return Err(invalid(
+                "language must match the existing script. Pass language=slua explicitly for SLua.",
+            ));
+        }
+    } else if args.get("compiler").is_some() || args.get("language").is_some() {
+        return Err(invalid("compiler and language are for scripts only"));
+    }
+    Ok(())
 }
 
 /// The new text against its snapshot: size, NUL, and a notecard's markers
@@ -1052,12 +1125,12 @@ fn check_text(text: &str, snapshot: &Snapshot) -> Result<(), ToolError> {
     if text.contains('\0') {
         return Err(invalid("the text holds a NUL character"));
     }
-    if snapshot.kind == Kind::Notecard && markers(text) != markers(&snapshot.text) {
+    if snapshot.compile.is_none() && markers(text) != markers(&snapshot.text) {
         return Err(invalid(
             "the text must keep every embedded item marker of the notecard (the characters from U+100000), in the same order: embedded items are not added, removed or moved by an assistant",
         ));
     }
-    if snapshot.kind == Kind::Script && text.chars().any(|c| c as u32 >= FIRST_EMBEDDED_CHAR) {
+    if snapshot.compile.is_some() && text.chars().any(|c| c as u32 >= FIRST_EMBEDDED_CHAR) {
         return Err(invalid("a script holds no embedded item marker"));
     }
     Ok(())
@@ -1128,7 +1201,8 @@ pub fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
         return Err(stale(STALE_ASSET));
     }
     let asset = frozen["asset"].as_str().and_then(|s| Uuid::parse_str(s).ok());
-    if asset != Some(item.asset_id) {
+    let compile = item_compile(item);
+    if asset != Some(item.asset_id) || compile != frozen_compile(frozen) {
         return Err(stale(STALE_ASSET));
     }
     rlva_save(kind, &cx.content)?;
@@ -1172,7 +1246,12 @@ pub fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
         Kind::Script => aurora_i18n::tr!("fs-mcp-ask-save-script", name = name, added = added, removed = removed),
     };
     Ok(Planned {
-        work: Work::Content(Save { item: item.id, kind, data }),
+        work: Work::Content(Save {
+            item: item.id,
+            kind,
+            compile: compile.unwrap_or(CompileTarget::Mono),
+            data,
+        }),
         summary,
         reply,
         created: None,

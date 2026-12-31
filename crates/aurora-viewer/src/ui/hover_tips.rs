@@ -89,8 +89,8 @@ pub fn show(
         .interactable(interactive)
         .fade_in(false)
         .show(ctx, |ui| match key {
-            "legacy" => action = legacy_text(ui, p, tip),
-            "card" => action = card(ui, p, tip),
+            "legacy" => action = legacy_text(ui, p, tip, true),
+            "card" => action = card(ui, p, tip, true),
             _ => bubble(ui, p, tip),
         });
     Some(Drawn {
@@ -184,7 +184,7 @@ fn sale_line(ui: &mut egui::Ui, p: &Palette, tip: &Tip) {
 
 /// Aurora's card: the details, the flags without a button, and the actions;
 /// the "i" opens the inspector, the profile or About Land.
-fn card(ui: &mut egui::Ui, p: &Palette, tip: &Tip) -> Option<TipAction> {
+fn card(ui: &mut egui::Ui, p: &Palette, tip: &Tip, interactive: bool) -> Option<TipAction> {
     let mut action = None;
     widgets::overlay(ui, p, egui::Margin::symmetric(12, 10), |ui| {
         ui.set_width(CARD_W - 24.0);
@@ -197,7 +197,7 @@ fn card(ui: &mut egui::Ui, p: &Palette, tip: &Tip) -> Option<TipAction> {
                 title(ui, p, tip, 13.5);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if widgets::icon_button(ui, p, "info-circle-filled", tip.inspect.label(), true) {
+                if interactive && widgets::icon_button(ui, p, "info-circle-filled", tip.inspect.label(), true) {
                     action = Some(tip.inspect);
                 }
             });
@@ -216,8 +216,8 @@ fn card(ui: &mut egui::Ui, p: &Palette, tip: &Tip) -> Option<TipAction> {
                     ui.end_row();
                 }
             });
-        chips(ui, p, tip, true);
-        if !tip.actions.is_empty() {
+        chips(ui, p, tip, interactive);
+        if interactive && !tip.actions.is_empty() {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -234,12 +234,12 @@ fn card(ui: &mut egui::Ui, p: &Palette, tip: &Tip) -> Option<TipAction> {
 
 /// The Legacy Viewer's tooltip: its text, and the "i" of its inspector
 /// tooltips for objects and avatars (LLInspector "Inspector_I").
-fn legacy_text(ui: &mut egui::Ui, p: &Palette, tip: &Tip) -> Option<TipAction> {
+fn legacy_text(ui: &mut egui::Ui, p: &Palette, tip: &Tip, interactive: bool) -> Option<TipAction> {
     let mut action = None;
     egui::Frame::popup(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(RichText::new(&tip.legacy).size(12.5).color(p.ink)).extend());
-            if tip.kind != TipKind::Land && widgets::icon_button(ui, p, "info-circle-filled", tip.inspect.label(), true) {
+            if interactive && tip.kind != TipKind::Land && widgets::icon_button(ui, p, "info-circle-filled", tip.inspect.label(), true) {
                 action = Some(tip.inspect);
             }
         });
@@ -286,6 +286,82 @@ fn readout_parts(tip: &Tip) -> Vec<String> {
     out
 }
 
+fn draw_readout(ui: &mut egui::Ui, p: &Palette, thing: Option<&Tip>, land: Option<&Tip>) {
+    widgets::overlay(ui, p, egui::Margin::symmetric(10, 6), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if let Some(t) = thing {
+            let icon = if t.kind == TipKind::Avatar { "user-filled" } else { "cube" };
+            readout_line(ui, p, icon, t, &readout_parts(t));
+        }
+        if let Some(l) = land {
+            readout_line(ui, p, "map-pin-filled", l, &readout_parts(l));
+        }
+    });
+}
+
+/// The streamed frame ends at the background layer's world label marker.
+/// Paint only the tip there, without desktop controls or a hit target.
+/// The remote context menu owns actions on the underlying world subject.
+#[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+pub(crate) fn world_tip(
+    ctx: &egui::Context,
+    p: &Palette,
+    tip: Option<&Tip>,
+    land: Option<&Tip>,
+    form: HoverTipForm,
+    legacy: bool,
+    anchor: Pos2,
+) {
+    let readout = !legacy && form == HoverTipForm::Readout;
+    if tip.is_none() && (!readout || land.is_none()) {
+        return;
+    }
+    let id = area_id(if readout {
+        "world_readout"
+    } else if legacy {
+        "world_text"
+    } else if form == HoverTipForm::Card {
+        "world_card"
+    } else {
+        "world_bubble"
+    });
+    let screen = ctx.content_rect();
+    let size = ctx
+        .data(|d| d.get_temp::<Vec2>(id))
+        .unwrap_or(Vec2::new(CARD_W, if readout { 50.0 } else { 160.0 }));
+    let origin = if readout {
+        Pos2::new(screen.left(), (screen.bottom() - size.y).max(screen.top()))
+    } else {
+        place(anchor, size, screen)
+    };
+    let mut ui = egui::Ui::new(
+        ctx.clone(),
+        id,
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(Rect::from_min_size(origin, screen.size())),
+    );
+    ui.set_clip_rect(screen);
+    if readout {
+        draw_readout(
+            &mut ui,
+            p,
+            tip.filter(|t| t.kind != TipKind::Land),
+            land.or(tip.filter(|t| t.kind == TipKind::Land)),
+        );
+    } else if let Some(tip) = tip {
+        if legacy {
+            legacy_text(&mut ui, p, tip, false);
+        } else if form == HoverTipForm::Card {
+            card(&mut ui, p, tip, false);
+        } else {
+            bubble(&mut ui, p, tip);
+        }
+    }
+    let size = ui.min_size();
+    ctx.data_mut(|d| d.insert_temp(id, size));
+}
+
 /// Aurora's readout in the bottom left corner of the work area: what is
 /// under the pointer, and the parcel it stands on. Nothing near the pointer.
 fn readout(ctx: &egui::Context, p: &Palette, tip: Option<&Tip>, land: Option<&Tip>) -> Option<Drawn> {
@@ -302,16 +378,7 @@ fn readout(ctx: &egui::Context, p: &Palette, tip: Option<&Tip>, land: Option<&Ti
         .interactable(false)
         .fade_in(false)
         .show(ctx, |ui| {
-            widgets::overlay(ui, p, egui::Margin::symmetric(10, 6), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if let Some(t) = thing {
-                    let icon = if t.kind == TipKind::Avatar { "user-filled" } else { "cube" };
-                    readout_line(ui, p, icon, t, &readout_parts(t));
-                }
-                if let Some(l) = land {
-                    readout_line(ui, p, "map-pin-filled", l, &readout_parts(l));
-                }
-            });
+            draw_readout(ui, p, thing, land);
         });
     Some(Drawn {
         rect: shown.response.rect,
@@ -322,6 +389,37 @@ fn readout(ctx: &egui::Context, p: &Palette, tip: Option<&Tip>, land: Option<&Ti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_tips_are_painted_before_the_world_label_marker() {
+        let tip = Tip {
+            kind: TipKind::Object,
+            kicker: None,
+            title: "Demo".into(),
+            sub: None,
+            owner: None,
+            sale: None,
+            desc: None,
+            rows: vec![],
+            flags: vec![],
+            actions: vec![TipAction::Touch(42)],
+            inspect: TipAction::Inspect(uuid::Uuid::nil()),
+            legacy: "Demo".into(),
+        };
+        let p = crate::theme::Theme::default().palette();
+        for form in HoverTipForm::ALL {
+            let ctx = egui::Context::default();
+            let _ = crate::ui::login::test_output(ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx();
+                let layer = egui::LayerId::background();
+                let count = || ctx.graphics(|g| g.get(layer).map_or(0, |l| l.all_entries().len()));
+                let before = count();
+                world_tip(ctx, &p, Some(&tip), None, form, false, Pos2::new(120., 120.));
+                assert!(count() > before);
+                aurora_render::end_world_labels(ctx);
+            }));
+        }
+    }
 
     fn screen() -> Rect {
         Rect::from_min_max(Pos2::new(8.0, 52.0), Pos2::new(1272.0, 660.0))

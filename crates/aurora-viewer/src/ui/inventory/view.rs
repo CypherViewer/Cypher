@@ -958,7 +958,7 @@ pub const RECENT_HOURS_MAX: u32 = 10_000 * 24 + 23;
 
 /// Where "Recent" starts: the period chosen, else the last logout, or a day
 /// ago before the first one (relative dates refreshed once a minute).
-pub(super) fn recent_cutoff(prefs: &InventoryPreferences, time: i64) -> i64 {
+pub(crate) fn recent_cutoff(prefs: &InventoryPreferences, time: i64) -> i64 {
     if prefs.recent_hours > 0 {
         time / 60 * 60 - i64::from(prefs.recent_hours.min(RECENT_HOURS_MAX)) * 3600
     } else if prefs.last_logout > 0 {

@@ -306,7 +306,7 @@ window, the footer reminds you that only you see the preview.
   off for the check. At an opening (neckline, cuff, hem) of a double-sided
   garment, thin marks can show along the edge of the skin: its far side
   lies close behind there. The map is drawn in the window only: not in photos,
-  while the Director plays or films, with the interface hidden, nor in VR.
+  while the Director plays or films, or with the interface hidden.
   A texture or a mesh tried on a worn item locally shows on you, not on
   the mannequins.
   After a teleport or a region crossing they stand in front of you again,

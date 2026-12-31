@@ -2284,6 +2284,10 @@ impl TextureTable {
     /// textures asked to, compact (throttled), record the upload of the
     /// changed locations, and rebuild the bind group when pages changed (at
     /// once for a new page, throttled for dropped ones).
+    pub fn folderstorm_settled(&self) -> bool {
+        !self.settling() && !self.dirty && self.store.retired.is_empty() && self.doomed.is_empty()
+    }
+
     pub fn maintain(&mut self, device: &wgpu::Device, writes: &mut GpuWrites, uploads: &mut UploadQueue, force: bool) {
         self.receive_pages();
         for page in self.store.expired_spares(Instant::now()) {

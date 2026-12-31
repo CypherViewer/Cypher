@@ -350,7 +350,10 @@ impl App {
     }
 
     pub(super) fn update_object_hold(&mut self, renderer: &mut Renderer) {
-        if self.build.open || !self.left_down {
+        let pressed = self.left_down;
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let pressed = pressed || self.hosted_holding().is_some();
+        if self.build.open || !pressed {
             if let Some((ticket, _)) = self.interactions.held.as_mut().and_then(|h| h.drawn.take()) {
                 renderer.forget_drawn(ticket);
             }
@@ -407,6 +410,12 @@ impl App {
         // LLToolGrabBase::handleHoverNonPhysical and handleHoverActive, so
         // Ctrl+Shift (MASK_SPIN) or Ctrl+Alt does not drag vertically.
         let vertical = self.ctrl && !self.shift && !self.alt;
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        let vertical = self
+            .host_gesture
+            .as_ref()
+            .and_then(super::host_gestures::Gesture::held_axis)
+            .unwrap_or(vertical);
         if let Some(motion) = h.grab_motion.as_mut() {
             h.position = motion.update(
                 self.cursor_pos,

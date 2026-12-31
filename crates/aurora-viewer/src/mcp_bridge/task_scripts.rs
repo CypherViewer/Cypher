@@ -10,7 +10,7 @@
 //!   prim as target, `LoadScriptExperiences` for the Experience
 //!   association, `GetScriptRunning` for the running state.
 //! - **Saves** are frozen when the desk takes them and planned again just
-//!   before the upload (`UpdateScriptTask`, Mono), with the association
+//!   before the upload (`UpdateScriptTask`, Mono for LSL or Luau for SLua), with the association
 //!   read with the source: an association that could not be read makes
 //!   the script not editable, so that a save never clears it.
 //! - **The upload's answer is the truth**: the new snapshot takes the
@@ -25,19 +25,20 @@
 //! (`actions::task_agent_mask`, as LLLiveLSLEditor::loadAsset, never a god
 //! level); start, stop and reset need its Modify. No asset id ever leaves:
 //! the snapshot hash mixes a per-login salt with the prim, the item, the
-//! asset, the association and the text. The source is the creator's
+//! asset, the association, the compiler and the text. The source is the creator's
 //! content and the names the grid's text: data, never written to a receipt
 //! or a log.
 
 use super::changes::{Planned, Work};
-use super::content::{compile_errors, diff};
+use super::content::{compile_errors, diff, language, requested_compile};
 use super::objects::{self, Objects, Scene};
 use super::tools::{Ctx, Session, err};
 use crate::world::World;
 use aurora_net::build::TaskItem;
 use aurora_net::inventory::notecard::FIRST_EMBEDDED_CHAR;
+use aurora_net::scripts::CompileTarget;
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
-use folderstorm_mcp_bridge::protocol::content::{COMPILERS, DIFF_MAX, SNAPSHOT_LIFE, SNAPSHOTS_MAX, TEXT_MAX};
+use folderstorm_mcp_bridge::protocol::content::{DIFF_MAX, SNAPSHOT_LIFE, SNAPSHOTS_MAX, TEXT_MAX};
 use folderstorm_mcp_bridge::protocol::task_scripts::{FETCH_WAIT, RESET, SAVE, SET_RUNNING, STATUS_WAIT};
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -112,14 +113,6 @@ fn world<'a>(cx: &Ctx<'a>) -> Result<&'a World, ToolError> {
     }
 }
 
-fn compiler(args: &Map<String, Value>) -> Result<(), ToolError> {
-    match args.get("compiler") {
-        None | Some(Value::Null) => Ok(()),
-        Some(v) if v.as_str().is_some_and(|c| COMPILERS.contains(&c)) => Ok(()),
-        _ => Err(invalid("`compiler` must be \"mono\"")),
-    }
-}
-
 /// `@viewscript`: the script editor does not open.
 fn rlva_view(cx: &Ctx) -> Result<(), ToolError> {
     if cx.content.viewscript {
@@ -133,6 +126,11 @@ fn rlva_view(cx: &Ctx) -> Result<(), ToolError> {
 fn readable(item: &TaskItem, agent: Uuid) -> Result<(), ToolError> {
     if item.asset_type != AT_SCRIPT {
         return Err(invalid("this item is not a script"));
+    }
+    // CompileTarget::for_item defaults to Mono for every non-SLua
+    // subtype. A future language must never be offered as editable LSL.
+    if item.flags & 0xff > 1 {
+        return Err(invalid("this script subtype is unsupported"));
     }
     let (copy, modify, _) = objects::rights(item, agent);
     if !(copy && modify) {
@@ -168,6 +166,7 @@ struct Source {
     /// still show.
     prior: Option<Uuid>,
     experience: Uuid,
+    compile: CompileTarget,
     text: String,
     made: Instant,
     /// A listing showed another asset, or the assistant saved it since.
@@ -181,7 +180,7 @@ struct GetWait {
     item: Uuid,
     asset: Uuid,
     name: String,
-    lua: bool,
+    compile: CompileTarget,
     handle: u64,
     owner: Uuid,
     source_request: Uuid,
@@ -222,10 +221,11 @@ struct StatusWait {
 /// What a planned change sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// `UpdateScriptTask`: the source, Mono, the running flag, the
+    /// `UpdateScriptTask`: the source, compiler, the running flag, the
     /// association read with the source; `asset` is the one it replaces.
     Save {
         source: String,
+        compile: CompileTarget,
         running: bool,
         experience: Uuid,
         asset: Uuid,
@@ -316,6 +316,8 @@ impl Facts {
 #[derive(Default)]
 pub struct TaskScripts {
     salt: Option<[u8; 16]>,
+    /// Recheck script rights on updated inventory listings for this login.
+    agent_id: Uuid,
     sources: VecDeque<Source>,
     gets: Vec<GetWait>,
     statuses: Vec<StatusWait>,
@@ -338,7 +340,7 @@ impl TaskScripts {
         *self.salt.get_or_insert_with(|| *Uuid::new_v4().as_bytes())
     }
 
-    fn hash(&mut self, object: Uuid, item: Uuid, asset: Uuid, experience: Uuid, text: &str) -> String {
+    fn hash(&mut self, object: Uuid, item: Uuid, asset: Uuid, experience: Uuid, compile: CompileTarget, text: &str) -> String {
         let mut h = Sha256::new();
         h.update(self.salt());
         h.update(b"task-script");
@@ -346,6 +348,7 @@ impl TaskScripts {
         h.update(item.as_bytes());
         h.update(asset.as_bytes());
         h.update(experience.as_bytes());
+        h.update(compile.name().as_bytes());
         h.update(text.as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -358,10 +361,11 @@ impl TaskScripts {
         asset: Uuid,
         prior: Option<Uuid>,
         experience: Uuid,
+        compile: CompileTarget,
         text: String,
         now: Instant,
     ) -> String {
-        let hash = self.hash(object, item, asset, experience, &text);
+        let hash = self.hash(object, item, asset, experience, compile, &text);
         self.sources
             .retain(|s| s.hash != hash && now.saturating_duration_since(s.made) < SNAPSHOT_LIFE);
         if self.sources.len() >= SNAPSHOTS_MAX {
@@ -374,6 +378,7 @@ impl TaskScripts {
             asset,
             prior,
             experience,
+            compile,
             text,
             made: now,
             dead: false,
@@ -423,6 +428,7 @@ impl TaskScripts {
             rlva_view(cx)?;
             let (target, task_item, _) = objects.task_item(&cx.objects, world, object, text(args, "snapshot_id")?, item, now, true)?;
             readable(&task_item, world.agent_id)?;
+            self.agent_id = world.agent_id;
             if self.gets.len() >= GETS_MAX {
                 return Err(err(ErrorCode::Busy, "too many script reads are waiting: try again in a moment"));
             }
@@ -436,7 +442,7 @@ impl TaskScripts {
                 item: item.item_id,
                 asset: item.asset_id,
                 name: item.name.clone(),
-                lua: aurora_net::scripts::is_slua_item(item.flags),
+                compile: CompileTarget::for_item(item.flags),
                 handle: target.handle,
                 owner: item.owner_id,
                 source_request: Uuid::new_v4(),
@@ -532,17 +538,36 @@ impl TaskScripts {
         }
     }
 
-    /// `object_script_preview`: what a save would change and refuse;
-    /// `save` is what the levels say of a save now.
-    pub fn preview(&self, args: &Value, objects: &Objects, cx: &Ctx, save: Decision, now: Instant) -> Result<Value, ToolError> {
-        let args = known(args, &["object_id", "item_id", "snapshot_hash", "text", "compiler"])?;
+    /// The item flags decide the compiler. A caller can confirm the language,
+    /// but cannot convert an existing script by picking a different target.
+    /// Like the native editor, an existing SLua item keeps Luau even if the
+    /// region does not advertise the option to switch languages.
+    fn editable_source(
+        &self,
+        args: &Map<String, Value>,
+        compile: CompileTarget,
+        objects: &Objects,
+        cx: &Ctx,
+        now: Instant,
+    ) -> Result<&Source, ToolError> {
         let object = uuid(args, "object_id")?;
         let item = uuid(args, "item_id")?;
-        compiler(args)?;
         let world = world(cx)?;
         rlva_view(cx)?;
         let source = self.source(text(args, "snapshot_hash")?, object, item, now)?;
+        if compile != source.compile {
+            return Err(invalid(format!("this script requires language={}", language(source.compile))));
+        }
         objects.prim(&cx.objects, world, object)?;
+        Ok(source)
+    }
+
+    /// `object_script_preview`: what a save would change and refuse;
+    /// `save` is what the levels say of a save now.
+    pub fn preview(&self, args: &Value, objects: &Objects, cx: &Ctx, save: Decision, now: Instant) -> Result<Value, ToolError> {
+        let compile = requested_compile(args)?;
+        let args = known(args, &["object_id", "item_id", "snapshot_hash", "text", "language", "compiler"])?;
+        let source = self.editable_source(args, compile, objects, cx, now)?;
         let new = text(args, "text")?;
         let mut problems = Vec::new();
         if let Err(e) = check_text(new) {
@@ -551,14 +576,16 @@ impl TaskScripts {
         if cx.content.edit {
             problems.push("an RLV restriction (@edit) blocks editing".to_owned());
         }
-        let open = cx.content.open.contains(&item);
+        let open = cx.content.open.contains(&source.item);
         if open {
             problems.push(EDITOR_OPEN.to_owned());
         }
         let d = diff::diff(&source.text, new, DIFF_MAX);
         Ok(json!({
-            "object_id": object,
-            "item_id": item,
+            "object_id": source.object,
+            "item_id": source.item,
+            "language": language(compile),
+            "compiler": compile.name(),
             "unchanged": new == source.text,
             "lines_added": d.added,
             "lines_removed": d.removed,
@@ -582,21 +609,19 @@ impl TaskScripts {
     /// pure function of them. `running` stays at the top, where the desk
     /// reads the classes it needs.
     pub fn freeze(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant) -> Result<Value, ToolError> {
-        let args = known(args, &["object_id", "item_id", "snapshot_hash", "text", "compiler", "running"])?;
-        let object = uuid(args, "object_id")?;
-        let item = uuid(args, "item_id")?;
-        compiler(args)?;
+        let compile = requested_compile(args)?;
+        let args = known(
+            args,
+            &["object_id", "item_id", "snapshot_hash", "text", "language", "compiler", "running"],
+        )?;
         let running = flag(args, "running")?.unwrap_or(false);
-        let world = world(cx)?;
-        rlva_view(cx)?;
+        let source = self.editable_source(args, compile, objects, cx, now)?;
         if cx.content.edit {
             return Err(not_allowed("an RLV restriction (@edit) blocks editing"));
         }
-        let source = self.source(text(args, "snapshot_hash")?, object, item, now)?;
-        objects.prim(&cx.objects, world, object)?;
         let new = text(args, "text")?;
         check_text(new)?;
-        if cx.content.open.contains(&item) {
+        if cx.content.open.contains(&source.item) {
             return Err(err(ErrorCode::Busy, EDITOR_OPEN));
         }
         let d = diff::diff(&source.text, new, 0);
@@ -617,8 +642,8 @@ impl TaskScripts {
             dialog.push(aurora_i18n::tr!("fs-mcp-ask-plan-more", count = d.changed.len() - DIALOG_LINES));
         }
         Ok(json!({
-            "object_id": object,
-            "item_id": item,
+            "object_id": source.object,
+            "item_id": source.item,
             "running": running,
             FROZEN: {
                 "kind": "task_script",
@@ -695,6 +720,7 @@ impl TaskScripts {
                 local_id: target.local_id,
                 action: Action::Save {
                     source: new.to_owned(),
+                    compile: source.compile,
                     running,
                     experience: source.experience,
                     asset: source.asset,
@@ -708,7 +734,8 @@ impl TaskScripts {
                 "lines_added": added,
                 "lines_removed": removed,
                 "requested_running": running,
-                "compiler": "mono",
+                "language": language(source.compile),
+                "compiler": source.compile.name(),
             }),
             created: None,
         })
@@ -866,10 +893,7 @@ impl TaskScripts {
                 item_id,
                 running,
                 compile,
-            } => {
-                let mono = compile.map(|c| c == aurora_net::scripts::CompileTarget::Mono);
-                self.running(*object_id, *item_id, *running, mono, now)
-            }
+            } => self.running(*object_id, *item_id, *running, *compile, now),
             NetEvent::TaskInventory {
                 object, result: Ok(items), ..
             } => self.listed(*object, items),
@@ -881,8 +905,19 @@ impl TaskScripts {
     /// it shows their asset (or, after a save, the one before it: a lagging
     /// listing).
     fn listed(&mut self, object: Uuid, items: &[TaskItem]) {
+        // A subtype or permission change can leave the asset id untouched.
+        let current = |id, compile| {
+            items
+                .iter()
+                .find(|i| i.item_id == id && CompileTarget::for_item(i.flags) == compile && readable(i, self.agent_id).is_ok())
+        };
+        for wait in self.gets.iter_mut().filter(|w| w.object == object) {
+            if current(wait.item, wait.compile).is_none_or(|i| !i.asset_id.is_nil() && i.asset_id != wait.asset) {
+                wait.source = Some(Err("the script changed while it was being read".into()));
+            }
+        }
         for source in self.sources.iter_mut().filter(|s| s.object == object && !s.dead) {
-            match items.iter().find(|i| i.item_id == source.item) {
+            match current(source.item, source.compile) {
                 None => source.dead = true,
                 Some(i) if i.asset_id == source.asset => source.prior = None,
                 Some(i) if i.asset_id.is_nil() || Some(i.asset_id) == source.prior => {}
@@ -892,14 +927,16 @@ impl TaskScripts {
     }
 
     /// A running reply for `object`'s `item`.
-    fn running(&mut self, object: Uuid, item: Uuid, running: bool, mono: Option<bool>, now: Instant) {
+    fn running(&mut self, object: Uuid, item: Uuid, running: bool, compile: Option<CompileTarget>, now: Instant) {
         for wait in std::mem::take(&mut self.statuses) {
             if wait.object == object && wait.item == item {
                 wait.call.answer(Ok(json!({
                     "object_id": object,
                     "item_id": item,
                     "running": running,
-                    "mono": mono,
+                    "mono": compile.map(|c| c == CompileTarget::Mono),
+                    "language": compile.map(language),
+                    "compiler": compile.map(CompileTarget::name),
                 })));
             } else {
                 self.statuses.push(wait);
@@ -972,7 +1009,11 @@ impl TaskScripts {
     /// watch's receipt) and its facts.
     fn saved(&mut self, mut sent: SentWait, result: &Result<aurora_net::scripts::ScriptSaved, String>, now: Instant) {
         let Action::Save {
-            source, experience, asset, ..
+            source,
+            compile,
+            experience,
+            asset,
+            ..
         } = sent.action.clone()
         else {
             return;
@@ -998,7 +1039,7 @@ impl TaskScripts {
                 reply["note"] = json!("a compile restarts the script's state; object_script_status reads whether it runs");
                 // the upload's own asset, never a re-read (a listing may lag)
                 if !saved.asset.is_nil() && !late {
-                    let hash = self.remember(sent.object, sent.item, saved.asset, Some(asset), experience, source, now);
+                    let hash = self.remember(sent.object, sent.item, saved.asset, Some(asset), experience, compile, source, now);
                     reply["snapshot_hash"] = json!(hash);
                 } else {
                     reply["next"] = json!("read the script again with object_script_get before another edit");
@@ -1168,10 +1209,7 @@ impl TaskScripts {
         let text = source[..cut].to_owned();
         let experience = wait.experience.take();
         let mut why: Option<String> = None;
-        if wait.lua {
-            why = Some("an SLua script: the assistant saves LSL for Mono only".into());
-        }
-        if why.is_none() && matches!(experience, Some(Err(_)) | None) {
+        if matches!(experience, Some(Err(_)) | None) {
             why = Some("its Experience association could not be read (the grid may not offer it): a save would clear it, so the assistant does not save it".into());
         }
         if why.is_none() && limits.edit {
@@ -1188,7 +1226,9 @@ impl TaskScripts {
             "bytes": source.len(),
             "lines": source.lines().count(),
             "complete": complete,
-            "preprocessed": source.contains("//start_unprocessed_text\n/*") && source.contains("*/\n//end_unprocessed_text"),
+            "language": language(wait.compile),
+            "compiler": wait.compile.name(),
+            "preprocessed": wait.compile != CompileTarget::Luau && source.contains("//start_unprocessed_text\n/*") && source.contains("*/\n//end_unprocessed_text"),
             "experience": match &experience {
                 Some(Ok(id)) if id.is_nil() => "none",
                 Some(Ok(_)) => "kept",
@@ -1201,7 +1241,7 @@ impl TaskScripts {
             Some(why) => out["not_editable"] = json!(why),
             None => {
                 let association = experience.and_then(Result::ok).unwrap_or_default();
-                out["snapshot_hash"] = json!(self.remember(wait.object, wait.item, wait.asset, None, association, text, now));
+                out["snapshot_hash"] = json!(self.remember(wait.object, wait.item, wait.asset, None, association, wait.compile, text, now));
             }
         }
         Ok(out)

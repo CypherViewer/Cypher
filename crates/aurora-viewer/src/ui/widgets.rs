@@ -1279,6 +1279,27 @@ impl<'a> Floater<'a> {
     /// `show` for every window: one copy, not one per body (`dyn_body`).
     fn show_dyn(mut self, ctx: &egui::Context, p: &Palette, open: &mut bool, body: &mut dyn FnMut(&mut egui::Ui)) {
         let window_id = egui::Id::unique(self.id);
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("cypher_tool_body"))) == Some(window_id) {
+            // The browser owns this isolated window's title bar and frame.
+            // The native body, menus and interaction rules are unchanged.
+            if *open {
+                ctx.root_ui(|root| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE.inner_margin(root.spacing().window_margin))
+                        .show(root, |ui| {
+                            // Fixed desktop windows can exceed the height of a
+                            // phone. List windows already have their own scroll.
+                            if matches!(self.id, "personal_lighting" | super::beacons::WINDOW) {
+                                super::scroll_area::ScrollArea::vertical().show(ui, body);
+                            } else {
+                                body(ui)
+                            }
+                        });
+                });
+            }
+            return;
+        }
         super::layout::set_partial_outside(ctx, window_id, self.partial_outside);
         let role = if self.chat { HideKeep::Chat } else { HideKeep::None };
         // (stepped aside for this frame, unless minimised: `hide_this_frame`)

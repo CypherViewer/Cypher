@@ -1,0 +1,371 @@
+/* Reuse avatar.css for the viewer's list rows, action buttons and fields. */
+.floaterBody > :is(#residentProfile, #groups, #blocked, #groupProfile) {
+  height: 100%;
+  margin: 0;
+}
+#people .peopleTabs {
+  flex-wrap: wrap;
+}
+#people .contactSetTools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#people .contactSetTools :is(select, input) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+#people .contactSetOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+#people .contactSetOptions label {
+  display: flex;
+  min-width: 0;
+  font-size: inherit;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+#people .contactSetOptions input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  accent-color: var(--accent);
+  margin: 0;
+}
+#people .contactSetTools small {
+  flex: 1;
+  text-align: center;
+  color: var(--soft);
+}
+#people .contactSetTools button:not(:hover) {
+  background: var(--raised);
+}
+#people .personLinks {
+  flex-wrap: wrap;
+}
+.socialPane .socialDetails:empty {
+  display: none;
+}
+.socialPane .groupBanner {
+  background: linear-gradient(
+    175deg,
+    color-mix(in srgb, var(--green) 16%, var(--bar)),
+    var(--field)
+  );
+  padding: 9px;
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: var(--radius);
+}
+.socialPane .groupBanner .avStrong {
+  font-size: 16px;
+}
+.socialPane .groupBanner .avSoft {
+  font-size: 13px;
+}
+#groupProfile .socialPane .groupLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  padding-block: 7px;
+}
+#groupProfile .socialPane .groupLine .avCell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  text-align: left;
+}
+.socialPane .groupLine .avSoft {
+  font-size: 12px;
+}
+.socialPane .groupLine:hover {
+  background: var(--raised);
+}
+#groupProfile .socialName {
+  text-align: left;
+}
+#groupProfile .memberFilters select {
+  margin: 0;
+  max-width: 42%;
+}
+#groupProfile .memberColumns:empty {
+  display: none;
+}
+#groupProfile .memberColumns:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(80px, 21%);
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+}
+#groupProfile .memberColumns.canManage:not(:empty) {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(76px, 18%) 85px;
+}
+#groupProfile .memberColumns button {
+  justify-content: flex-start;
+  font-size: 13px;
+  padding-inline: 4px;
+}
+#groupProfile .memberColumns .socialMeta {
+  max-width: none;
+  text-align: left;
+}
+#groupProfile .memberColumns .avStrong {
+  font-size: 12px;
+}
+@container (max-width:425px) {
+  #groupProfile .memberColumns:not(:empty) {
+    grid-template-columns: minmax(0, 1fr) 87px;
+  }
+  #groupProfile .memberColumns.canManage:not(:empty) {
+    grid-template-columns: minmax(0, 1fr) 76px 78px;
+  }
+  #groupProfile .memberColumns :is(.memberTitle, button[aria-label="Title"]) {
+    display: none;
+  }
+  #groupProfile .memberColumns button {
+    font-size: 12px;
+  }
+}
+.socialPane .socialDetails {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  max-height: 52%;
+  overflow: auto;
+}
+.socialPane .avActions:empty {
+  display: none;
+}
+.socialPane .avActions .avCell {
+  flex: 1;
+}
+.socialPane .avRow {
+  justify-content: space-between;
+  gap: 9px;
+}
+.socialPane .avRow[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--ink);
+}
+.socialPane .socialMeta {
+  font-size: 12px;
+  flex: none;
+}
+.socialPane .socialFlags,
+.socialPane .socialTabs {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.socialPane .socialFlags {
+  column-gap: 12px;
+  font-size: 13px;
+}
+.socialPane .socialTabs {
+  padding: 4px 8px;
+  background: var(--bar);
+}
+.socialPane .socialTabs button:not([aria-pressed="true"]) {
+  background: transparent;
+}
+.socialPane select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font: inherit;
+}
+.socialPane .socialBody {
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.socialPane :is(.profileEditor, .profileFields) {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.socialPane .profileEditor .avBar {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.socialPane .profileEditor .avBar button:first-child {
+  margin-right: auto;
+}
+.socialPane .profileFields :is(textarea, input) {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+}
+.socialPane .profileFields textarea {
+  min-height: 112px;
+  padding: 8px;
+  resize: vertical;
+}
+.socialPane .profileFields .socialBio {
+  max-height: 150px;
+  overflow: auto;
+  line-height: 1.4;
+}
+.socialPane .profileVisibility {
+  display: grid;
+  gap: 4px;
+  margin-block: 10px;
+  padding: 8px;
+  background: var(--bar);
+}
+.socialPane .profileVisibility .avBar {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.socialPane .socialPick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--bar);
+}
+.socialPane .socialPick strong {
+  font-size: 16px;
+}
+.socialPane .socialPick > button {
+  justify-self: start;
+}
+.socialPane .socialBody .avRow {
+  width: 100%;
+  padding: 5px 8px;
+}
+.socialPane .socialBody .avTick {
+  min-height: 29px;
+}
+.socialPane .socialBio {
+  white-space: pre-wrap;
+}
+.socialHistory,
+.socialMessages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.historyTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--field);
+  padding-block: 5px;
+}
+.historyTools .avBar {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.socialHistory .historyTools :is(button, input) {
+  margin: 0;
+  padding: 4px 7px;
+  min-height: 28px;
+  line-height: 1;
+  font-size: 13px;
+}
+.socialHistory .historyTools .historyPage {
+  width: 60px;
+  min-width: 38px;
+}
+.socialHistory .historyTools .avSearch {
+  flex: 1 1 95px;
+  min-width: 60px;
+}
+.historyTools button svg {
+  height: 16px;
+  width: 16px;
+}
+.historyTools .avSoft {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.socialHistory .socialLine {
+  scroll-margin-block-start: 80px;
+  padding-inline: 4px;
+}
+.socialHistory .socialLine.historyHit {
+  background: var(--raised);
+}
+.socialHistory mark {
+  background: var(--accent);
+  color: var(--ink);
+}
+.socialHistory .historyDate {
+  text-align: center;
+  padding: 4px;
+  font-size: 12px;
+}
+.socialPages {
+  justify-content: space-between;
+}
+.socialLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  padding-block: 4px;
+}
+.socialLine time {
+  font-size: 12px;
+}
+.socialLine .socialBio {
+  grid-column: 1/-1;
+}
+.socialSummary,
+.socialMute {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 7px 8px;
+}
+.socialSummary {
+  padding-block: 11px;
+}
+.socialSummary .peopleDisc {
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--green);
+  font-size: 22px;
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.socialName {
+  flex: 1;
+  min-width: 0;
+}
+.socialName .avSoft {
+  font-size: 13px;
+}
+.socialMute:hover {
+  background: var(--bar);
+}
+@container (max-width:360px) {
+  .socialPane .socialTabs {
+    gap: 2px;
+  }
+  .socialPane .socialTabs button {
+    padding: 4px;
+  }
+  .socialPane .socialFlags {
+    font-size: 12px;
+  }
+}

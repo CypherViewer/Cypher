@@ -200,7 +200,7 @@ impl App {
     }
 
     /// AnimationExplorer::onStopPressed: the simulator stops it on our avatar.
-    fn stop_explored_animation(&mut self, row: &Row) {
+    pub(super) fn stop_explored_animation(&mut self, row: &Row) {
         self.send(NetCommand::AgentAnimation {
             anim: row.animation,
             start: false,
@@ -210,7 +210,7 @@ impl App {
     /// AnimationExplorer::addAnimation / updateList, newest first. Names
     /// missing are asked once: a resident's from the name cache, an
     /// object's from its simulator.
-    fn animation_rows(&mut self) -> Vec<Row> {
+    pub(super) fn animation_rows(&mut self) -> Vec<Row> {
         let entries: Vec<_> = self.world.animation_log.entries().rev().copied().collect();
         let mut rows = Vec::with_capacity(entries.len());
         let ids = crate::world::inventory::asset_ids::AssetIds::per_frame(&self.world);

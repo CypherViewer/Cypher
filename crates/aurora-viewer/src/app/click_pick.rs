@@ -618,7 +618,7 @@ impl App {
 
     // RlvOverlayEffect::blockTouch removes object hits only: transparent
     // holes, HUD attachments and terrain navigation retain normal behavior.
-    fn rlva_filter_pick(&self, picked: Picked) -> Option<Picked> {
+    pub(super) fn rlva_filter_pick(&self, picked: Picked) -> Option<Picked> {
         if !self.rlva_overlay_blocks() {
             return Some(picked);
         }

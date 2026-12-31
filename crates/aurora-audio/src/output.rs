@@ -302,6 +302,171 @@ fn discard(consumer: &mut Consumer<f32>, samples: usize) {
     }
 }
 
+// The private hosted engine uses the normal 48 kHz mix clock even without
+// a listener, so clips and command queues never accumulate. Only an active
+// browser pull leases a short window of PCM. No samples go to disk or CPAL.
+const PERIOD: Duration = Duration::from_millis(20);
+const FRAMES: usize = ENGINE_SAMPLE_RATE as usize / 50;
+const BYTES: usize = FRAMES / 3 * 2 * ENGINE_CHANNELS * 2;
+const PACKETS: usize = 10;
+
+#[derive(Default)]
+pub(crate) struct HostedPlayback {
+    login: u128,
+    expires: Option<Instant>,
+    epoch: u64,
+    sequence: u64,
+    blocks: std::collections::VecDeque<[u8; BYTES]>,
+}
+
+impl HostedPlayback {
+    fn active(&mut self, now: Instant) -> Option<u64> {
+        if self.expires.is_some_and(|end| end <= now) {
+            self.expires = None;
+            self.blocks.clear();
+        }
+        self.expires.map(|_| self.epoch)
+    }
+
+    pub(crate) fn pull(&mut self, login: u128, offset: u64, now: Instant) -> (u64, Vec<u8>) {
+        if self.active(now).is_none() || self.login != login {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.login = login;
+            self.sequence = 1;
+            self.blocks.clear();
+        }
+        self.expires = Some(now + Duration::from_millis(400));
+        let count = if offset == 0 {
+            0
+        } else {
+            self.sequence.saturating_sub(offset).min(self.blocks.len() as u64) as usize
+        };
+        let mut pcm = Vec::with_capacity(BYTES * count);
+        for block in self.blocks.iter().skip(self.blocks.len() - count) {
+            pcm.extend_from_slice(block);
+        }
+        (self.sequence, pcm)
+    }
+
+    fn push(&mut self, epoch: u64, block: [u8; BYTES], now: Instant) {
+        if self.active(now) != Some(epoch) {
+            return;
+        }
+        if self.blocks.len() == PACKETS {
+            self.blocks.pop_front();
+        }
+        self.blocks.push_back(block);
+        self.sequence += 1;
+    }
+}
+
+// A two-phase, 3:2 windowed-sinc converter. Filter before decimating to
+// keep the stereo image without folding high frequencies into the mix.
+// 32 kHz stereo PCM16, including base64, is about 1.37 Mbit/s.
+const TAPS: usize = 24;
+struct HostedConverter {
+    taps: [[f32; TAPS]; 2],
+    source: [f32; (FRAMES + TAPS) * 2],
+    epoch: u64,
+}
+
+impl HostedConverter {
+    fn new() -> Self {
+        let taps = std::array::from_fn(|phase| {
+            let mut c: [f32; TAPS] = std::array::from_fn(|i| {
+                let x = i as f32 - ((TAPS / 2) as f32 - 1.25) - phase as f32 * 1.5;
+                let angle = std::f32::consts::PI * x;
+                let cutoff = 14_000.0 / 24_000.0;
+                let sinc = if x == 0.0 { cutoff } else { (angle * cutoff).sin() / angle };
+                sinc * (0.5 + 0.5 * (angle / (TAPS / 2) as f32).cos())
+            });
+            let gain: f32 = c.iter().sum();
+            for v in &mut c {
+                *v /= gain;
+            }
+            c
+        });
+        Self {
+            taps,
+            source: [0.; (FRAMES + TAPS) * 2],
+            epoch: 0,
+        }
+    }
+    fn encode(&mut self, epoch: u64, frames: &[f32; FRAMES * 2]) -> [u8; BYTES] {
+        if self.epoch != epoch {
+            self.source[..TAPS * 2].fill(0.);
+            self.epoch = epoch;
+        } else {
+            self.source.copy_within(FRAMES * 2.., 0);
+        }
+        self.source[TAPS * 2..].copy_from_slice(frames);
+        let mut bytes = [0; BYTES];
+        for (k, output) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let start = (k / 2) * 6;
+            let mut left = 0.;
+            let mut right = 0.;
+            for (frame, tap) in self.source[start..].as_chunks::<2>().0.iter().zip(&self.taps[k % 2]) {
+                left += frame[0] * tap;
+                right += frame[1] * tap;
+            }
+            let sample = |v: f32| ((v.clamp(-1., 1.) * 32767.).round() as i16).to_le_bytes();
+            output[..2].copy_from_slice(&sample(left));
+            output[2..].copy_from_slice(&sample(right));
+        }
+        bytes
+    }
+}
+
+pub(crate) fn spawn_hosted(
+    mixer: Arc<Mutex<Mixer>>,
+    info: Arc<Mutex<OutputInfo>>,
+    shared: Arc<Mutex<HostedPlayback>>,
+) -> (OutputThread, Receiver<Result<(), AudioError>>) {
+    let (ctl, rx) = unbounded();
+    let (ready, answer) = bounded(1);
+    let failed = ready.clone();
+    let handle = thread::Builder::new()
+        .name("cypher-mix".into())
+        .spawn(move || {
+            *info.lock() = OutputInfo {
+                device_name: "Cypher private playback".into(),
+                sample_rate: ENGINE_SAMPLE_RATE,
+                channels: 2,
+                fallback: false,
+            };
+            let mut mix = [0.; FRAMES * 2];
+            let mut discard_voice = [0.; FRAMES * 2];
+            let mut converter = HostedConverter::new();
+            let mut next = Instant::now();
+            let _ = ready.send(Ok(()));
+            loop {
+                match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Ok(_) => continue, // no physical output or voice devices
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+                let epoch = shared.try_lock().and_then(|mut state| state.active(Instant::now()));
+                mixer.lock().render_split(&mut mix, &mut discard_voice, true);
+                if let Some(epoch) = epoch {
+                    let pcm = converter.encode(epoch, &mix);
+                    if let Some(mut state) = shared.try_lock() {
+                        state.push(epoch, pcm, Instant::now());
+                    }
+                }
+                next += PERIOD;
+                let now = Instant::now();
+                if next < now {
+                    next = now + PERIOD;
+                }
+            }
+        })
+        .inspect_err(|e| {
+            let _ = failed.send(Err(AudioError::Device(e.to_string())));
+        })
+        .ok();
+    (OutputThread { ctl: Some(ctl), handle }, answer)
+}
+
 /// Starts the output thread on `device` (`None` = default). Returns at once:
 /// the receiver gets the answer once the first stream plays, or once no
 /// device could be opened, which ends the thread. `info` is kept up to date
@@ -1148,6 +1313,45 @@ fn tap_reference(tap: &mut RenderTap, main: &[f32], voice: &[f32], reference: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_pcm_is_opt_in_bounded_and_login_local() {
+        let mut s = HostedPlayback::default();
+        let now = Instant::now();
+        assert_eq!(s.active(now), None);
+        assert_eq!(s.pull(11, 0, now), (1, vec![]));
+        let first = s.epoch;
+        for i in 0..12 {
+            s.push(first, [i; BYTES], now);
+        }
+        let (cursor, buffer) = s.pull(11, 1, now);
+        assert_eq!(cursor, 13);
+        assert_eq!(buffer.len(), BYTES * 10);
+        assert_eq!(buffer[0], 2);
+        assert!(s.pull(11, cursor, now).1.is_empty());
+        assert!(s.pull(11, 0, now).1.is_empty());
+        assert!(s.pull(12, 1, now).1.is_empty());
+        s.push(first, [8; BYTES], now);
+        assert!(s.pull(12, 1, now).1.is_empty());
+        s.push(s.epoch, [9; BYTES], now);
+        assert!(s.pull(12, 1, now + Duration::from_secs(1)).1.is_empty());
+    }
+
+    #[test]
+    fn hosted_conversion_keeps_channels_and_clears_filter_on_login_change() {
+        let mut converter = HostedConverter::new();
+        let mut left = [0.; FRAMES * 2];
+        for pair in left.as_chunks_mut::<2>().0 {
+            pair[0] = 0.5;
+        }
+        let out = converter.encode(1, &left);
+        assert_eq!(out.len(), 2560);
+        for frame in out.as_chunks::<4>().0.iter().skip(32) {
+            assert!((i16::from_le_bytes([frame[0], frame[1]]) - 16384).abs() <= 1);
+            assert_eq!(&frame[2..], &[0, 0]);
+        }
+        assert_eq!(converter.encode(2, &[0.; FRAMES * 2]), [0; BYTES]);
+    }
     use crate::Channel;
     use crate::mixer::{ClipVoice, Command, SharedParams};
     use cpal::Sample;

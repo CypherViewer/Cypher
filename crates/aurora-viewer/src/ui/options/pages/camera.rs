@@ -156,13 +156,6 @@ pub fn page(cx: &mut Cx, tab: usize) {
                     "",
                 );
             });
-            cx.group(tr!("ui-options-camera-vr"), |cx| {
-                cx.toggle(
-                    tr!("ui-options-camera-vr-at-start"),
-                    tr!("ui-options-camera-vr-at-start-help"),
-                    &field!(camera.vr_at_start),
-                );
-            });
         }
         1 => {
             cx.group(tr!("common-behavior"), |cx| {
@@ -252,17 +245,21 @@ pub fn page(cx: &mut Cx, tab: usize) {
     // the rest of the camera's settings (written by its shortcuts, its
     // windows): the page's reset puts them back too, as "Reset camera" did
     cx.track(&Custom {
-        // Reset ownership excludes the independently tracked camera.vr group.
+        // Old settings files retain headset preferences. They have no rows
+        // in this viewer, so exclude them from both counts and resets.
         path: "camera.desktop",
         modified: |s, d| {
             let mut camera = s.camera.clone();
             camera.vr = d.camera.vr.clone();
+            camera.vr_at_start = d.camera.vr_at_start;
             camera != d.camera
         },
         reset: |s, d| {
             let vr = s.camera.vr.clone();
+            let vr_at_start = s.camera.vr_at_start;
             s.camera = d.camera.clone();
             s.camera.vr = vr;
+            s.camera.vr_at_start = vr_at_start;
         },
     });
 }

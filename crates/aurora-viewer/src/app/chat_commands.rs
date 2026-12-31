@@ -62,6 +62,24 @@ fn random_below(n: u32) -> u32 {
     (r % u64::from(n.max(1))) as u32
 }
 
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(super) fn hosted_report(args: &serde_json::Value) -> Result<serde_json::Value, &'static str> {
+    // Remote aliases are resolved in the client. Never dispatch an unmatched
+    // calculation as public chat or run commands with other side effects.
+    let line = args["query"]
+        .as_str()
+        .filter(|s| s.len() <= 256)
+        .ok_or("invalid expression")?
+        .trim();
+    if !matches!(line.split_whitespace().next(), Some("calc" | "rolld")) {
+        return Err("unsupported local command");
+    }
+    match cmdline::parse(line, &cmdline::ChatCommandSettings::default(), random_below) {
+        Some(Command::Report(lines)) => Ok(serde_json::json!({"lines": lines})),
+        _ => Err("invalid expression"),
+    }
+}
+
 /// FSCommon::send_message_to_script_channel (indra/newview/fscommon.cpp):
 /// the viewer's own report, whispered on a script channel, nothing on
 /// channel 0 or for an empty text.

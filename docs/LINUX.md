@@ -174,7 +174,7 @@ release. A link opened while Cypher is closed keeps the setting, when the
 user lets Cypher open them: the entry it registers passes `--packaged` to
 the viewer (on Windows, the link command too), an entry registered before
 the launcher set the variable gets it at the next launch, the rest of its
-line kept, and Restart in VR keeps it. A launch without the variable never
+line kept. A launch without the variable never
 removes it: turning the links off and on again in the Preferences does.
 
 These checks need the release's own version number: build with
@@ -331,11 +331,3 @@ Repair installs what is missing with `pacman` or `apt`, through `sudo`.
 
 See [Reporting bugs](BUG_REPORTING.md), and say that you are on Linux, with
 your distribution and graphics card.
-
-## Experimental VR scene viewing
-
-See the cross-platform [VR setup and limitations](VR.md) guide. Linux uses the
-native Vulkan/OpenXR path; start WiVRn and connect the headset before launching
-Aurora. Quest 3 / WiVRn 26.9 / RTX 3090 is the human-validated configuration.
-The guide covers toolbar entry, Esc restoration, recording, dependencies and
-viewing-only limitations, plus Windows and experimental macOS setup.

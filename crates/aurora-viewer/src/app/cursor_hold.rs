@@ -259,15 +259,7 @@ impl AltCursor {
 
 impl App {
     pub(super) fn mouselook_capture_enabled(&self) -> bool {
-        if self.vr_camera.is_some() {
-            self.settings.camera.vr.mouse_look
-                && matches!(
-                    self.vr_mode,
-                    Some(crate::camera::VrView::FirstPerson | crate::camera::VrView::Avatar)
-                )
-        } else {
-            self.camera.mouselook()
-        }
+        self.camera.mouselook()
     }
 
     /// Once a frame, before mouselook takes a cursor it does not hold: Alt
@@ -295,6 +287,12 @@ impl App {
     /// Hide and lock the cursor for mouselook or a camera drag (`on`), or
     /// give it back.
     pub(super) fn set_mouselook_grab(&mut self, on: bool) {
+        // The browser owns capture for a remote drag. Never warp the
+        // private display's cursor or feed its synthetic motion back.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if self.host_gesture.is_some() {
+            return;
+        }
         if on {
             self.hold_cursor(false);
         } else {

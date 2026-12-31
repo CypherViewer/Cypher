@@ -194,6 +194,10 @@ impl Runtime {
     }
 }
 
+pub fn open_question() -> Option<desk::Question> {
+    with(|rt| rt.desk.question(Instant::now()))
+}
+
 fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> R {
     let mut guard = RUNTIME.lock().unwrap_or_else(PoisonError::into_inner);
     f(guard.get_or_insert_with(Runtime::default))
@@ -266,8 +270,8 @@ pub fn discovery_dir() -> std::path::PathBuf {
 /// (the bridge gives the name only while Read is Allow).
 fn identity(view: &View) -> folderstorm_mcp_bridge::server::Identity {
     folderstorm_mcp_bridge::server::Identity {
-        profile: None,
-        managed: false,
+        profile: crate::folderstorm_characters::profile::current().map(|p| p.shown().to_owned()),
+        managed: crate::folderstorm_characters::managed::connected(),
         character: view.logged_in().then(|| view.world.own_name()).filter(|n| !n.is_empty()),
     }
 }
@@ -419,6 +423,15 @@ impl View<'_> {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) fn assistant_read_enabled() -> bool {
+    with(|rt| {
+        rt.running
+            .as_ref()
+            .is_some_and(|r| r.bridge.permissions().check(folderstorm_mcp_bridge::Class::Read).is_ok())
+    })
+}
+
 /// Also available while MCP access is off, so the user can revoke a budget.
 pub fn upload_budget() -> Option<uploads::budget::Budget> {
     with(|rt| rt.budget.clone())
@@ -427,7 +440,7 @@ pub fn upload_budget() -> Option<uploads::budget::Budget> {
 /// Once per frame: start or stop the bridge as the settings say, give it
 /// the permissions in force, take a few waiting calls and move the waiting
 /// ones on. Returns the changes to run now, by the app.
-pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
+pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<Pending> {
     with(|rt| {
         if !rt.started {
             rt.started = true;
@@ -443,6 +456,9 @@ pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
             }
         }
         let mut wanted = rt.session.unwrap_or(*saved);
+        if restricted_host {
+            wanted.enabled = false;
+        }
         wanted.permissions = wanted.permissions.without_prompts();
         rt.desk.set_autonomous(true);
         // Folderstorm: the script output feed captures while access is on
@@ -520,7 +536,15 @@ pub fn frame(saved: &LocalAssistant, view: &View) -> Vec<Pending> {
         let mut lifecycle = Vec::new();
         for _ in 0..PER_FRAME {
             let Ok(call) = running.calls.try_recv() else { break };
-            if call.tool == "viewer_shutdown" {
+            if matches!(
+                call.tool.as_str(),
+                "viewer_shutdown"
+                    | folderstorm_mcp_bridge::protocol::preferences::ROUTES
+                    | folderstorm_mcp_bridge::protocol::preferences::OPEN
+                    | folderstorm_mcp_bridge::protocol::preferences::LIST
+                    | folderstorm_mcp_bridge::protocol::preferences::GET
+                    | folderstorm_mcp_bridge::protocol::preferences::SET
+            ) {
                 if let Some(call) = rt.desk.admit(call) {
                     lifecycle.push(call);
                 }

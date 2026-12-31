@@ -16,7 +16,9 @@ use crate::world::inventory::{FetchState, Folder, actions};
 use aurora_net::NetEvent;
 use aurora_net::build::{BuildCmd, ObjectProps, TaskItem, derez};
 use aurora_net::inventory::{InvFolder, InvItem};
-use folderstorm_mcp_bridge::protocol::objects::{LIST, PUT, RECONCILE, REMOVE, RENAME, REZ_IDENTIFY, STATUS, TAKE, TAKE_COPY};
+use folderstorm_mcp_bridge::protocol::objects::{
+    CREATE_SCRIPT, LIST, PUT, RECONCILE, REMOVE, RENAME, REZ_IDENTIFY, STATUS, TAKE, TAKE_COPY,
+};
 use folderstorm_mcp_bridge::server::Pending;
 use folderstorm_mcp_bridge::{Class, ErrorCode, Level, Permissions, Preset, ToolError};
 use serde_json::{Value, json};
@@ -251,6 +253,13 @@ impl Sim {
                     Some(old) => *old = it,
                     None => entry.1.push(it),
                 }
+                entry.0 += 1;
+            }
+            BuildCmd::CreateTaskItem { item, .. } => {
+                let entry = self.contents.entry(item.parent_id).or_default();
+                let mut created = (**item).clone();
+                created.item_id = Uuid::new_v4();
+                entry.1.push(created);
                 entry.0 += 1;
             }
             BuildCmd::RemoveTaskInventory { local_id, item_id, .. } => {
@@ -1142,4 +1151,43 @@ fn an_assistant_lists_and_puts_into_an_owned_prim_end_to_end() {
     assert!(questions[0].contains("not running"), "{questions:?}");
     assert_eq!(sim.contents[&object].1.len(), 4);
     bridge.stop();
+}
+
+#[test]
+fn create_slua_script_is_stopped_and_needs_a_supported_region_and_fresh_snapshot() {
+    let mut world = plaza();
+    let mut sim = Sim::plaza();
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let object = prim_id(BOX_LOCAL);
+    let region = world.main_region.expect("demo region");
+    world.regions.get_mut(&region).expect("region").lua_scripts = false;
+    let snap = snapshot(&mut desk, &world, &mut sim, now);
+    let args = json!({"object_id": object, "snapshot_id": snap, "name": "SLua verification", "language": "slua", "client_request_id": "slua-disabled"});
+    let refused = change(&mut desk, &world, CREATE_SCRIPT, args, now);
+    assert_eq!(refused_code(&refused), ErrorCode::NotAllowed);
+    assert!(run(&mut desk, &mut world, &mut sim, now).is_none());
+
+    world.regions.get_mut(&region).expect("region").lua_scripts = true;
+    let snap = snapshot(&mut desk, &world, &mut sim, now);
+    let args = json!({"object_id": object, "snapshot_id": snap, "name": "SLua verification", "language": "slua", "client_request_id": "slua-create"});
+    let answer = change(&mut desk, &world, CREATE_SCRIPT, args.clone(), now);
+    let send = run(&mut desk, &mut world, &mut sim, now).expect("sent");
+    match send.command.expect("script creation") {
+        BuildCmd::CreateTaskItem { item, enabled, .. } | BuildCmd::RezScript { item, enabled, .. } => {
+            assert!(!enabled);
+            assert!(aurora_net::scripts::is_slua_item(item.flags));
+            assert_eq!(item.name, "SLua verification");
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    settle(&mut desk, &world, &mut sim, now, 2);
+    let result = answered(&answer).expect("creation observed");
+    assert_eq!(result["done"], true);
+    assert_eq!(result["running"], false);
+    assert_eq!(result["language"], "slua");
+    assert!(result["task_item_id"].is_string());
+    let duplicate = change(&mut desk, &world, CREATE_SCRIPT, args, now);
+    assert_eq!(answered(&duplicate).expect("receipt")["duplicate"], true);
+    assert!(run(&mut desk, &mut world, &mut sim, now).is_none());
 }

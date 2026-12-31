@@ -113,7 +113,7 @@ fn on_screen() {
 /// `shown`: its line back once on screen is read.
 fn spawn(title: Option<&str>, language: Option<&str>, shown: bool) -> std::io::Result<std::process::Child> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
-    command.arg(ARG);
+    command.arg(ARG).args(crate::folderstorm_characters::splash::arguments());
     if let Some(title) = title {
         command.arg("--title").arg(title);
     }

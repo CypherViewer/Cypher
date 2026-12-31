@@ -27,8 +27,6 @@ cargo run -p aurora-viewer -- --title "Test my-task"
 
 The logs are in `%LOCALAPPDATA%\Cypher\CypherViewer\data\logs\`.
 
-The VR preferences can be inspected offline with `AURORA_DEMO_OPTIONS=vr`.
-Headset movement and resolution checks are listed in [VR.md](VR.md#movement-and-camera-preferences).
 
 For localisation, launch the same scenario with `--language en`, then
 `--language fr`. `AURORA_DEMO_OPTIONS=1` opens the interface preferences,
@@ -222,6 +220,10 @@ Actual grid login and teleporting are performed by the human.
 | Variable | Effect |
 |---|---|
 | `AURORA_DEMO=1` | Offline demo mode |
+| `CYPHER_HOST_MCP=1` | Opt the hosted profile into the native assistant at startup |
+| `CYPHER_ROUTE_HOME=<directory>` | Supervisor directory for private host waypoint snapshots |
+| `CYPHER_DEMO_BUILD_SMOKE=1` | Enable the isolated build fixture in the offline hosted viewer |
+| `CYPHER_DESKTOP_PROFILE=<profile>` | Enable private Linux viewer control and scene capture with the cypher-host feature |
 | `AURORA_DEMO_AVATAR_RENDER_SETTINGS=1\|empty` | Open the avatar display-exceptions editor |
 | `AURORA_DEMO_POS="x,y"` | Start position |
 | `AURORA_DEMO_PORTALS=1\|near\|no-build\|return` | Open the portal creator with our portal ahead, on us, refused on land without building, or a return behind us |
@@ -478,6 +480,20 @@ display of another scale recomputes the percentage without a restart. With
 FSR as the anti-aliasing, FSR's mode sets the world's size instead. RLVa's
 resolution divisor takes precedence; saved photos ignore the user scale.
 `AURORA_TEXTURE_BUDGET_MB` selects a manual texture budget (256–32768 MB).
+The Linux desktop wrapper uses `CYPHER_HOST_MCP=1` to start the native bridge
+in a private profile directory. It sets `CYPHER_ROUTE_HOME` before switching
+the viewer home. Use the `desktopdemo` service with the default offline
+plaza and `CYPHER_DEMO_BUILD_SMOKE=1` to run `deploy/build_demo_smoke.py`.
+Only the known synthetic panels are eligible for fixture selection.
+`deploy/assistant_demo_smoke.py` verifies the hosted catalogue, login,
+native window claim and conditional Preferences edits on the demo.
+
+On Linux, test `CYPHER_DESKTOP_PROFILE` under a separate user service
+instance with `AURORA_DEMO=1`, `AURORA_RENDER_THREAD=0` and a private display
+as described in crates/cypher-headless/README.md. Verify that control.sock
+reports demo and desktop, and desktop.sock returns camera metadata followed
+by four bytes per pixel. Use a dedicated profile name distinct from live users.
+
 Use `AURORA_DEMO=1` for isolated comparisons. A Retina comparison can use
 `AURORA_WINDOW_SIZE=1440,900`, `AURORA_GRAPHICS_PRESET=high`,
 `AURORA_DEMO_TEXTURES=9000`, `AURORA_DEMO_CROWD=20` and the same capture
@@ -682,10 +698,7 @@ A timed run has neither of those two, and power saving's only when
 `AURORA_LOW_POWER_MODE` or `AURORA_THERMAL_STATE` asks for it. Its other caps
 stay, and the lowest wins: the user cap, the `--fps-limit` argument's, and on
 the login screen, as in every run, the screen's refresh rate, even with the
-user cap off (`frame_cap`). A headset that presents is the one exception: it
-paces the frames itself, so of these caps only `--fps-limit` holds it, not the
-user cap (`AURORA_FPS_LIMIT` included), the background cap nor the screen's
-rate.
+user cap off (`frame_cap`).
 
 ## Screenshots
 
@@ -697,10 +710,6 @@ rate.
 | `AURORA_CAPTURE_FRAMES=<n>` | Frame captured (240 by default), or a later one while the pipelines of the settings asked compile (Details, `AURORA_CAPTURE`) |
 | `AURORA_CAPTURE_EXIT=1` | Quits after the screenshot |
 | `AURORA_DEMO_RENDER_TEXTURE=1` | Captures the demo world through a caller-owned render target |
-| `AURORA_DEMO_XR_DEVICE=1` | Uses OpenXR-compatible Vulkan initialization for the Linux demo |
-| `AURORA_OPENXR_LOADER=<path>` | Explicit macOS OpenXR loader dylib for runtime tests |
-| `AURORA_DEMO_XR_WORLD=1` | Sends the native demo world to OpenXR for a short stereo test |
-| `AURORA_DEMO_VR_CLOSED=<frame>` | As if the VR software (SteamVR) closed at that frame: the renderer is made again without it |
 | `AURORA_CAPTURE_LAYOUT=1` | The screenshot reloads the saved layout (`ui_layout.ron`) |
 | `AURORA_DEMO_SNAPSHOT=<scenario>` | Photo viewfinder, photo window, full-frame view, a photo saved at its size, sent to the inventory, posted to the profile or sent by e-mail, the photo quality on a card short of video memory |
 | `AURORA_DEMO_SNAPSHOT_FRAME=<n>` | Frame the scenario's photo is taken (700 by default) |
@@ -721,8 +730,7 @@ rate.
 frame draws the full world into a caller-owned GPU texture instead of acquiring
 the desktop swapchain. The saved image must show the scene without egui,
 nameplates, worn HUDs, selection or debug overlays. Other frames follow the
-normal desktop path. This checks the output boundary for VR; it does not connect
-to OpenXR or provide stereo views.
+normal desktop path.
 
 `AURORA_DEMO_GAME_CONTROL`: from frame 600, a synthetic gamepad reaches
 Game Controls through the joystick worker's snapshot, with the Aurora gamepad
@@ -754,21 +762,16 @@ after the furthest avatar returns to the player. In Avatar flight, B/Circle asce
 and X/Square descends;
 flycam down/up are X (Square)/B (Circle). X (Square) crouches in Avatar and
 First Person; Y (Triangle) resets the current view in every mode. First Person
-returns to the current head position and avatar heading; VR Avatar recenters by horizontal translation,
-clearing pan while preserving zoom; Flycam removes artificial pitch and roll without moving.
+returns to the current head position and avatar heading. Flycam removes
+artificial pitch and roll without moving.
 Earlier default flycam height bindings migrate to B/X once, alongside the
 new pan/target layout. Other custom bindings remain editable in Map controls.
-In VR, seated keyboard movement reaches vehicle controls and flycam keyboard travel
-remains independent of the avatar. First Person and the player-focused Avatar camera
-follow seated avatar/vehicle yaw while keeping the horizon level. VR ignores creator
-seat views, forced first-person requests and scripted follow-camera poses, retaining
-its own orbit, pan and zoom. Desktop mouse and keyboard retain the native seat and
+Desktop mouse and keyboard retain the native seat and
 FollowCam paths. Gamepad orbit, pan and zoom can take over the seated view and
 retain the adjustment while driving. Avatar and Flycam look sensitivity default to 4.0,
 first-person look sensitivity to 1.875. Movement, orbit and zoom retain the pan
 point. Y/Triangle, switching view modes, and explicit avatar-target cycling reset
-horizontal and vertical pan. New movement/view input recenters VR by translation
-toward that pan point. First person has independent mappings and
+horizontal and vertical pan. First person has independent mappings and
 look sensitivity/inversion. Change view mode cycles First person → Avatar →
 Flycam → First person; disabled modes are skipped. First-person zoom uses a
 smooth transient lens zoom: it stays after release and looking around, then
@@ -3530,7 +3533,8 @@ tests compare the complete physical trajectories at 30–500 fps, variable
 rates, the smoothing between steps, the anchoring, the change of origin and
 the catch-up after a long frame.
 
-**`AURORA_DEMO_SCRIPTS=inventory|object|object-readonly|both|save|object-save|error|readonly|syntax|object-syntax|syntax-readonly|indent|object-indent|tabstops|object-tabstops|close-brace|object-close-brace|colors|color-picker|color-accept|color-cancel|comment-lines|comment-block|multiline-indent|multiline-outdent|folding|object-folding|word-wrap|no-word-wrap|word-wrap-preferences|experience|experience-save|workbench|object-workbench|insert-filter|insert-empty|search|search-left|search-inline|search-overlay|search-outside|preferences|help|preprocessor|object-preprocessor|processed|preprocessor-error|lua|slua`**:
+**`AURORA_DEMO_SCRIPTS=inventory|object|object-readonly|both|save|object-save|error|readonly|syntax|object-syntax|syntax-readonly|indent|object-indent|tabstops|object-tabstops|close-brace|object-close-brace|colors|color-picker|color-accept|color-cancel|comment-lines|comment-block|multiline-indent|multiline-outdent|folding|object-folding|word-wrap|no-word-wrap|word-wrap-preferences|experience|experience-save|workbench|object-workbench|insert-filter|insert-empty|search|search-left|search-inline|search-overlay|search-outside|preferences|help|preprocessor|object-preprocessor|processed|preprocessor-error|lua|slua|mcp-lua`**:
+`mcp-lua` seeds an editable offline SLua inventory item at frame 280 with its editor closed. Stage the pinned compiler with `python scripts/prepare-luau.py` before running the viewer. Use `crates/cypher-headless/deploy/lua_smoke.py` with the sidecar executable path to check compilation without a viewer. For the inventory round trip run `desktop_assistant_smoke.py` with `--slua`, the pinned offline viewer PID and its discovery directory. On the dedicated hosted demo set `AURORA_DEMO_SCRIPTS=mcp-lua` for both the service and `assistant_demo_smoke.py`. Both checks sit, reject a mismatched stand and unsit in the default plaza. They require demo mode and perform no live grid edits.
 `slua` opens an SLua script (the SLua subtype in its item flags, on a demo region with SLua enabled): Lua colors, `ll.` names and Lua help, the compile target on Lua.
 `object-readonly` opens an object script without Modify permission: its source
 and save controls stay unavailable, but Reset remains usable without waiting
@@ -8799,7 +8803,6 @@ before (`amis`, `groupes`, `repere`, `historique`…) are still accepted.
 | `AURORA_DEMO_LOGIN_LAST=<n>` | Which demo account was logged in last, so the cards select it |
 | `AURORA_DEMO_LOGIN_FAVORITES=1\|open\|pick` | Stored favorite landmarks in the demo accounts' start menus |
 | `AURORA_DEMO_LOGIN_WAIT=logout\|sudden\|refused` | A previous session of the demo account still on the grid: the login's countdown |
-| `AURORA_LOGIN_SNOW=1\|0` | December snow over the login sky, forced on or off whatever the date (see Details) |
 | `AURORA_DEMO_REMEMBER_REFUSED=1` | The credential store refuses the password at login |
 | `AURORA_DEMO_SIGNUP=1\|<page>` | The sign-up window of "Create an account" open over the login screen (see Details) |
 | `AURORA_NEWS_URL=<url>` | Legacy test override for the internal news feed used by release notes |
@@ -8827,7 +8830,6 @@ before (`amis`, `groupes`, `repere`, `historique`…) are still accepted.
 | `AURORA_DEMO_OVERLAY_HOOK=<file>` | An overlay hook DLL counts as loaded in the viewer (Discord, Steam…) |
 | `AURORA_DEMO_SAFE_GRAPHICS=offer\|active\|asked\|older\|unread\|not-kept` | The safe graphics card on the login screen |
 | `AURORA_DEMO_PHOTO_QUALITY_CRASH=1` | The "Photo quality is off" card on the login screen |
-| `AURORA_DEMO_VR_START_CRASH=1` | With `--vr`: a start that dies where the VR runtime opens the graphics card, then the next start without VR |
 | `AURORA_DEMO_CAMERA_LIMITS=1` | The "Camera limits are back on" card on the login screen |
 | `AURORA_DEMO_SOFTWARE_GPU=<case>` | As if a software renderer drew: its login card, Preferences › Graphics note and stall box (`failed`, `cannot-present`, `gone`, `none`, `chosen`) |
 | `AURORA_DEMO_UPDATE_MAINTENANCE=<mode>` | Announces a cache invalidation and/or a reset |
@@ -10400,8 +10402,8 @@ Viewer's upload window.
   air bends the view around them. `sent-again` gives every 330 frames instead,
   to watch it: from near with `AURORA_DEMO_CAMERA=zoom-resident`, capture at
   `790,805,825,850,880,910,940,985`. The names, the texts and the windows do
-  not bend. Reduce animations, "Light nearby objects" off, a photo drawn in
-  parts and the VR headset show none of it.
+  not bend. The effect disappears when you reduce animations, turn off
+  “Light nearby objects” or draw a photo in parts.
   Capture with `AURORA_FPS_LIMIT=60` at
   `715,745,790,860,1000,1290,1320,1420`. Check that a hidden giver
   (RLVa) and Reduce animations show no spark from an avatar.
@@ -11951,7 +11953,6 @@ Viewer's upload window.
 - **`AURORA_DEMO_LOGIN=connecting|first-connecting|add-connecting`**: synthetic waiting state in the selected card, inline first-account form, or Add form. Capture early and late frames (`AURORA_CAPTURE_FRAMES=20|40|90`) to check the brief animation, status/bar placement and persistent Aurora background. No black progress screen and no grid request. Confirm that inputs remain read-only while pending; a real error/MFA/terms challenge must restore the form, and successful authentication must switch to region loading.
 - **`AURORA_DEMO_LOGIN=cards1|derez1`**: a single saved account; `derez1` starts its validation. With no neighbour card to shatter, a faint echo of the chosen card breaks apart towards both sides from under it. Capture `AURORA_CAPTURE_FRAMES=30|36|42` and compare with `derez` (three cards).
 - **`AURORA_DEMO_SIGNUP=1|<page>`** (#3796, `ui/signup.rs`): opens the sign-up window of the login screen's "Create an account" once, at the first frame of the login screen. `1` loads Second Life's sign-up page (join.secondlife.com, so the network and the media plugins are needed); any other value is the address of a page shown in its place (an `https://` or `file:///` page), for a capture without the network. That page's `secondlife:///app/floaterjoin/close`, `tos`, `tc` and `privacy` work as on the real page (close the window, open the Terms of Service, the Terms and Conditions or the Privacy Policy over it); `join/<name>/<password>` is refused from any page that is not https on secondlife.com, as outside the demo, so it never fills the form from a test page. The log says `sign-up: opening …`, `sign-up: the page asks …` (the command, never the name or password) and `sign-up: window closed`. Never type real details into the sign-up form in a test: the account would be created on the grid.
-- **`AURORA_LOGIN_SNOW=1|0`** (`ui/aurora_bg/snow.rs`): the aurora sky of the login screen and of the loading screens snows from the 1st to the 31st of December (local date); `1` (or `on`) makes it snow on any date, `0` (or `off`) stops it in December. It works with a normal launch too, not only in the demo. Look for three depths of flakes (small and slow behind the far ridgeline, middle ones between the ridges, large quick ones in front), one slow wind that rises and dies down, a light frosting on the high crests, and through the login cards' glass only blurred blobs at the place of the flakes outside. "Reduce animations" (Preferences › Accessibility) always stops it. Use it with `AURORA_DEMO_LOGIN=empty` or `cards`, and `AURORA_CAPTURE` for a still.
 - **`AURORA_DEMO_LOGIN_WAIT=logout|sudden|refused`** (#956, `login_wait.rs`): the demo account's previous session logged out when the viewer started (`logout`: Log in waits up to 10 s), was never seen ending (`sudden`: a crash or a killed viewer, up to 60 s from its last sign of life), or the offline login server answers once as the grid does while it logs out a previous session (`refused`: the grid's message, then a 60 s countdown before trying again). The login screen shows the countdown in the connection progress (“Previous session… 7 s · Esc cancels”, “Session still open… 57 s” after a refusal); Escape or the ✕ beside it cancels it and gives the form back (with the grid's refusal after `refused`, else “Login canceled.”), the end of the countdown sends the login (the demo then says it cannot connect). Use it with `AURORA_DEMO_LOGIN=cards` or `connecting`, and `AURORA_DEMO_LOGIN_SUBMIT=<frame>` for captures. The log says `login waits <n> s for the previous session (…)`. Nothing is read from or written to `last_sessions.json` in demo mode.
 - **`AURORA_DEMO_LOGIN=add-mfa`**: one saved account and the Add form open with a second synthetic identity typed in; Log in sends it to the offline server, which asks for the second factor 1.2 s later. The challenge must stay in the Add form with the new identity (never the saved card's), and the log line `demo login: request for a new account` names which identity was sent, without the name. `AURORA_DEMO_LOGIN_SUBMIT=<frame>[,<frame>…]` presses Log in at those frames for captures (`AURORA_DEMO_LOGIN_SUBMIT=40`, `AURORA_CAPTURE_FRAMES=170`). The demo never touches the system credential store.
 - **`AURORA_DEMO_LOGIN=mfa-refused`**: the first-account form with a synthetic code typed in. The offline server refuses a request that carries a code the way the grid refuses a wrong one, and challenges a request without one. With `AURORA_DEMO_LOGIN_SUBMIT=40,300`, the log must read `code true` for the first request and `code false` for the second, and the second answer opens an empty code field (capture frames 200 and 500).
@@ -12214,7 +12215,7 @@ Human grid validation: remember MFA for account A and B, restart the viewer, the
 - **`AURORA_GPU_RECOVERY=1` / `=0`**: forces the recovery on or off for the
   launch, whatever Preferences › Graphics › "Reopen after a graphics card
   reset" says (`gpu_recovery`, on by default; `=0` also stops egui's CPU
-  copy). A VR session still closes. With the recovery on, a GPU
+  copy). With the recovery on, a GPU
   device loss no longer ends the session. The window, the renderer and
   egui's input state are made again the way the start makes them
   (`app/gpu_recovery.rs`); the old window stays until the new one has
@@ -12295,23 +12296,6 @@ Human grid validation: remember MFA for account A and B, restart the viewer, the
   left by a failed session whose folder held `photo-quality` (written while
   the boost is on) and consumed at start, when Preferences › Graphics ›
   "Disable photo quality after a crash" is on (default).
-- **`AURORA_DEMO_VR_START_CRASH=1`**, with `AURORA_DEMO=1`, `--vr`,
-  `AURORA_DEMO_LOGIN=cards` (to see the card) and
-  `AURORA_DEMO_CRASH_DIR=<empty folder>`: the start ends (abort) just after the
-  session folder took its `vr-start` mark, where the renderer starts
-  opening the graphics card through the VR runtime (#6217: SteamVR's
-  `amdlvr64` crashed there at every start). Launch the same command again: the crash
-  root's `vr-start-crash` mark makes this start open without VR (the log
-  says "this start opens without VR"), and the login screen shows the
-  "Started without VR" card; the crash window of the first start may open
-  beside it. A demo run never turns "Set up VR at startup"
-  off and its "Set up VR at startup" button changes nothing; a real one turns
-  the setting off when it is on, and the button puts it back. Logged in to
-  the demo world, the VR button opens "Restart in VR?" at once (no headset
-  is looked for, no "OpenXR" line in the log). Windows and
-  Linux only: on macOS no start reads a crashed session's marks (no crash
-  watcher, and a start cannot tell a dead viewer from a running one), so the
-  second start ends too. `--vr` keeps the test away from the shared settings.
 - **Isolated real installation**: `scripts/test-update.ps1` prepares packages
   0.2.100 and 0.2.101 in `.scratch`, serves the second on loopback and
   launches the first.
@@ -16891,9 +16875,7 @@ What the inventory must show with these scenarios:
   full rate. A lower user limit or `--fps-limit` still applies, in a timed
   run too: the lowest wins. So do the unfocused limit and gaming mode outside a timed
   run; a timed run has neither (it counts or measures frames, often in a
-  window that never had the focus: `frame_cap`, `gaming_mode::cap`). Power
-  saving leaves a headset that presents alone, and so does the user limit:
-  of the limits above only `--fps-limit` applies to it.
+  window that never had the focus: `frame_cap`, `gaming_mode::cap`).
 - **`AURORA_LOD_FADE=0|1`** (`scene/lod_fade.rs`, `lod_fade_hides` in
   object.wgsl): with 1, an object that changes its level of detail shows
   its old level and its new one through a complementary dither for a
@@ -17514,7 +17496,7 @@ What the inventory must show with these scenarios:
   driver, not asked for`, or `asked for; not readable after a loss` when
   the fence that confirms a loss could not be made). A device that does not open with it opens
   without it, the log saying why, before anything else is given up (frame
-  generation's second queue, DLSS in VR, ray queries). After a real loss
+  generation's second queue, ray queries). After a real loss
   (`AURORA_DEMO_GPU_HANG`, which resets the GPU for every program: run it
   where nothing else uses the card) the log has `Driver fault report after
   the loss: …`, the crash report a **Driver fault report** row, and, once
@@ -17538,8 +17520,8 @@ What the inventory must show with these scenarios:
   opened without them`, and after a loss `GPU pass at the first loss: …`. A
   device that does not open with the markers opens without them and the
   fault report, the log saying why, before anything else is given up.
-  Not covered: frame generation's present queue, the second camera, the
-  headset's eyes, photos.
+  The markers exclude frame generation's present queue, the second camera
+  and photos.
 - **`AURORA_GPU_START_FAIL=1`**: the renderer is not created, as when no
   adapter can present or Vulkan is missing. Before #894's follow-up the
   viewer exited silently in that case, its window still hidden (no crash
@@ -17717,8 +17699,8 @@ What the inventory must show with these scenarios:
   of indices (`aurora-render/src/geometry_memory.rs`, `arena/in_place.rs`).
   Nothing is copied when the meshes need more, and a block that stays empty for
   5 s goes back to the driver (1 s when video memory is short). `0` makes a
-  larger buffer and copies the full one, as with the other drivers, on Metal,
-  and on the device that OpenXR makes. `1` does it in place with any driver
+  larger buffer and copies the full one, as with the other drivers and on
+  Metal. `1` does it in place with any driver
   that offers sparse binding and a queue for it, to try one that was not
   measured. `whole` does as the cards that want memory behind the whole buffer
   (a GTX 660): one spare block of 4 MB lies behind all that is empty. The log
@@ -18202,8 +18184,8 @@ What the inventory must show with these scenarios:
     frame then shows on time with the GPU busy too.
     `AURORA_FG_PRESENT_QUEUE=0` keeps wgpu's one queue, to compare (on
     Metal too, where MetalFX's frames have a second queue of their own).
-    The second queue is asked only where neither a VR runtime nor DLSS
-    opens the device (`open_device`), and only with frame generation on at
+    The viewer asks for a second queue only when DLSS does not open
+    the device (`open_device`), and only with frame generation on at
     the start: a device DLSS opened (a build with the `dlss` feature on a
     card that has it) presents on wgpu's queue (`frame gen: presents on
     wgpu's queue`), and what follows does not run there.
@@ -18345,8 +18327,8 @@ What the inventory must show with these scenarios:
   queries; the indirect light and the reflections experimental and off;
   `rt_shadows.rs`) for this launch, without changing the saved
   settings: `1` forces one on, `0` (or `off`) off, and an unset variable
-  leaves it to its setting. They need a graphics card with ray queries,
-  and none applies in a run set up for VR. `AURORA_RT_SHADOWS` traces the
+  leaves it to its setting. They need a graphics card with ray queries.
+  `AURORA_RT_SHADOWS` traces the
   sun's and the moon's shadows of the main view in the shadow maps' place
   (the Shadows setting must be on). A shadow ray passes the faces it meets
   from their front, so that a one-sided face casts only from its side turned
@@ -18782,7 +18764,7 @@ What the inventory must show with these scenarios:
   where the quality changes the anti-aliasing, as at Potato and Low, nor
   where the shadows or the ambient occlusion are off in Preferences, as
   the shadows at Medium, unless the photo window sets its own level for
-  them, Off included; never for the second camera nor the VR eyes). A start
+  them, Off included; never for the second camera). A start
   compiles only the paths its settings draw with (every path on macOS,
   whose compiler refused sets without some of them on an M5), and the
   mirror's where the renderer is made again with the photo window open.
@@ -20590,22 +20572,13 @@ checks; until a later layer fixes it, launch `gpu` with
 `VK_KHRONOS_VALIDATION_GPUAV_DESCRIPTOR_CHECKS=false`,
 `VK_KHRONOS_VALIDATION_GPUAV_POST_PROCESS_DESCRIPTOR_INDEXING=false` and
 `VK_KHRONOS_VALIDATION_GPUAV_BUFFER_ADDRESS_OOB=false`. Its other checks
-still run. Both values also reach the Vulkan instance of the OpenXR
-runtime in VR, which wgpu does not create itself: it loads the same layer
-with the same checks, and the layer's messages reach the log in wgpu's
-words (`gpu_validation.rs`), unless a warning says they could not be routed
-there: a quiet log then proves nothing. If the runtime refuses the layer, or
-it is not installed, that instance is made without it. On Windows with DLSS, the
-instances made through Streamline (`dlss.rs`, and the VR runtime's when
-DLSS is set up) are never given the layer: Streamline's own message
-handler crashes on the layer's messages. Either
-way the log says so in a warning that starts
-`AURORA_GPU_VALIDATION: … is made without the validation layer`; it names that
-instance only (one that finds no GPU gives way to a plain instance, which is
-checked). To validate such a run: install the layer if it is missing; on
-Windows with DLSS set up, start with `AURORA_DLSS=0`, with or without VR; if
-the VR runtime refused the layer, start without VR. On Linux, DLSS's instance
-is wgpu's and is checked.
+still run. On Windows, Streamline instances (`dlss.rs`) skip the validation
+layer because Streamline's message handler crashes on its messages. The log
+warns `AURORA_GPU_VALIDATION: … is made without the validation layer` for
+that instance. If it finds no GPU, the viewer checks the plain instance
+that replaces it. To validate on Windows with DLSS set up, install the layer
+and launch with `AURORA_DLSS=0`. On Linux, DLSS uses wgpu's instance and
+validation stays enabled.
 
 ## Build and test internals
 
@@ -20667,7 +20640,7 @@ crate, by source file, by function with all its copies, and this
 repository's generic functions on their own. The IR files (several GB) are
 deleted once read.
 
-- `--release --features xr-static-loader` counts what a release build
+- `--release` counts what a release build
   compiles; the default is the `dev` profile. Copies are the same in both,
   lines differ a little: compare runs of the same profile.
 - `--compare <folder>` sets the run against an earlier one (a copy of its
@@ -22146,38 +22119,6 @@ alongside it. Online validation is done by the human: check returned objects,
 startup orphan retrieval and ordinary script attachments remaining in Objects or
 their original folder. No credentials or grid actions are automated.
 
-`AURORA_DEMO_XR_DEVICE`: Linux/Windows/macOS offline demo only. With the active OpenXR runtime running and the headset connected, initializes the actual viewer graphics device through OpenXR Vulkan-enable2, requesting Aurora's normal bindless and rendering features. Desktop output remains on the window; combine with `AURORA_DEMO_RENDER_TEXTURE=1` and a capture to validate the full world-rendering output. This does not start an XR session or send the world to the headset. Runtime initialization errors fail this explicit experiment rather than silently testing another device.
-
-`AURORA_DEMO_VR_CLOSED=<frame>`: at that frame of the first renderer, takes the VR runtime as closing, as SteamVR announces it when the user quits it (`xr_frame::runtime_leaving`). No runtime or headset is needed. The viewer makes a new window and renderer without the runtime, as after a GPU recovery, and shows the "VR software closed" notice; the log says `VR runtime closed: new window and renderer without it in … ms`. The text of the notice also names Preferences › Camera › VR › Set up VR at startup when that setting is on. Only one replacement per run.
-
-`AURORA_DEMO_XR_WORLD`: Linux/Windows/macOS offline experiment only, with an OpenXR runtime running and
-the headset connected. Implies the compatible XR device path. After frame 600,
-creates independent eye renderers and sends the actual demo scene to the headset
-for 15 seconds, then returns to desktop rendering. Eye dimensions are capped at
-1600 pixels per axis for bring-up. Geometry, textures and asset uploads are
-shared; eye depth, visibility, exposure and temporal state are independent. CPU
-frustum rejection is disabled in this scenario so turning away from the desktop
-camera does not discard those lists; per-eye GPU culling remains active. The
-desktop mirror follows the left eye at up to 30 FPS during headset rendering. Manual VR entry uses the bottom-toolbar headset button and Escape exits. This
-automatic scenario retains its timed stop for regression testing. Late runtime attachment and production disconnect recovery remain pending. Run with a distinct test title; omit capture
-exit while visually inspecting the headset.
-
-VR horizon regression: start with the desktop camera pitched down and the
-headset resting tilted, then wear it and look physically level. The view must
-face the horizon; looking up/down and rolling the head must still work. Escape
-restores the original desktop pitch. Verify the desktop mirror follows the eye
-without stretching, exposes no viewer UI, and returns to the normal interface on
-exit. Repeat after resizing the desktop window. The mirror is capped at 30 FPS
-and does not render a separate spectator camera.
-
-`AURORA_OPENXR_LOADER`: macOS only. Optional absolute path to the installed
-Khronos `libopenxr_loader.dylib`; otherwise standard dynamic-loader discovery is
-used. The loader and headset runtime are installed separately. Runtime selection
-is still performed by OpenXR (`XR_RUNTIME_JSON` may select a development manifest).
-This is also accepted during normal viewer startup; no loader is downloaded or
-bundled. See [VR setup](VR.md) for platform requirements and validation status.
-
-
 `AURORA_DEMO_BUILD=link,0,0` selects two synthetic prims with
 different owner availability in ObjectUpdate, receives their full selection
 properties and links them with the last selected as root. `link-ready,0,0` stops
@@ -22219,3 +22160,26 @@ the hyperlink. The same Open and Copy link actions are available through
 the shared `text_with_links` / `text_with_links_emoji` renderer.
 Incoming IM person-card toasts render their bodies as ordinary text and
 are outside this hyperlink menu's scope.
+
+### Offline session desk
+
+| Variable | Purpose |
+|---|---|
+| `AURORA_SESSION_HOST_CAPTURE` | Write a PNG of the demo desk. |
+| `AURORA_DEMO_SESSION_HOST` | Number of demo profiles to launch. |
+| `AURORA_DEMO_SESSION_HOST_PANELS` | Open chat, controls or monitors. |
+| `AURORA_DEMO_SESSION_HOST_POLISH` | Preview colours, condensed layout or inbox. |
+| `AURORA_DEMO_SESSION_HOST_BAR` | Dock or pop out the bar. |
+| `AURORA_DEMO_SESSION_HOST_MONITORS` | Preview windows or cycling. |
+| `AURORA_DEMO_SESSION_HOST_SETTINGS` | Open a settings section. |
+| `AURORA_DEMO_SESSION_HOST_CONTACTS` | Preview friends or new-im. |
+| `AURORA_DEMO_SESSION_HOST_MEMORY` | Select background memory policy. |
+| `AURORA_DEMO_HIBERNATE_AFTER` | Set the demo hibernation delay in seconds. |
+| `AURORA_DEMO_SESSION_HOST_CONTROLLER` | Exercise controller requests. |
+| `AURORA_DEMO_SESSION_BEHIND` | Simulate a background viewer. |
+| `AURORA_DEMO_BACKGROUND_ALERTS` | Exercise background notifications. |
+
+**Details** Set `AURORA_DEMO=1` and `AURORA_DEMO_SESSION_HOST=2`, then run
+`cargo run -p aurora-viewer -- --session-host --title "Test cypher-host"`.
+Verify both profiles connect, bring each to the front, then quit the desk and
+check the managed processes exit. Clear the demo variables before ordinary use.

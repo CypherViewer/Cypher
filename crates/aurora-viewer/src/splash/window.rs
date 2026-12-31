@@ -138,9 +138,10 @@ fn centred(event_loop: &ActiveEventLoop) -> Option<winit::dpi::PhysicalPosition<
     let monitor = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next())?;
     let (pos, size, scale) = (monitor.position(), crate::screen_info::size(&monitor)?, monitor.scale_factor());
     let (w, h) = ((SIZE.x as f64 * scale) as i32, (SIZE.y as f64 * scale) as i32);
+    let (dx, dy) = crate::folderstorm_characters::splash::offset(scale);
     Some(winit::dpi::PhysicalPosition::new(
-        pos.x + (size.width as i32 - w) / 2,
-        pos.y + (size.height as i32 - h) / 2,
+        pos.x + (size.width as i32 - w) / 2 + dx,
+        pos.y + (size.height as i32 - h) / 2 + dy,
     ))
 }
 

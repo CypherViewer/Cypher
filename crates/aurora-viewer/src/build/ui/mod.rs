@@ -43,6 +43,8 @@
 mod color;
 mod common;
 pub(crate) use common::swatch as texture_swatch;
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) use common::{linear_to_srgb, parse_expression, srgb_to_linear};
 mod compact;
 pub(crate) mod contents;
 pub(crate) mod contents_delete;
@@ -62,7 +64,7 @@ mod notecards;
 pub use notecards::{loaded as layout_notecard_loaded, saved as layout_notecard_saved};
 mod mesh;
 mod name_focus;
-mod object;
+pub(crate) mod object;
 pub(crate) mod particles;
 mod replace;
 mod second_tab;

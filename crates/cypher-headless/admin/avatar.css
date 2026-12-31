@@ -1,0 +1,322 @@
+/* Same palette and scale as the other native floaters. */
+.floaterBody
+  > :is(
+    #gestures,
+    #appearance,
+    #ao,
+    #movelock,
+    #animationExplorer,
+    #wearableFavorites
+  ) {
+  height: 100%;
+  margin: 0;
+}
+.avPane {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
+  container-type: inline-size;
+}
+.avPane :is(button, input, select) {
+  font: inherit;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 8px;
+}
+.avPane button {
+  white-space: nowrap;
+}
+.avPane input:is([type="radio"], [type="checkbox"]) {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.avBar,
+.avTick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.avTick {
+  cursor: pointer;
+  text-align: left;
+}
+.avBar:empty,
+.avMessage:empty {
+  display: none;
+}
+.avPane [aria-pressed="true"],
+.avPane .avPrimary:not(:disabled) {
+  background: var(--accent);
+  color: var(--ink);
+  opacity: 1;
+}
+.avPane :is(.avSearch, .avBar > .avCell:first-child) {
+  flex: 1;
+}
+.avPane h4 {
+  font-size: 14px;
+  color: var(--green);
+  margin: 7px 0;
+}
+.avList {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  background: var(--field);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.avActions,
+.avDetails,
+.avPages {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.avMessage,
+.avSoft,
+.avEmpty,
+.avHead {
+  color: var(--soft);
+}
+.avMessage {
+  font-size: 13px;
+}
+.avCell {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.avStrong {
+  color: var(--green);
+  font-weight: 600;
+}
+.avError {
+  color: var(--bad);
+}
+.avPane p {
+  margin: 6px 0;
+}
+.avPane .avEmpty {
+  padding: 5px 8px;
+}
+.avPane .avRow {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  text-align: left;
+  flex: 1;
+  border-radius: 0;
+  width: 100%;
+}
+.avPane .avRow:hover {
+  background: var(--raised);
+}
+.avGesture {
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 6px;
+}
+.av-gestures .avHead,
+.avGesture > .avRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 27% 20%;
+  gap: 6px;
+}
+.av-gestures .avHead {
+  padding: 0 8px 0 30px;
+}
+.avGesture.avCurrent,
+.avGesture.avCurrent .avRow,
+.avGesture.avCurrent .avRow span,
+.avPane .avRow.avCurrent,
+.avPane .avRow.avCurrent .avCell {
+  background: var(--accent);
+  color: var(--ink);
+}
+.avInventory {
+  padding: 5px 8px;
+}
+.avGroup {
+  background: var(--bar);
+}
+.avGroup {
+  display: flex;
+  font-weight: 600;
+}
+.avInventory > .avSoft {
+  flex-shrink: 0;
+  max-width: 48%;
+}
+.avTemporary summary.avGroup {
+  display: list-item;
+  cursor: pointer;
+  padding: 6px 8px;
+}
+.avTransient {
+  flex: 1;
+  font-size: 12px;
+  min-width: 120px;
+}
+.avReview h4.avGroup {
+  padding: 5px 8px;
+  margin: 0;
+}
+.avReview .avInventory {
+  justify-content: space-between;
+}
+.avReview .avCell {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.avCycle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(82px, 30%) auto;
+  align-items: center;
+  gap: 5px;
+  padding: 7px;
+  background: var(--bar);
+}
+.avCycle small {
+  grid-column: 1/-1;
+}
+.avStack {
+  padding: 5px 12px 8px 24px;
+  font-size: 13px;
+}
+.av-ao .avHead {
+  justify-content: space-between;
+  color: var(--text);
+}
+.avBoard {
+  display: grid;
+  grid-template-columns: minmax(120px, 36%) 1fr;
+  min-height: 100%;
+  align-items: stretch;
+}
+.avSets,
+.avSlots {
+  min-width: 0;
+}
+.avBoard h4 {
+  padding-inline: 9px;
+}
+.avSets {
+  background: var(--bar);
+}
+.avSets .avRow {
+  display: block;
+  padding: 7px 9px;
+}
+.avSets small {
+  display: block;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.avSets .avRow[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--ink);
+  opacity: 1;
+}
+.avPane .avSlot {
+  padding: 6px 9px;
+  display: block;
+}
+.avSetOptions {
+  padding: 4px 9px 9px;
+}
+.avSetOptions h4 {
+  padding: 0;
+}
+.avSetOptions .avTick {
+  margin-block: 6px;
+  font-size: 13px;
+}
+.av-animationExplorer .avHead,
+.av-animationExplorer .avRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(87px, 29%) 74px;
+  gap: 4px;
+  padding-inline: 5px;
+}
+.av-gestures .avHead button,
+.av-animationExplorer .avHead button {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+  padding-inline: 2px;
+}
+.av-animationExplorer .avFind {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.av-animationExplorer .avFind input.avSearch {
+  min-width: 100px;
+}
+.av-appearance .avFind select {
+  max-width: 45%;
+}
+.av-wearableFavorites .avHead select {
+  width: 0;
+  flex: 1;
+}
+.avDetails select {
+  max-width: 100%;
+  flex: 1 1 140px;
+}
+.av-appearance .avActions,
+.av-appearance .avDetails {
+  justify-content: end;
+}
+.av-appearance .avActions :first-child {
+  margin-right: auto;
+}
+.avSlot .avSoft {
+  font-size: 12px;
+}
+.avPane .avSlot.avLive {
+  background: var(--panel);
+  color: var(--green);
+}
+.av-movelock .avList {
+  background: transparent;
+  line-height: 1.5;
+}
+.av-movelock .avTick {
+  min-height: 32px;
+}
+.av-movelock h4 {
+  margin-top: 15px;
+}
+@container (max-width:360px) {
+  .avBoard {
+    grid-template-columns: 1fr;
+  }
+  .avPane .avSets {
+    max-height: 168px;
+    overflow: auto;
+  }
+  .avPane .avActions button,
+  .avPane .avDetails button {
+    padding-inline: 6px;
+  }
+  .avPane .avHead,
+  .avPane .avBar,
+  .avPane .avList {
+    font-size: 13px;
+  }
+}

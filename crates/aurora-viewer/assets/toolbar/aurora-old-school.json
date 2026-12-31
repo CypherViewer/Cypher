@@ -40,11 +40,6 @@
         "tooltip": ""
       },
       {
-        "icon": "device-vision-pro-filled",
-        "command": "vr_view",
-        "tooltip": ""
-      },
-      {
         "icon": "Command_People_Icon",
         "command": "people",
         "tooltip": ""

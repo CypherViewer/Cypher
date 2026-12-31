@@ -1,0 +1,121 @@
+#pathing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  font-size: 13px;
+}
+#pathing .pathRow {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+#pathing :is(input, select, label) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+}
+#pathing button {
+  white-space: nowrap;
+  padding-inline: 7px;
+  min-width: 0;
+}
+#pathing #pathView {
+  width: 100%;
+  height: clamp(155px, 26vh, 300px);
+  background: var(--field);
+  cursor: grab;
+  touch-action: none;
+  border-radius: var(--radius);
+}
+#pathView:active {
+  cursor: grabbing;
+}
+#pathInfo {
+  flex: 1;
+}
+#pathing small,
+#pathing label,
+#pathList {
+  color: var(--soft);
+}
+#pathScale:empty {
+  display: none;
+}
+#pathList {
+  display: grid;
+  gap: 3px;
+  max-height: 165px;
+  overflow: auto;
+  position: relative;
+}
+#pathList button:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+#pathList button[aria-pressed="true"] {
+  background: var(--dark);
+  color: var(--text);
+}
+#pathForm {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+#pathForm .pathRow {
+  grid-column: 1/-1;
+}
+#pathAdd,
+#pathHere {
+  background: var(--accent);
+  color: var(--ink);
+}
+@media (max-width: 440px) {
+  #pathing .pathRow {
+    flex-wrap: wrap;
+  }
+  #pathing #pathSet {
+    flex-basis: 100%;
+  }
+}
+
+#pathHost summary {
+  cursor: pointer;
+  color: var(--green);
+}
+#pathHost .pathRow {
+  margin-block: 6px;
+  flex-wrap: wrap;
+}
+#pathHost #pathLibrary {
+  flex-basis: 140px;
+}
+#pathWalk {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding: 3px;
+  border-radius: var(--radius);
+}
+#pathProgress {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+  color: var(--soft);
+}
+#pathStop:enabled {
+  color: var(--bad);
+  font-weight: 600;
+}
+#pathConfirm .pathRow {
+  justify-content: flex-end;
+}
+#pathSummary {
+  overflow-wrap: anywhere;
+}

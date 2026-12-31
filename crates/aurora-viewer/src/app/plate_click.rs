@@ -161,7 +161,7 @@ impl OwnPlateClick {
 /// Alt retains LLToolCamera's gestures; Ctrl+Shift retains the grab tool
 /// override of LLToolPie::getOverrideTool (indra/newview/lltoolpie.cpp).
 /// A disabled modified action does not fall back to the plain click.
-fn plate_click_choice(settings: &crate::settings::Settings, [alt, ctrl, shift]: [bool; 3]) -> PlateClick {
+pub(super) fn plate_click_choice(settings: &crate::settings::Settings, [alt, ctrl, shift]: [bool; 3]) -> PlateClick {
     match (alt, ctrl, shift) {
         (false, false, false) => settings.plate_click,
         (false, false, true) => settings.plate_shift_click,
@@ -207,6 +207,17 @@ impl App {
     /// window, while the camera or a drag holds the mouse, in mouselook or
     /// with the classic name tags.
     fn plate_pointer(&self, ctx: &egui::Context) -> Option<egui::Pos2> {
+        // The physical pointer and unstreamed egui windows belong to X11.
+        // Browser floaters already mask pointer events over their own area.
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if let Some(host) = self.hosted.as_ref() {
+            if !host.watching() || self.host_gesture.is_some() || self.camera.mouselook() || self.settings.rlva_enabled {
+                return None;
+            }
+            let [u, v] = self.host_hover?;
+            let rect = ctx.content_rect();
+            return Some(rect.min + egui::vec2(u * rect.width(), v * rect.height()));
+        }
         if self.demo
             && let Some((pointer, _)) = demo_pointer()
         {
@@ -269,10 +280,19 @@ impl App {
     /// walking or teleporting there. Not with a modifier (camera, grab and
     /// the modified actions keep it), nor while the build tools are open.
     pub(super) fn plate_combo_press(&mut self) -> bool {
-        if !self.combo_on() || self.classic_name_tags() || self.build.open || self.alt || self.ctrl || self.shift || self.object_view {
+        if self.alt || self.ctrl || self.shift || self.object_view {
             return false;
         }
-        let Some(id) = self.plate_hover else {
+        self.plate_combo_at(self.plate_hover)
+    }
+
+    /// A remote click identifies the exact rendered tag at the time of
+    /// the press. It need not match a pending hover from an earlier frame.
+    pub(super) fn plate_combo_at(&mut self, target: Option<Uuid>) -> bool {
+        if !self.combo_on() || self.classic_name_tags() || self.build.open {
+            return false;
+        }
+        let Some(id) = target else {
             return false;
         };
         let now = self.egui_ctx.input(|i| i.time);

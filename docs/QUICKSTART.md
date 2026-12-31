@@ -1,14 +1,23 @@
 # Cypher quick-start
 
-Cypher Viewer v0.1.0 is the initial release of the automation-first Second Life MCP client. It provides a native viewer, a local MCP server and an offline LSL compiler.
+Run Cypher Viewer on your PC, open a persistent avatar hosted elsewhere, or do both. Local AI tools are optional.
 
 ## Install or upgrade on Windows
 
-1. Download `Cypher-Setup.exe` from [Cypher releases](https://github.com/CypherViewer/Cypher/releases) and run it. The default installation is `%LOCALAPPDATA%\Programs\Cypher`.
-2. Start Cypher from the Start menu. The shortcut enables MCP access for that session. Alternatively launch the viewer from the MCP server as shown below.
-3. Restart Codex or open a new session so it picks up the installed local server, named `cypher`. If automatic registration was unavailable, use the fallback below.
+1. Run `Cypher-Setup.exe` from [Cypher releases](https://github.com/CypherViewer/Cypher/releases). Setup installs per user in `%LOCALAPPDATA%\Programs\Cypher`. Component selection requires a setup build with the **Choose Cypher components** screen.
+2. Select the components below and choose **Install**. For a remote connection alone, clear the Viewer checkbox and select **Cypher Connect**.
+3. Use **Cypher Viewer** or **Cypher Connect** in the Start menu. If you registered MCP, restart Codex or open a new session to pick up the `cypher` server.
 
-To upgrade, close the running viewer and run the new installer using the same installation directory. Settings, saved accounts, credentials, caches and logs are stored separately from the program. Cypher has its own profile, independent of Aurora Viewer. The installer retains the previous program installation as a backup when replacing it. Signed updates are available through Preferences › Language and updates. See [Updates](UPDATES.md) for details.
+| Choice | Behaviour |
+|---|---|
+| Cypher Viewer | Runs the desktop viewer locally. Without the AI tools, the shortcut respects the viewer's saved Local assistant setting. |
+| Include local AI tools | Adds the Cypher MCP server and offline compilers for LSL and SLua. The Viewer shortcut enables local MCP access for that session. |
+| Register Cypher with Codex | Asks the Codex CLI to register the local server. Leave this clear for a different MCP client or a manually managed configuration. |
+| Cypher Connect | Saves an Internet shortcut to your existing Cypher Web dashboard. The default browser handles sign-in. This choice alone keeps an existing desktop installation unchanged. |
+
+Connect accepts a root HTTPS address such as `https://cypher.home.arpa:8443/`. Keep credentials, pairing links, query strings and paths out of this field. You need an existing reachable host with a trusted HTTPS certificate. The shortcut requires no Python runtime. Set up the persistent host separately on Debian using the host guide in the source distribution (`crates/cypher-headless/README.md`). Opening a remote dashboard leaves local MCP connected to the local viewer.
+
+Close the running viewer before upgrading. Setup keeps the previous installation as a backup and preserves an existing Connect shortcut when upgrading Viewer alone. Clearing **Include local AI tools** during a Viewer upgrade removes the tools from the new installation, leaving any Codex entries and saved viewer permissions unchanged. Check **Preferences > Privacy** if you want to turn off Local assistant access. Settings, saved accounts, credentials, caches and logs live in Cypher's own profile, independent of Aurora Viewer. See [Updates](UPDATES.md) for signed updates.
 
 ### Register Codex manually if needed
 
@@ -20,9 +29,9 @@ codex mcp add cypher -- $cypherMcp
 codex mcp list
 ```
 
-The installer registers `cypher` automatically when it finds the Codex CLI. It preserves existing MCP servers and accepts an existing matching registration. If the name `cypher` already points to another command, it leaves that entry intact. Inspect it with `codex mcp get cypher` and resolve the conflict before registering the installed sidecar. If Codex is unavailable, installation continues with a warning.
+If registration is selected, setup registers `cypher` when it finds the Codex CLI. It preserves existing MCP servers and accepts an existing matching registration. If the name `cypher` already points to another command, it leaves that entry intact. Inspect it with `codex mcp get cypher` and resolve the conflict before registering the installed sidecar. If Codex is unavailable, installation continues with a warning.
 
-The installation also contains `codex-mcp.toml` and `mcp.json` for manual configuration. Merge the relevant server entry into the MCP client's configuration, preserving existing servers. For a custom installation folder, substitute its actual path. These guides are installed in the `docs` folder, where they are also available offline.
+The AI tools installation also contains `codex-mcp.toml` and `mcp.json` for manual configuration. Merge the relevant server entry into the MCP client's configuration, preserving existing servers. For a custom installation folder, substitute its actual path. These guides are installed in the `docs` folder, where they are also available offline.
 
 ## Try it without logging in
 
@@ -51,6 +60,8 @@ An example after login:
 This uses `viewer_status`, `inventory_search` with `{"query":"lamp","limit":20}`, `world_location` with `{}`, and `camera_snapshot` with `{"max_edge":1024}`.
 
 ## Work with scripts
+
+For Second Life Lua, use [`lua_compile`](MCP.md#compile-lua-for-second-life) to check SLua offline. Preview and save an existing SLua script with `language` set to `slua`.
 
 The installed Tailslide compiler is available to the MCP server even if the viewer is closed. Ask:
 

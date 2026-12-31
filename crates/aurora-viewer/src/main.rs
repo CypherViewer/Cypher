@@ -72,6 +72,7 @@ mod fast_hash;
 mod file_watch;
 mod film_sound;
 mod folderstorm;
+mod folderstorm_characters;
 mod frame_par;
 mod frame_profile;
 mod game_control;
@@ -196,6 +197,10 @@ mod gpu_hints {
 
 fn main() -> anyhow::Result<()> {
     allocator::refused::this_is_the_main_thread();
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--export-map-atlas")]) {
+        return ui::worldmap::write_web_atlas(std::io::stdout().lock());
+    }
     // Preferences › Graphics › Overlays, read from the file alone: nothing
     // else of the viewer has started yet
     let allow_overlays = settings::Settings::allow_overlays_at_start();
@@ -242,6 +247,9 @@ fn main() -> anyhow::Result<()> {
     }
     // a link opened while a viewer runs goes to it, before this one opens
     // anything (LLAppViewer::initConfiguration, SLURLPassToOtherInstance)
+    if !folderstorm_characters::profile::check() {
+        std::process::exit(2);
+    }
     if let Some(url) = cli::get().url.as_deref()
         && external_url::classify(url) != external_url::Request::Ignored
         && slurl_handoff::hand_off(url)
@@ -253,7 +261,12 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     let desktop_entry = desktop_entry::install();
     // on screen at once, while the renderer prepares (splash/)
-    splash::start();
+    if !folderstorm_characters::profile::take_lease() {
+        return Ok(());
+    }
+    if !folderstorm_characters::host::wanted() {
+        splash::start();
+    }
     aurora_i18n::select("default", cli::get().language.as_deref());
     crash::start();
     logging::init();
@@ -318,7 +331,11 @@ fn main() -> anyhow::Result<()> {
     // they are named in the log when they arrive
     overlay_hooks::start();
 
-    let result = run_viewer();
+    let result = if folderstorm_characters::host::wanted() {
+        folderstorm_characters::host::run()
+    } else {
+        run_viewer()
+    };
     if let Err(error) = &result {
         crash::failure(&format!("Viewer startup / event loop error: {error:#}"));
     }
@@ -444,16 +461,13 @@ fn run_viewer() -> anyhow::Result<()> {
     saves::wait(std::time::Duration::from_secs(5));
     // the browsers stop with the app; their private profiles are removed
     // once the plugins have ended (no wait without a private browser)
-    let restart_vr = app.requested_vr_restart();
     let restart = app.requested_restart();
     app.leak_session_at_exit();
     drop(app);
     media::private_profile::finish(std::time::Duration::from_secs(8));
     world::tphistory::finish_writes();
     result?;
-    if let Some(mode) = restart_vr {
-        app::restart_with_vr(mode);
-    } else if restart {
+    if restart {
         app::restart_plain();
     }
     Ok(())

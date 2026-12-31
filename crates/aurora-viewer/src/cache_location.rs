@@ -173,6 +173,7 @@ pub fn init() {
     let last = std::fs::read_to_string(&marker).ok().map(|s| PathBuf::from(s.trim()));
     let unchanged = last.as_deref() == Some(now.as_path());
     if let Some(last) = last.filter(|l| !l.as_os_str().is_empty() && *l != now)
+        && crate::folderstorm_characters::profile::may_remove_cache(&last)
         && is_ours(&last)
     {
         log::info!("cache folder changed: the previous cache is removed");

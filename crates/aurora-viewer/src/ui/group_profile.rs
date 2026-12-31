@@ -62,6 +62,12 @@ mod members;
 mod notices;
 mod view;
 
+#[cfg(all(target_os = "linux", feature = "cypher-host"))]
+pub(crate) mod hosted {
+    pub(crate) use super::members::{chip_of, manages, role_name, status_text, today};
+    pub(crate) use super::view::{Chip, View};
+}
+
 // a notice's attachment drawn the same on its notification card
 pub(crate) use notices::{asset_label, attachment_icon};
 

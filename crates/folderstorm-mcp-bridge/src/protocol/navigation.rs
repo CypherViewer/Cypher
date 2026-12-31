@@ -144,12 +144,13 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
         also: Some(Class::Interact),
         ..change(
             CONTROL,
-            "Control this avatar. sit requires a nearby object_id. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Verify with navigation_status. Requires client_request_id.",
+            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Verify the simulator's response with navigation_status before the next action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Requires client_request_id.",
             || {
                 json!({
                     "type":"object", "additionalProperties":false, "required":["action"],
-                    "properties":{"action":{"type":"string","enum":["sit","stand","face","mouselook","fire"]},
-                    "object_id":{"type":"string","format":"uuid"},"enabled":{"type":"boolean"},
+                    "properties":{"action":{"type":"string","enum":["sit","stand","unsit","face","mouselook","fire"]},
+                    "object_id":{"type":"string","format":"uuid","description":"Required for sit and unsit. Optional for stand. A guarded stand or unsit fails unless this is the confirmed seat prim or its root."},
+                    "enabled":{"type":"boolean"},
                     "yaw_degrees":{"type":"number","minimum":-360,"maximum":360},
                     "pitch_degrees":{"type":"number","minimum":-89,"maximum":89}}
                 })
@@ -197,7 +198,7 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: STATUS,
-        description: "Where the avatar is (as world_location), whether it flies, sits or teleports, whether a walk of the viewer's own runs, the assistant's move or teleport under way, and how the last one ended (arrived, or why it stopped). Changes nothing.",
+        description: "Where the avatar is (as world_location), whether it flies, sits or teleports, its confirmed seat_object_id (parent prim) and seat_root_id (linkset root), both null without a resolved object seat. Also reports viewer walking, the assistant's move or teleport under way and how the last one ended (arrived, or why it stopped). Changes nothing.",
         class: Some(Class::Read),
         also: None,
         schema: no_arguments,
@@ -268,6 +269,19 @@ mod tests {
         assert_eq!(schema["properties"]["stop_distance"]["minimum"], STOP_DISTANCE.0);
         assert!(protocol::tool(MOVE_TO).expect("listed").wait.as_secs() > MOVE_TIMEOUT_MAX);
         assert!(protocol::tool(TELEPORT).expect("listed").wait > TELEPORT_WAIT);
+    }
+
+    #[test]
+    fn targeted_navigation_controls_share_permissions_and_require_a_receipt() {
+        let control = protocol::tool(CONTROL).expect("listed");
+        assert_eq!((control.class, control.also), (Some(Class::Navigation), Some(Class::Interact)));
+        let schema = control.input_schema();
+        assert_eq!(schema["required"], json!(["action", CLIENT_REQUEST_ID]));
+        assert_eq!(schema["properties"]["object_id"]["format"], "uuid");
+        let actions = schema["properties"]["action"]["enum"].as_array().expect("actions");
+        for action in ["sit", "stand", "unsit"] {
+            assert!(actions.iter().any(|value| value == action), "{action}");
+        }
     }
 
     #[test]

@@ -147,7 +147,12 @@ impl Card {
             ui.vertical_centered(|ui| {
                 if frame.is_none() {
                     ui.add_space(26.0);
-                    ui.label(RichText::new("Cypher Viewer").size(19.0).strong().color(p.ink));
+                    ui.label(
+                        RichText::new(crate::folderstorm_characters::splash::title())
+                            .size(19.0)
+                            .strong()
+                            .color(p.ink),
+                    );
                 }
                 ui.add_space((ui.available_height() - 30.0).max(0.0));
                 ui.allocate_ui(Vec2::new(BAR, 30.0), |ui| {
@@ -220,7 +225,7 @@ fn background(p: &Palette, ctx: &egui::Context, rect: egui::Rect) -> Vec<egui::e
         ),
     ];
     // the moment of the sky the login screen opens on
-    let mut shapes = aurora_bg::frosted_pane(p, rect, 12.0, rect, lights, 0.0);
+    let mut shapes = aurora_bg::frosted_pane(p, rect, rect, lights);
     shapes.push(crate::ui::login::strip(
         egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.0)),
         &[(0.0, p.violet), (1.0, p.teal)],

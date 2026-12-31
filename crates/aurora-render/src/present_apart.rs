@@ -146,7 +146,14 @@ mod tests {
     #[test]
     fn every_window_shows_its_pictures_here() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let (mut left, mut shown) = (vec![src], 0);
+        // Check each display path independently. The retired headset mirror
+        // used to account for one more presentation in the aggregate count.
+        let mut required = std::collections::BTreeMap::from([
+            (src.join("frame_gen_present.rs"), 2),
+            (src.join("outside.rs"), 1),
+            (src.join("renderer.rs"), 4),
+        ]);
+        let mut left = vec![src];
         while let Some(path) = left.pop() {
             if path.is_dir() {
                 left.extend(
@@ -162,9 +169,16 @@ mod tests {
                     source.matches("present_apart::showing()").count(),
                 );
                 assert_eq!(raw, apart, "{}: a display without present_apart::showing", path.display());
-                shown += source.matches("present_apart::show(").count() + apart;
+                if let Some(minimum) = required.remove(&path) {
+                    let shown = source.matches("present_apart::show(").count() + apart;
+                    assert!(
+                        shown >= minimum,
+                        "{}: found {shown} presentations, expected at least {minimum}",
+                        path.display()
+                    );
+                }
             }
         }
-        assert!(shown >= 8, "{shown}");
+        assert!(required.is_empty(), "missing display paths: {required:?}");
     }
 }

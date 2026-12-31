@@ -37,7 +37,7 @@ pub(super) struct PendingDemoCompile {
     result: crossbeam_channel::Receiver<Result<tailslide::CompileResult, folderstorm_mcp_bridge::ToolError>>,
 }
 
-/// Tailslide reports one-based positions. The editor and MCP save receipts
+/// Both bundled compilers report one-based positions. The editor and MCP save receipts
 /// use the grid's zero-based `(line, column) : ERROR : message` convention.
 fn demo_compile_error(raw: &str) -> Option<String> {
     let error = raw.strip_prefix("ERROR::")?.trim();
@@ -358,15 +358,20 @@ impl App {
                     it.everyone_mask = it.owner_mask;
                     self.world.inventory.add_items(vec![it]);
                 }
-                self.panels.inventory = true;
-                self.inventory_ui.show_original(&self.world.inventory, item);
                 let target = ScriptTarget { object: Uuid::nil(), item };
-                if mode == "lua"
+                if matches!(mode.as_str(), "lua" | "mcp-lua")
                     && let Some(it) = self.world.inventory.items.get_mut(&item)
                 {
                     it.flags = (it.flags & !0xff) | 1;
                     self.demo_script_sources.insert(target, LUA_DEMO_SOURCE.into());
                 }
+                // MCP saves must not overwrite an open script editor. Give the
+                // offline test the same item without opening it in the UI.
+                if mode == "mcp-lua" {
+                    return;
+                }
+                self.panels.inventory = true;
+                self.inventory_ui.show_original(&self.world.inventory, item);
                 if syntax_demo {
                     self.demo_script_sources.insert(
                         target,
@@ -621,6 +626,30 @@ impl App {
                 flags: it.flags,
             })
         }
+    }
+
+    // Hosted previews never create an editor, request execution status or
+    // touch script experiences. The caller separately requires the owner's
+    // full permissions, with no elevated rights, on the live original.
+    #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+    pub(super) fn hosted_script_load(&self, target: ScriptTarget, asset: Uuid, request: Uuid) -> Option<NetCommand> {
+        if self.world.rlva.has("viewscript")
+            || self
+                .world
+                .objects
+                .index_of_uuid(&target.object)
+                .is_some_and(|i| self.world.rlva_locked_attachment(i))
+        {
+            return None;
+        }
+        let info = self.script_info(target)?;
+        (info.owner == self.world.agent_id && info.asset == asset && info.can_read && info.can_edit).then_some(NetCommand::LoadScript {
+            request,
+            target,
+            handle: info.handle,
+            owner: info.owner,
+            asset,
+        })
     }
 
     pub(super) fn open_script(&mut self, target: ScriptTarget) {
@@ -1094,6 +1123,7 @@ impl App {
                 let local_target = match options.compile {
                     CompileTarget::Mono => Some(tailslide::Target::Mono),
                     CompileTarget::Lsl2 => Some(tailslide::Target::Lso),
+                    CompileTarget::Luau => Some(tailslide::Target::Luau),
                     _ => None,
                 };
                 if let Some(local_target) = local_target {
@@ -1118,8 +1148,7 @@ impl App {
                         });
                     }
                 } else {
-                    // The separate SLua demo fixture has no local compiler.
-                    // Its simulated status is explicit; it is not a checked LSL result.
+                    // LSL targeting the Luau VM still needs the simulator compiler.
                     self.finish_demo_script_save(
                         *request,
                         *target,

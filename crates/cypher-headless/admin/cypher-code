@@ -1,0 +1,3 @@
+#!/bin/sh
+dir="$HOME/.local/share/cypher-admin"
+exec "$dir/venv/bin/python" "$dir/server.py" code
