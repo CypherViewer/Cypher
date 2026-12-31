@@ -148,7 +148,7 @@ impl Reads {
 }
 
 impl Objects {
-    pub(super) fn request_physics(&mut self, targets: &[Target], now: Instant) -> Option<u64> {
+    pub(in crate::mcp_bridge) fn request_physics(&mut self, targets: &[Target], now: Instant) -> Option<u64> {
         self.physics.pending.retain(|_, batch| now < batch.deadline);
         if self.physics.pending.len() >= MAX_PENDING {
             return None;
@@ -176,15 +176,15 @@ impl Objects {
         Some(tag)
     }
 
-    pub(super) fn physics_pending(&self, tag: u64, now: Instant) -> bool {
+    pub(in crate::mcp_bridge) fn physics_pending(&self, tag: u64, now: Instant) -> bool {
         self.physics.pending.get(&tag).is_some_and(|batch| now < batch.deadline)
     }
 
-    pub(super) fn physics_wants(&mut self) -> Vec<BuildCmd> {
+    pub(in crate::mcp_bridge) fn physics_wants(&mut self) -> Vec<BuildCmd> {
         std::mem::take(&mut self.physics.commands)
     }
 
-    pub(super) fn physics_fields(
+    pub(in crate::mcp_bridge) fn physics_fields(
         &self,
         world: &World,
         target: &Target,
