@@ -396,8 +396,10 @@ mod tests {
     use super::*;
     #[test]
     fn complete_sixty_second_history_does_not_require_a_sample_on_the_exact_boundary() {
-        let mut engine = Engine::default();
-        engine.tracks = vec!["slow".into(), "fast".into()];
+        let mut engine = Engine {
+            tracks: vec!["slow".into(), "fast".into()],
+            ..Default::default()
+        };
         for i in 0..=350 {
             engine.note_queued_sample("slow", i * 200_000, i * 2, true, 0);
             engine.note_queued_sample("fast", i * 200_000 + 50_000, i * 2 + 1, true, 0);
