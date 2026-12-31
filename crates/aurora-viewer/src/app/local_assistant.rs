@@ -48,6 +48,15 @@ impl App {
                 pilot: self.autopilot.is_some(),
                 mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
+                focused: self.focused,
+                pointer: self.gfx.as_ref().map(|gfx| {
+                    let (width, height) = gfx.renderer.size();
+                    navigation::Pointer {
+                        pixels: [self.cursor_pos.0.round() as i32, self.cursor_pos.1.round() as i32],
+                        viewport: [width, height],
+                        over_ui: self.ui_takes_pointer(),
+                    }
+                }),
             },
             content_open: self.local_assistant_open_documents(),
             // Folderstorm: the gestures and the pose library (mcp-gestures.md)
@@ -87,7 +96,7 @@ impl App {
         self.assistant_release_due();
         if !self.in_world() {
             mcp_bridge::held_input_frame(false);
-            self.assistant_held_mouse(false);
+            self.assistant_cancel_mouse();
         }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
         // the assistant saved (their new asset held on the inventory)
@@ -746,6 +755,8 @@ impl App {
                     return Err(denied());
                 }
                 if self.camera.mouselook() != enabled {
+                    mcp_bridge::held_input_frame(false);
+                    self.assistant_cancel_mouse();
                     self.toggle_mouselook();
                 }
                 return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
@@ -759,14 +770,33 @@ impl App {
                     return Err(denied());
                 }
                 if request.keys.contains(&mcp_bridge::held_input::Key::MouseLeft)
-                    && (!self.camera.mouselook()
-                        || self.alt_cursor.free()
-                        || !self.assistant_mouse_available()
-                        || mcp_bridge::camera::rlva_locked(&self.world.rlva))
+                    && (!self.assistant_mouse_available() || !self.mcp_left_button_allowed())
                 {
                     return Err(denied());
                 }
                 mcp_bridge::held_input_set(request);
+                return Ok(());
+            }
+            Control::Pointer(x, y) => {
+                if !self.mcp_held_input_allowed()
+                    || self.camera.mouselook()
+                    || self.cursor_hold.held()
+                    || mcp_bridge::camera::rlva_locked(&self.world.rlva)
+                {
+                    return Err(denied());
+                }
+                let (width, height) = self.gfx.as_ref().ok_or_else(denied)?.renderer.size();
+                if x >= width as f32 || y >= height as f32 {
+                    return Err(ToolError::new(
+                        ErrorCode::InvalidArguments,
+                        "pointer must lie in the current viewport pixels",
+                    ));
+                }
+                let previous = self.cursor_pos;
+                self.cursor_pos = (x, y);
+                if self.assistant_mouse_held() {
+                    self.camera_mouse_delta(x - previous.0, y - previous.1, true);
+                }
                 return Ok(());
             }
             Control::Aim(dx, dy) => {

@@ -93,7 +93,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 4),     // Folderstorm: navigation (phase 3, part 4)
+    (NAVIGATION, 5),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)

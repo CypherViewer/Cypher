@@ -11345,7 +11345,7 @@ impl App {
         };
         if blocked {
             crate::mcp_bridge::held_input_frame(false);
-            self.assistant_held_mouse(false);
+            self.assistant_cancel_mouse();
             self.input = MoveInput::default();
             return;
         }
@@ -11428,16 +11428,17 @@ impl App {
             || self.controls_pad_yaw != 0.0
             || self.joystick.motion.player_movement_input()
             || self.game_control_has_movement();
-        let mut held =
-            crate::mcp_bridge::held_input_frame(self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none());
+        let automation_allowed = self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none();
+        if !automation_allowed {
+            self.assistant_cancel_mouse();
+        }
+        let mut held = crate::mcp_bridge::held_input_frame(automation_allowed);
         // Route through the same captured/seated movement path as the keyboard.
         use crate::mcp_bridge::held_input::Key;
-        let held_mouse = held.contains(&Key::MouseLeft)
-            && self.camera.mouselook()
-            && !crate::mcp_bridge::camera::rlva_locked(&self.world.rlva)
-            && !self.alt_cursor.free();
+        let held_mouse = held.contains(&Key::MouseLeft) && self.mcp_left_button_allowed();
         if (held.contains(&Key::MouseLeft) && !held_mouse) || (held.contains(&Key::Brake) && self.world.agent.is_sitting()) {
             held = crate::mcp_bridge::held_input_frame(false);
+            self.assistant_cancel_mouse();
         }
         self.assistant_held_mouse(held_mouse && !held.is_empty());
         // A held automation key must never toggle the user's latched crouch.
@@ -29868,7 +29869,7 @@ impl ApplicationHandler for App {
                 self.build.reset_selection_wheel();
                 self.focused = false;
                 crate::mcp_bridge::held_input_frame(false);
-                self.assistant_held_mouse(false);
+                self.assistant_cancel_mouse();
                 self.down.clear();
                 // (the release of a button held when the focus goes never comes)
                 self.alt_cursor.left_button(false);
@@ -30369,9 +30370,9 @@ impl ApplicationHandler for App {
             if !self.focused {
                 return;
             }
-            if self.camera.mouselook() && delta != (0.0, 0.0) {
+            if (self.camera.mouselook() || self.assistant_mouse_held()) && delta != (0.0, 0.0) {
                 crate::mcp_bridge::held_input_frame(false);
-                self.assistant_held_mouse(false);
+                self.assistant_cancel_mouse();
             }
             let dy = if self.settings.invert_mouse { -delta.1 } else { delta.1 };
             self.camera_mouse_delta(delta.0 as f32, dy as f32, absolute);

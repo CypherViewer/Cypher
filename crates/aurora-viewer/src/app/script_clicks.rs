@@ -80,10 +80,48 @@ impl App {
                 self.script_clicks.held_by_mcp = None;
                 self.on_left_release();
             }
-        } else if want && !self.left_down && self.script_clicks.up.is_none() && !self.clicks.waiting() {
-            self.mouselook_press();
+        } else if want && self.assistant_mouse_available() && self.mcp_left_button_allowed() {
+            if self.camera.mouselook() {
+                self.mouselook_press();
+            } else if self.world.script_controls.is_grabbed(control::LBUTTON_DOWN)
+                && !self.build.open
+                && self.scene.hud_click_pick(&self.world, self.cursor_pos).is_none()
+            {
+                // An exclusive ordinary script capture consumes the button.
+                self.script_click_down((control::LBUTTON_DOWN, control::LBUTTON_UP));
+            } else {
+                // Otherwise respect the normal HUD, world pick, and pass-through path.
+                self.assistant_pointer_press();
+            }
             self.script_clicks.held_by_mcp = Some(self.world.agent_id);
         }
+    }
+
+    pub(super) fn assistant_cancel_mouse(&mut self) {
+        if self.assistant_mouse_held() && self.clicks.waiting() {
+            // Only an assistant-owned press may be discarded here; physical
+            // inputs arriving afterwards retain their normal click ordering.
+            self.drop_clicks();
+        }
+        self.assistant_held_mouse(false);
+    }
+
+    pub(super) fn assistant_mouse_held(&self) -> bool {
+        self.script_clicks.held_by_mcp.is_some()
+    }
+
+    pub(super) fn mcp_left_button_allowed(&self) -> bool {
+        if crate::mcp_bridge::camera::rlva_locked(&self.world.rlva) || self.alt_cursor.free() {
+            return false;
+        }
+        if self.camera.mouselook() {
+            return true;
+        }
+        self.gfx.as_ref().is_some_and(|gfx| {
+            let (width, height) = gfx.renderer.size();
+            let (x, y) = self.cursor_pos;
+            x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32
+        }) && !self.ui_takes_pointer()
     }
 
     pub(super) fn assistant_mouse_available(&self) -> bool {
@@ -93,14 +131,19 @@ impl App {
     /// A single captured click. The network session ORs one-shot bits until
     /// its next AgentUpdate, so never submit down and up in the same frame.
     pub(super) fn assistant_fire(&mut self) -> bool {
-        if self.left_down
+        if !self.mcp_held_input_allowed()
+            || self.left_down
             || self.script_clicks.up.is_some()
-            || !self.camera.mouselook()
-            || !self.world.script_controls.left_button_grabbed(true)
+            || !self.mcp_left_button_allowed()
+            || !self.world.script_controls.left_button_grabbed(self.camera.mouselook())
         {
             return false;
         }
-        self.mouselook_press();
+        if self.camera.mouselook() {
+            self.mouselook_press();
+        } else {
+            self.script_click_down((control::LBUTTON_DOWN, control::LBUTTON_UP));
+        }
         self.script_clicks.assistant_release = Some((
             self.world.agent_id,
             std::time::Instant::now() + std::time::Duration::from_millis(150),
