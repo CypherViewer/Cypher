@@ -24,6 +24,152 @@ struct Request {
     refresh: bool,
     region: u64,
     deadline: Instant,
+    linkset: Option<LinksetRequest>,
+}
+
+struct LinksetRequest {
+    object: Uuid,
+    offset: usize,
+    limit: usize,
+    expected: Option<String>,
+    page: Option<LinksetPage>,
+}
+
+struct LinksetPage {
+    root: Uuid,
+    revision: String,
+    total: usize,
+    seated_avatars: Option<usize>,
+    offset: usize,
+    members: Vec<Uuid>,
+}
+
+impl LinksetPage {
+    fn metadata(&self) -> Value {
+        let end = self.offset + self.members.len();
+        json!({
+            "root_id":self.root, "topology_revision":self.revision,
+            "loaded_prim_count":self.total, "seated_avatar_count":self.seated_avatars, "offset":self.offset,
+            "next_offset":(end < self.total).then_some(end),
+            "order":"root_then_uuid", "completeness":"viewer_loaded_only",
+            "server_link_numbers":"unknown"
+        })
+    }
+}
+
+fn linkset_request(args: &Value) -> Result<(Vec<String>, bool, LinksetRequest), ToolError> {
+    let a = known(
+        args,
+        &[
+            "object_id",
+            "fields",
+            "refresh",
+            "schema_version",
+            "offset",
+            "limit",
+            "topology_revision",
+        ],
+    )?;
+    let object = uuid(a, "object_id")?;
+    let bounded = |key: &str, default, lo, hi| match a.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| (lo..=hi).contains(&n))
+            .ok_or_else(|| invalid(format!("invalid {key}"))),
+    };
+    let offset = bounded("offset", 0, 0, 4096)?;
+    let limit = bounded("limit", MAX_TARGETS, 1, MAX_TARGETS)?;
+    let expected = a
+        .get("topology_revision")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("invalid topology_revision"))
+        })
+        .transpose()?;
+    if offset != 0 && expected.is_none() {
+        return Err(invalid("topology_revision is required on subsequent pages"));
+    }
+    let mut normalized = json!({"targets":[{"object_id":object}],"fields":args["fields"]});
+    for key in ["refresh", "schema_version"] {
+        if let Some(value) = a.get(key) {
+            normalized[key] = value.clone();
+        }
+    }
+    let (_, fields, refresh) = selections(&normalized)?;
+    Ok((
+        fields,
+        refresh,
+        LinksetRequest {
+            object,
+            offset,
+            limit,
+            expected,
+            page: None,
+        },
+    ))
+}
+
+fn linkset_page(world: &World, target: &Target, request: &LinksetRequest, groups: u64) -> Result<LinksetPage, ToolError> {
+    let authority = authority(world, target.object, groups).ok_or_else(|| stale("linkset root changed"))?;
+    let mut prims: Vec<_> = crate::build::family(world, target.root_idx)
+        .into_iter()
+        .filter_map(|idx| world.objects.get(idx))
+        .filter(|o| !o.is_avatar())
+        .collect();
+    prims.sort_unstable_by_key(|o| (o.full_id != target.root, o.full_id));
+    prims.dedup_by_key(|o| o.full_id);
+    let mut hash = Sha256::new();
+    hash.update(authority.root.as_bytes());
+    hash.update(authority.owner.as_bytes());
+    hash.update(authority.region.to_le_bytes());
+    hash.update(authority.flags.to_le_bytes());
+    hash.update(authority.group_context.to_le_bytes());
+    for p in &prims {
+        hash.update(p.full_id.as_bytes());
+        hash.update(p.key.region.to_le_bytes());
+        hash.update(p.key.local_id.to_le_bytes());
+        hash.update(p.parent_region.to_le_bytes());
+        hash.update(p.parent_id.to_le_bytes());
+    }
+    let revision = format!("{:x}", hash.finalize());
+    if request.expected.as_ref().is_some_and(|prior| prior != &revision)
+        || request.page.as_ref().is_some_and(|prior| prior.revision != revision)
+    {
+        return Err(err(
+            ErrorCode::Stale,
+            "linkset topology or permission context changed; read the first page again",
+        ));
+    }
+    if request.offset > prims.len() {
+        return Err(invalid("offset exceeds loaded prim count"));
+    }
+    let total = prims.len();
+    let seated_avatars = prims
+        .iter()
+        .flat_map(|p| world.objects.children_of(&p.key))
+        .filter_map(|&child| world.objects.get(child))
+        .filter(|o| o.is_avatar())
+        .map(|o| o.full_id)
+        .collect::<HashSet<_>>()
+        .len();
+    let members = prims
+        .into_iter()
+        .skip(request.offset)
+        .take(request.limit)
+        .map(|o| o.full_id)
+        .collect();
+    Ok(LinksetPage {
+        root: target.root,
+        revision,
+        total,
+        seated_avatars: (!world.rlva.has("shownearby")).then_some(seated_avatars),
+        offset: request.offset,
+        members,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,6 +305,10 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
         "object.name" => "name",
         "object.description" => "description",
         "object.root_id" => "root_id",
+        "object.creator_id" => "creator_id",
+        "object.owner_id" => "owner_id",
+        "object.group_id" => "group_id",
+        "object.attachment_point" => "attachment_point",
         "object.prim_ids" => "prim_ids",
         "transform.position" => "position",
         "transform.rotation" => "rotation",
@@ -187,7 +337,14 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
     let freshness = if refreshed
         && matches!(
             spec.path,
-            "object.name" | "object.description" | "permissions.base" | "permissions.owner" | "permissions.next_owner"
+            "object.name"
+                | "object.description"
+                | "object.creator_id"
+                | "object.owner_id"
+                | "object.group_id"
+                | "permissions.base"
+                | "permissions.owner"
+                | "permissions.next_owner"
         ) {
         Freshness::Refreshed
     } else {
@@ -200,6 +357,44 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
             || Observation::unavailable(Availability::Unknown),
             |v| Observation::available(v.clone(), spec.source, freshness, frame),
         )
+}
+
+fn shape_value(object: &crate::world::objects::Object, path: &str) -> Option<Value> {
+    if object.pcode != aurora_prim::params::LL_PCODE_VOLUME {
+        return None;
+    }
+    let volume = &object.volume;
+    if path == "geometry.kind" {
+        return Some(json!(match volume.sculpt {
+            Some(s) if s.is_mesh() => "mesh",
+            Some(_) => "sculpt",
+            None => "parametric",
+        }));
+    }
+    if path == "geometry.sculpt_kind" {
+        return volume.sculpt.map(|s| json!(s.kind()));
+    }
+    if volume.sculpt.is_some() {
+        // These parameters do not describe the mesh/sculpt geometry.
+        return None;
+    }
+    let profile = volume.profile;
+    let path_params = volume.path;
+    Some(match path {
+        "geometry.profile_curve" => json!(profile.curve_type),
+        "geometry.path_curve" => json!(path_params.curve_type),
+        "geometry.profile_cut" => json!([profile.begin, profile.end]),
+        "geometry.path_cut" => json!([path_params.begin, path_params.end]),
+        "geometry.hollow" => json!(profile.hollow),
+        "geometry.path_scale" => json!(path_params.scale),
+        "geometry.shear" => json!(path_params.shear),
+        "geometry.twist" => json!([path_params.twist_begin, path_params.twist_end]),
+        "geometry.taper" => json!(path_params.taper),
+        "geometry.radius_offset" => json!(path_params.radius_offset),
+        "geometry.revolutions" => json!(path_params.revolutions),
+        "geometry.skew" => json!(path_params.skew),
+        _ => return None,
+    })
 }
 
 fn sample(
@@ -228,6 +423,12 @@ fn sample(
                 .map(|parent| parent.full_id)
         })
         .flatten();
+    let region_pose = fields
+        .iter()
+        .any(|path| path.starts_with("transform.region_") || path == "transform.global_position" || path.starts_with("bounds.region_"))
+        .then(|| crate::build::replace::region_transform(world, target.idx))
+        .flatten()
+        .filter(|(position, rotation)| position.is_finite() && rotation.is_finite());
     let mut values = BTreeMap::new();
     let mut faces: BTreeMap<u8, BTreeMap<String, Observation>> = BTreeMap::new();
     let default_faces: Vec<u8> = legacy["faces"]
@@ -287,6 +488,75 @@ fn sample(
                         )
                     }
                 }
+                Some(_) if o.full_update_serial == 0 && (path.starts_with("geometry.") || path.starts_with("motion.")) => {
+                    Observation::unavailable(Availability::Unknown)
+                }
+                Some(spec) if path.starts_with("geometry.") && path != "geometry.face_count" => shape_value(o, path).map_or_else(
+                    || Observation::unavailable(Availability::Unsupported),
+                    |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
+                ),
+                Some(spec) if path.starts_with("motion.") => {
+                    let value = match path.as_str() {
+                        "motion.velocity" => Some(o.velocity),
+                        "motion.acceleration" => Some(o.acceleration),
+                        "motion.angular_velocity" => Some(o.angular_velocity),
+                        _ => None,
+                    };
+                    value.filter(|v| v.is_finite()).map_or_else(
+                        || Observation::unavailable(Availability::Unknown),
+                        |value| Observation::available(vec3(value), spec.source, Freshness::Cached, None),
+                    )
+                }
+                Some(_) if path.starts_with("bounds.") && !o.scale.is_finite() => Observation::unavailable(Availability::Unknown),
+                Some(spec) if path == "bounds.oriented_half_extents" => {
+                    Observation::available(vec3(o.scale.abs() * 0.5), spec.source, Freshness::Cached, Some(Frame::PrimLocal))
+                }
+                Some(spec)
+                    if path.starts_with("transform.region_")
+                        || path == "transform.global_position"
+                        || path.starts_with("bounds.region_") =>
+                {
+                    let value = region_pose.and_then(|(position, rotation)| {
+                        let value = match path.as_str() {
+                            "transform.region_position" => vec3(position),
+                            "transform.region_rotation" => quat(rotation),
+                            "transform.global_position" => {
+                                let root = world.objects.get(target.root_idx)?;
+                                let origin = aurora_net::handle_to_origin(root.key.region);
+                                json!([
+                                    f64::from(origin.0) + f64::from(position.x),
+                                    f64::from(origin.1) + f64::from(position.y),
+                                    f64::from(position.z)
+                                ])
+                            }
+                            "bounds.region_min" | "bounds.region_max" => {
+                                let half = glam::Mat3::from_quat(rotation).abs() * (o.scale.abs() * 0.5);
+                                vec3(if path == "bounds.region_min" {
+                                    position - half
+                                } else {
+                                    position + half
+                                })
+                            }
+                            _ => return None,
+                        };
+                        Some(value)
+                    });
+                    let frame = if path == "transform.global_position" {
+                        Frame::Global
+                    } else {
+                        Frame::Region
+                    };
+                    value.map_or_else(
+                        || Observation::unavailable(Availability::Unknown),
+                        |value| Observation::available(value, spec.source, Freshness::Cached, Some(frame)),
+                    )
+                }
+                Some(_)
+                    if matches!(path.as_str(), "object.creator_id" | "object.owner_id" | "object.group_id")
+                        && (world.rlva.has("shownames") || world.rlva.has("shownametags")) =>
+                {
+                    Observation::unavailable(Availability::PermissionDenied)
+                }
                 Some(spec) => {
                     let coordinates = match path.as_str() {
                         "transform.position" | "transform.rotation" => Some(frame),
@@ -325,9 +595,16 @@ fn sample_time() -> u64 {
 
 impl Building {
     pub fn start_inspection(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
-        let (targets, fields, refresh) = match selections(&call.arguments) {
-            Ok(parsed) => parsed,
-            Err(e) => return call.answer(Err(e)),
+        let (targets, fields, refresh, linkset) = if call.tool == folderstorm_mcp_bridge::protocol::building::LINKSET_INSPECT {
+            match linkset_request(&call.arguments) {
+                Ok((fields, refresh, request)) => (Vec::new(), fields, refresh, Some(request)),
+                Err(e) => return call.answer(Err(e)),
+            }
+        } else {
+            match selections(&call.arguments) {
+                Ok((targets, fields, refresh)) => (targets, fields, refresh, None),
+                Err(e) => return call.answer(Err(e)),
+            }
         };
         let world = match world(cx) {
             Ok(world) => world,
@@ -346,6 +623,7 @@ impl Building {
             refresh,
             region,
             deadline: now + GET_WAIT,
+            linkset,
         });
         self.tick_inspection(objects, world, &cx.objects, now);
     }
@@ -372,6 +650,43 @@ impl Building {
                     .call
                     .answer(Err(err(ErrorCode::Stale, "region changed while inspecting objects")));
                 continue;
+            }
+            if let Some(linkset) = &mut request.linkset {
+                let target = match objects.prim_or_ask(scene, world, linkset.object) {
+                    Ok(Some(t)) => t,
+                    Ok(None) if now < request.deadline => {
+                        self.inspection.pending.push(request);
+                        continue;
+                    }
+                    Ok(None) => {
+                        request.call.answer(Err(err(ErrorCode::Timeout, "linkset permissions unavailable")));
+                        continue;
+                    }
+                    Err(e) => {
+                        request.call.answer(Err(e));
+                        continue;
+                    }
+                };
+                let page = match linkset_page(world, &target, linkset, groups) {
+                    Ok(page) => page,
+                    Err(e) => {
+                        request.call.answer(Err(e));
+                        continue;
+                    }
+                };
+                if linkset.page.is_none() {
+                    request.targets = page
+                        .members
+                        .iter()
+                        .map(|&object| Selection {
+                            object,
+                            faces: Vec::new(),
+                            since: None,
+                            asked: false,
+                        })
+                        .collect();
+                }
+                linkset.page = Some(page);
             }
             let mut states = Vec::new();
             for selection in &mut request.targets {
@@ -474,9 +789,11 @@ impl Building {
                     }
                 }
             }
-            request
-                .call
-                .answer(Ok(json!({"schema_version":VERSION,"sampled_at_unix_ms":sampled_at,"targets":rows})));
+            let mut response = json!({"schema_version":VERSION,"sampled_at_unix_ms":sampled_at,"targets":rows});
+            if let Some(page) = request.linkset.and_then(|request| request.page) {
+                response["linkset"] = page.metadata();
+            }
+            request.call.answer(Ok(response));
         }
     }
 

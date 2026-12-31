@@ -600,7 +600,7 @@ impl Desk {
             use folderstorm_mcp_bridge::object_properties::{FIELDS, VERSION};
             return call.answer(Ok(json!({"schema_version":VERSION,"fields":FIELDS})));
         }
-        if call.tool == build_tool::OBJECT_INSPECT {
+        if matches!(call.tool.as_str(), build_tool::OBJECT_INSPECT | build_tool::LINKSET_INSPECT) {
             self.building.start_inspection(call, &mut self.objects, cx, now);
             return;
         }

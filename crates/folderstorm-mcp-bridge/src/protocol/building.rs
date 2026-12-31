@@ -14,6 +14,7 @@ use std::time::Duration;
 pub const OBJECT_GET: &str = "build_object_get";
 pub const PROPERTY_CATALOGUE: &str = "build_property_catalogue";
 pub const OBJECT_INSPECT: &str = "build_object_inspect";
+pub const LINKSET_INSPECT: &str = "build_linkset_inspect";
 pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
@@ -51,7 +52,11 @@ pub fn handles(tool: &str) -> bool {
 
 /// Whether `tool` is one of this group's changes.
 pub fn is_change(tool: &str) -> bool {
-    handles(tool) && !matches!(tool, OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT)
+    handles(tool)
+        && !matches!(
+            tool,
+            OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT
+        )
 }
 
 /// Every change of this group needs its `client_request_id`: a rez cannot
@@ -129,6 +134,22 @@ fn scale() -> Value {
 
 fn catalogue_schema() -> Value {
     json!({"type":"object","properties":{},"additionalProperties":false})
+}
+
+fn linkset_inspect_schema() -> Value {
+    json!({
+        "type":"object", "additionalProperties":false, "required":["object_id","fields"],
+        "properties":{
+            "object_id": id("Any permitted prim of the linkset."),
+            "fields":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","maxLength":128}},
+            "schema_version":{"type":"integer","minimum":1},
+            "refresh":{"type":"boolean"},
+            "offset":{"type":"integer","minimum":0,"maximum":4096,"default":0},
+            "limit":{"type":"integer","minimum":1,"maximum":16,"default":16},
+            "topology_revision":{"type":"string","minLength":64,"maxLength":64,
+                "description":"Required on subsequent pages; supplied by the first page."}
+        }
+    })
 }
 
 fn inspect_schema() -> Value {
@@ -353,6 +374,12 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
         object_get_schema,
         GET_WAIT,
     ),
+    read(
+        LINKSET_INSPECT,
+        "Inspect the permitted loaded prims of a linkset from any member. Returns a root-first, UUID-ordered page with a topology revision. Supply that revision to subsequent pages; membership or parent changes return stale. Fields use the shared property catalogue. Server link numbers and unreceived children are not inferred.",
+        linkset_inspect_schema,
+        GET_WAIT,
+    ),
     change(
         EDIT,
         "Edit eligible rezzed prims using effective native permissions; delete and return require personal ownership. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
@@ -435,7 +462,7 @@ mod tests {
             assert!(super::super::TOOLS.iter().all(|other| other.name != t.name), "{} unique", t.name);
             assert!(t.bound(), "{} bound to one login", t.name);
             match t.name {
-                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT => {
+                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT => {
                     assert_eq!(t.class, Some(Class::Read), "{}", t.name);
                     assert!(!t.changes() && !needs_client_request_id(t.name) && !is_change(t.name));
                 }
@@ -462,7 +489,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 14);
+        assert_eq!(BUILDING_TOOLS.len(), 15);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);

@@ -44,6 +44,7 @@ pub enum Freshness {
 #[serde(rename_all = "snake_case")]
 pub enum Frame {
     Region,
+    Global,
     Parent,
     PrimLocal,
     TextureUv,
@@ -105,6 +106,7 @@ macro_rules! field {
             },
             enum_values: match $path.as_bytes() {
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
+                b"geometry.kind" => &["parametric", "sculpt", "mesh"],
                 _ => &[],
             },
         }
@@ -269,6 +271,233 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Viewer-derived face count; mesh data may be incomplete."
+    ),
+    field!(
+        "transform.region_position",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Composed rezzed prim position in its root region; unknown for unresolved or worn objects."
+    ),
+    field!(
+        "transform.region_rotation",
+        QuatXyzw,
+        "",
+        Calculated,
+        false,
+        None,
+        "Composed rezzed prim rotation in its root region."
+    ),
+    field!(
+        "transform.global_position",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Region position plus the root region handle origin in double precision."
+    ),
+    field!(
+        "bounds.oriented_half_extents",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Estimated half extents from prim scale; not mesh or collision geometry."
+    ),
+    field!(
+        "bounds.region_min",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Axis-aligned minimum of estimated scale-box in root region coordinates."
+    ),
+    field!(
+        "bounds.region_max",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Axis-aligned maximum of estimated scale-box in root region coordinates."
+    ),
+    field!(
+        "object.creator_id",
+        Uuid,
+        "",
+        Received,
+        false,
+        None,
+        "Refreshed object creator; subject to identity privacy restrictions."
+    ),
+    field!(
+        "object.owner_id",
+        Uuid,
+        "",
+        Received,
+        false,
+        None,
+        "Refreshed object owner; subject to identity privacy restrictions."
+    ),
+    field!(
+        "object.group_id",
+        Uuid,
+        "",
+        Received,
+        false,
+        None,
+        "Refreshed group; nil UUID means no group."
+    ),
+    field!(
+        "object.attachment_point",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Root attachment point; zero for a rezzed linkset."
+    ),
+    field!(
+        "geometry.kind",
+        Enum,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Parametric, sculpt or mesh; no asset identity."
+    ),
+    field!(
+        "geometry.profile_curve",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Native profile curve code including hollow shape."
+    ),
+    field!(
+        "geometry.path_curve",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Native path curve code."
+    ),
+    field!(
+        "geometry.profile_cut",
+        Vec2,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Profile cut begin/end in the native normalized representation."
+    ),
+    field!(
+        "geometry.path_cut",
+        Vec2,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Path cut begin/end in the native normalized representation."
+    ),
+    field!(
+        "geometry.hollow",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Profile hollow fraction."
+    ),
+    field!(
+        "geometry.path_scale",
+        Vec2,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Native path scale, including applicable taper/hole size."
+    ),
+    field!(
+        "geometry.shear",
+        Vec2,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Native path shear parameters."
+    ),
+    field!(
+        "geometry.twist",
+        Vec2,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Native twist begin/end parameters; UI angle conversion depends on the curve."
+    ),
+    field!("geometry.taper", Vec2, "normalized", ViewerState, false, None, "Native path taper."),
+    field!(
+        "geometry.radius_offset",
+        Number,
+        "normalized",
+        ViewerState,
+        false,
+        None,
+        "Native radius offset."
+    ),
+    field!(
+        "geometry.revolutions",
+        Number,
+        "turns",
+        ViewerState,
+        false,
+        None,
+        "Native path revolutions."
+    ),
+    field!("geometry.skew", Number, "normalized", ViewerState, false, None, "Native path skew."),
+    field!(
+        "geometry.sculpt_kind",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Sculpt kind code; no mesh or sculpt asset UUID."
+    ),
+    field!(
+        "motion.velocity",
+        Vec3,
+        "m/s",
+        Received,
+        false,
+        None,
+        "Last stored simulator velocity, not a reconstructed packet timestamp."
+    ),
+    field!(
+        "motion.acceleration",
+        Vec3,
+        "m/s2",
+        Received,
+        false,
+        None,
+        "Last stored simulator acceleration."
+    ),
+    field!(
+        "motion.angular_velocity",
+        Vec3,
+        "rad/s",
+        Received,
+        false,
+        None,
+        "Last stored simulator angular velocity."
     ),
     field!(
         "face.color",

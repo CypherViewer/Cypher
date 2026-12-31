@@ -905,6 +905,8 @@ impl Building {
             && root.is_attachment()
         {
             answer["attachment_point"] = json!(root.attachment_point());
+        } else {
+            answer["attachment_point"] = json!(0);
         }
         let personal = objects.personal_build_owner(scene, world, t);
         let root_flags = world.objects.get(t.root_idx).map_or(0, |root| root.update_flags);
@@ -920,6 +922,15 @@ impl Building {
         if let Some(p) = props {
             answer["name"] = json!(shown(world, &p.name));
             answer["description"] = json!(shown(world, &p.description));
+            if !world.rlva.has("shownames") && !world.rlva.has("shownametags") {
+                if !p.creator_id.is_nil() {
+                    answer["creator_id"] = json!(p.creator_id);
+                }
+                if !p.owner_id.is_nil() {
+                    answer["owner_id"] = json!(p.owner_id);
+                }
+                answer["group_id"] = json!(p.group_id);
+            }
             if personal && p.owner_id == world.agent_id {
                 answer["base"] = rights(p.base_mask);
                 answer["owner"] = rights(p.owner_mask);
