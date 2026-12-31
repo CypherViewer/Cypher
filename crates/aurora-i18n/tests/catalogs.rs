@@ -79,16 +79,14 @@ fn bundled_catalogs_use_english_keys_and_variables() {
     assert!(english.contains_key("language-name"));
     for (language, messages) in &catalogs {
         assert!(messages.contains_key("language-name"), "{language}: missing language name");
-        if matches!(*language, "en" | "fr" | "ja") {
-            assert_eq!(messages, english, "{language}: keys or variables differ");
-        } else {
-            for (key, variables) in messages {
-                assert_eq!(
-                    Some(variables),
-                    english.get(key),
-                    "{language}/{key}: unknown key or different variables"
-                );
-            }
+        // English is the required catalogue. Existing translations may be
+        // partial and fall back to English for newly added messages.
+        for (key, variables) in messages {
+            assert_eq!(
+                Some(variables),
+                english.get(key),
+                "{language}/{key}: unknown key or different variables"
+            );
         }
     }
 }

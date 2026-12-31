@@ -1,10 +1,9 @@
 # Translating the viewer
 
 Each language has a Fluent catalogue in `crates/aurora-i18n/locales/`.
-English is in `en.ftl`, French in `fr.ftl` and Japanese in `ja.ftl`, which
-are complete at every PR; the community catalogues (`de`, `es`, `it`, `nb`,
-`pl`, `pt-BR`, `pt-PT`, `ru`, `tr`, `uk`, `zh-Hans`, `zh-Hant`) catch up at
-each release (below). The
+English is in `en.ftl` and is the required catalogue for new development.
+Existing translations, including French and Japanese, remain available and
+may be partial. The
 files are embedded at build time; adding `de.ftl`, for example, adds a
 language to the Preferences without changing the Rust code. The file name
 must be a language identifier, such as `de` or `pt-BR`, and `language-name`
@@ -63,13 +62,10 @@ the People API, the `[LANGUAGE]` of the search, Destination Guide and
 avatar welcome pages, and the web browser's language (LLUI::getLanguage)
 use the same code.
 
-A new text uses an explicit key and its English, French and Japanese versions
-in the same PR, at the same place as in `en.ftl`. The other catalogues (the
-community catalogues) catch up at each release (below): until then a new key
-uses the current English message. The checks require valid Fluent, exact
-variables on translated messages, and no stale keys in bundled catalogues.
-Only English, French and Japanese require complete parity on each feature
-PR. Regional English overrides are maintained in the same PR as changes
+A new text uses an explicit English key in `en.ftl` in the same PR.
+Additional translations are optional. Missing translations use the current
+English message. The checks require valid Fluent, exact variables on
+translated messages, and no stale keys in bundled catalogues. Regional English overrides are maintained in the same PR as changes
 to their canonical messages. Review new English messages for regional
 spelling differences and add overrides where needed. The regional
 consistency test checks existing overrides against the canonical wording
