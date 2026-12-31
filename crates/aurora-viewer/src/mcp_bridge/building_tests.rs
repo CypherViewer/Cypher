@@ -1938,3 +1938,34 @@ fn native_click_action_requires_modify_and_full_simulator_readback() {
     object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
     assert!(plan(&mut desk, &world, EDIT, denied, now).is_err());
 }
+
+#[test]
+fn duplicate_uses_native_copy_permission_and_reports_new_unconfirmed_root() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["action"] = json!("duplicate");
+    args["offset"] = json!([1.0, 0.0, 0.0]);
+    args["client_request_id"] = json!("duplicate-root");
+    let (change, answer) = call(EDIT, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    assert!(matches!(&command, BuildCmd::Duplicate { offset, flags: 0, .. } if *offset == Vec3::X));
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    let result = answered(&answer).expect("duplicate candidates");
+    assert_eq!(result["object_id_confirmed"], false);
+    assert_eq!(result["candidates"].as_array().expect("candidate roots").len(), 1);
+    assert_ne!(result["candidates"][0], json!(the_box()));
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["action"] = json!("duplicate");
+    denied["offset"] = json!([1.0, 0.0, 0.0]);
+    denied["client_request_id"] = json!("duplicate-copy-denied");
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_COPY;
+    assert_eq!(code(plan(&mut desk, &world, EDIT, denied, now)), ErrorCode::NotAllowed);
+}

@@ -147,3 +147,12 @@ per-prim click action. The target must be a received volume with a fresh
 permission revision and effective Modify rights. Buy requires an existing sale.
 The result waits for a subsequent full simulator update. Read the numeric
 native action code via `object.click_action` or `build_object_get.click_action`.
+### Native duplicate
+
+`build_object_edit` with `action: "duplicate"` and `offset: [x, y, z]`
+requests a native root/linkset duplicate in region metres. The original needs
+native Copy rights and a current permission revision. The destination must be
+on the current buildable parcel and within normal reach and RLVa limits.
+The simulator does not return an authoritative new root ID for this command;
+use the reported candidate roots and `object_rez_identify` to associate the
+observed duplicate with its operation. Never repeat an unconfirmed duplicate.

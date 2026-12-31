@@ -231,8 +231,9 @@ fn edit_schema() -> Value {
         "properties":{
             "object_id": id(OBJECT_ID),
             "revision":id(EDIT_REVISION),
-            "action":{"type":"string","enum":["name","description","click_action","link","unlink","delete","return"]},
+            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return"]},
             "value":{"type":"string","maxLength":127,"description":"Name or description text, or one of touch, sit, buy, pay, open, zoom, none, ignore for click_action."},
+            "offset":vector(3,-64.0,64.0,"For duplicate only, native region-space displacement in metres."),
             "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
             "all":all_children()
         },

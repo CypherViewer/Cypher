@@ -469,6 +469,7 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "name":edit(modify),
         "description":edit(modify),
         "click_action":edit(modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME)),
+        "duplicate":decision(rezzed && target.idx == target.root_idx && crate::build::copyable_object(world, target.idx), "native_copy_permission_or_root_required"),
         "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "delete":owner_edit,
@@ -495,6 +496,7 @@ enum EditAuthority {
     Transform,
     Modify,
     Link,
+    Copy,
 }
 
 /// The server properties relevant to a fresh guarded edit. Raw permission
@@ -1039,7 +1041,9 @@ impl Building {
         let object = uuid(args, "object_id")?;
         let t = match authority {
             EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
-            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link => objects.build_prim(&cx.objects, world, object)?,
+            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link | EditAuthority::Copy => {
+                objects.build_prim(&cx.objects, world, object)?
+            }
         };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
@@ -1051,6 +1055,9 @@ impl Building {
         match authority {
             EditAuthority::Owner if root.update_flags & flags::OBJECT_MOVE == 0 => {
                 return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
+            }
+            EditAuthority::Copy if t.idx != t.root_idx || !crate::build::copyable_object(world, t.idx) => {
+                return Err(not_allowed("duplicate requires a rezzed root with native Copy rights"));
             }
             EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
                 return Err(not_allowed("the native linked edit permission rules refuse this object"));
@@ -1074,7 +1081,7 @@ impl Building {
             }
             _ => {}
         }
-        if root.update_flags & FLAGS_USE_PHYSICS != 0 {
+        if root.update_flags & FLAGS_USE_PHYSICS != 0 && !matches!(authority, EditAuthority::Copy) {
             return Err(not_allowed("this object is physical: an assistant does not edit it"));
         }
         self.check_revision(text(args, "revision")?, &t, world, now, !at_send)?;
@@ -1119,21 +1126,23 @@ impl Building {
             LINK => (known(args, &["object_id", "revision", "children"])?, "link"),
             UNLINK => (known(args, &["object_id", "revision", "children", "all"])?, "unlink"),
             _ => {
-                let args = known(args, &["object_id", "revision", "action", "value", "children", "all"])?;
+                let args = known(args, &["object_id", "revision", "action", "value", "children", "all", "offset"])?;
                 (args, text(args, "action")?)
             }
         };
         if args.contains_key("value") != matches!(action, "name" | "description" | "click_action")
+            || (args.contains_key("offset") != (action == "duplicate"))
             || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
             || (args.contains_key("all") && (action != "unlink" || !boolean(args, "all")? || args.contains_key("children")))
         {
             return Err(invalid(
-                "use value for text or click action edits, children for selected links, or all=true to unlink an entire linkset",
+                "use value for text or click action edits, offset for duplicate, children for selected links, or all=true to unlink an entire linkset",
             ));
         }
         let authority = match action {
             "name" | "description" | "click_action" => EditAuthority::Modify,
             "link" | "unlink" => EditAuthority::Link,
+            "duplicate" => EditAuthority::Copy,
             "delete" | "return" => EditAuthority::Owner,
             _ => return Err(invalid("unknown edit action")),
         };
@@ -1267,6 +1276,29 @@ impl Building {
                     }
                 }
                 (command, expect)
+            }
+            "duplicate" => {
+                let offset = Vec3::from_array(
+                    numbers::<3>(args, "offset", -REACH, REACH)?.ok_or_else(|| invalid("duplicate requires a region-space offset"))?,
+                );
+                let source = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                let mut destination = Map::new();
+                destination.insert("position".into(), vec3(source.position + offset));
+                let (rez_handle, position) = Self::rez_place(world, &destination)?;
+                if rez_handle != handle || !world.rlva_can_rez(None) {
+                    return Err(not_allowed("native duplicate destination is not permitted"));
+                }
+                let command = BuildCmd::Duplicate {
+                    handle,
+                    local_ids,
+                    offset,
+                    flags: 0,
+                    group_id: world.group_for_rez(true),
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses duplicate"));
+                }
+                (command, Expect::Rez { position })
             }
             "delete" | "return" => {
                 if t.idx != t.root_idx
