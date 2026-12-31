@@ -18,6 +18,7 @@ pub const COMPARE: &str = "recording_compare";
 pub const EXPORT: &str = "recording_export";
 pub const CAMERA_FRAMES: &str = "recording_camera_frames";
 pub const REPLAY: &str = "recording_replay";
+pub const SCENARIO: &str = "recording_scenario";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -171,6 +172,11 @@ fn events_schema() -> Value {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    spec(
+        SCENARIO,
+        "Validate, dry run, start, inspect, cancel or report a versioned experiment with an explicitly isolated viewer, bounded trials, matched initial pose, native control leases, markers, capture and observable assertions. Starting requires Navigation and Read Allow.",
+        || json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{"viewer_session":session(),"action":{"enum":["validate","dry_run","start","status","cancel","report"]},"plan":{"type":"object","description":"Scenario version 1; fixture_id, mode demo/live, target UUID, expected_region, initial pose/seat and settle tolerance, recording capture config, trials with repetitions, steps and assertions."}}}),
+    ),
     spec(
         REPLAY,
         "Open up to four authorized finalized recording tracks as historical local-only pose overlays, aligned by elapsed time or marker. Play, pause, seek, step, set speed, reverse, loop and close. No simulator edits. Choose recorded stored or predicted region poses.",

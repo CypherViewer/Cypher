@@ -2903,3 +2903,68 @@ fn reversible_build_batch_applies_restores_and_refuses_stale_selected_values() {
     assert!(run(&mut desk, &world, clock.get()).is_none());
     assert_eq!(position(&world), original_position + Vec3::X);
 }
+
+#[test]
+fn scenario_repeats_matched_passive_trials_and_releases_controls_on_cancel() {
+    use folderstorm_mcp_bridge::protocol::recording::SCENARIO;
+    let mut world = plaza();
+    let now = Instant::now();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    object_mut(&mut world).velocity = Vec3::ZERO;
+    let box_pose = object_mut(&mut world);
+    let position = box_pose.position.to_array();
+    let rotation = box_pose.rotation.to_array();
+    let region = box_pose.key.region;
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    revision(&mut desk, &world, now);
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    view.nav.in_world = true;
+    view.nav.world = Some(&world);
+    let plan = json!({"version":1,"fixture_id":"passive-box","mode":"demo","target":the_box(),"expected_region":region,
+        "initial":{"position":position,"rotation":rotation,"position_tolerance_m":0.1,"rotation_tolerance_rad":0.1,"max_speed_mps":0.1,"settle_ms":100,"timeout_ms":1500},
+        "capture":{"tracks":[{"track_id":"box","object_id":the_box(),"fields":["transform.position","motion.speed"],"cadence":{"mode":"hz","hz":5}}],"duration_ms":3000},
+        "trials":[{"id":"baseline","repetitions":1,"steps":[{"kind":"wait","duration_ms":200},{"kind":"mark","label":"observed"}],"assertions":[{"metric":"travel","min":0,"max":0.1}]},{"id":"regression","repetitions":1,"steps":[{"kind":"wait","duration_ms":200}],"assertions":[{"metric":"travel","min":1,"max":2}]}]});
+    let (start, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":plan}));
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("scenario start")["phase"], "settling");
+    for tick in 1..30 {
+        let t = now + Duration::from_millis(tick * 50);
+        desk.tick_reads(&world, t);
+        desk.tick_scenario(&view, t);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (report, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
+    desk.take(report, &view, now + Duration::from_secs(2));
+    let report = answered(&answer).expect("scenario report");
+    assert_eq!(report["phase"], "complete");
+    assert_eq!(report["reports"][0]["outcome"], "pass");
+    assert_eq!(report["reports"][1]["outcome"], "fail");
+    let mut held_plan = plan;
+    held_plan["trials"] = json!([{"id":"held","repetitions":1,"steps":[{"kind":"hold","keys":["forward"],"duration_ms":1000}],"assertions":[{"metric":"travel","min":0.0,"max":1.0}]}]);
+    let start_at = now + Duration::from_secs(2);
+    let (start, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":held_plan}));
+    desk.take(start, &view, start_at);
+    assert_eq!(answered(&answer).expect("held scenario start")["phase"], "settling");
+    for tick in 1..6 {
+        let t = start_at + Duration::from_millis(tick * 50);
+        desk.tick_reads(&world, t);
+        desk.tick_scenario(&view, t);
+    }
+    let cancel_at = start_at + Duration::from_millis(300);
+    assert!(!desk.held_input_frame(true, cancel_at).is_empty());
+    let (cancel, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"cancel"}));
+    desk.take(cancel, &view, cancel_at);
+    answered(&answer).expect("cancel");
+    assert!(desk.held_input_frame(true, cancel_at).is_empty());
+    desk.tick_scenario(&view, cancel_at);
+    let (report, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
+    desk.take(report, &view, cancel_at);
+    let report = answered(&answer).expect("partial report");
+    assert_eq!(report["phase"], "partial");
+    assert_eq!(report["reports"][0]["outcome"], "inconclusive");
+    assert_eq!(report["controls_released"], true);
+    desk.close();
+}

@@ -102,7 +102,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (RECORDING, 7),
+    (RECORDING, 8),
     (BUILDING, 6), // Shared native primitive shape edits.
     (PHYSICS, 1),
     (BUILD_BATCH, 1),
@@ -137,6 +137,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         crate::protocol::recording::COMPARE | crate::protocol::recording::EXPORT => 5,
         crate::protocol::recording::CAMERA_FRAMES => 6,
         crate::protocol::recording::REPLAY => 7,
+        crate::protocol::recording::SCENARIO => 8,
         crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
         building::SHAPE => 6,
         crate::protocol::objects::CREATE_SCRIPT => 2,

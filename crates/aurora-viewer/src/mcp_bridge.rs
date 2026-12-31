@@ -69,6 +69,7 @@ pub mod picture;
 pub mod plans; // Folderstorm: batch plans (mcp-receipts.md, section 6)
 pub mod posing; // Folderstorm: own posing (mcp-gestures.md)
 mod recording;
+mod scenario;
 pub mod script_feed; // Folderstorm: script output feed (mcp-task-scripts.md)
 pub mod script_testing; // Folderstorm: script testing (mcp-script-testing.md)
 #[cfg(test)]
@@ -946,6 +947,9 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         rt.desk.tick_reads(view.world, now);
         RECORD_CONTROL_INTEREST.store(rt.desk.recording_controls_enabled(), std::sync::atomic::Ordering::Relaxed);
         RECORD_CAMERA_INTEREST.store(rt.desk.recording_camera_enabled(), std::sync::atomic::Ordering::Relaxed);
+        if rt.desk.scenario_busy() {
+            rt.desk.tick_scenario(cx.get_or_insert_with(context), now);
+        }
         if rt.desk.build_batch_busy() {
             rt.desk.tick_build_batch(cx.get_or_insert_with(context), now);
         }

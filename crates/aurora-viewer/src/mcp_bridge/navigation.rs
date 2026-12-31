@@ -1076,7 +1076,7 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
 /// nearby selection. As in the context menu, the root represents its
 /// linkset. A different child is not the seat. Reject incomplete links,
 /// attachments and samples held by photo mode.
-fn current_seat(world: &World) -> Option<(Uuid, Uuid)> {
+pub(super) fn current_seat(world: &World) -> Option<(Uuid, Uuid)> {
     if !world.agent.seated || world.agent.ground_sit || world.teleporting || world.objects.holds_poses() {
         return None;
     }

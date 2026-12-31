@@ -234,6 +234,7 @@ pub struct Desk {
     /// Folderstorm: this login's object revisions, edits and rezzes.
     building: Building,
     recordings: super::recording::Recordings,
+    scenario: super::scenario::Runner,
     build_batches: building::batch::Batches,
     /// Folderstorm: this login's gesture reads and the assistant's playback.
     gestures: Gestures,
@@ -609,6 +610,26 @@ impl Desk {
         if call.tool == folderstorm_mcp_bridge::protocol::recording::COMPARE {
             self.recordings.start_comparison(call, &mut self.objects, cx, now);
             return;
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::SCENARIO {
+            let may_control = decision(&self.permissions, nav_tools::CONTROL) == Decision::Run
+                && self.permissions.check(Class::Read).is_ok()
+                && (call.arguments["plan"]["capture"]["camera"].is_null() || self.permissions.check(Class::Camera).is_ok());
+            let idle = !self.held_input.active(now)
+                && !self.nav.automation_in_progress()
+                && !self.build_batches.busy()
+                && !self.recordings.automation_in_progress();
+            let result = self.scenario.call(&call.arguments, cx, &self.objects, now, may_control, idle);
+            if result.is_ok() && call.arguments["action"] == "cancel" {
+                self.held_input.clear();
+            }
+            return call.answer(result);
+        }
+        if self.scenario.active() && call.tool == nav_tools::CONTROL {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::Busy,
+                "cancel the active scenario before issuing other controls",
+            )));
         }
         if call.tool == folderstorm_mcp_bridge::protocol::recording::REPLAY {
             let result = self.recordings.replay_call(
@@ -1198,6 +1219,7 @@ impl Desk {
         // lines stay)
         self.plans = Plans::default();
         self.build_batches = Default::default();
+        self.scenario = Default::default();
         self.late.clear();
         self.receipts.with(receipts::Store::clear);
         self.content.clear(&refusal); // Folderstorm: content editing
@@ -1287,6 +1309,7 @@ impl Desk {
             || self.held_input.active(Instant::now())
             || self.recordings.automation_in_progress()
             || self.build_batches.busy()
+            || self.scenario.active()
     }
 
     fn end_activity(&mut self, refusal: ToolError) {
@@ -1337,6 +1360,8 @@ impl Desk {
         self.recordings = old.recordings;
         old.build_batches.close();
         self.build_batches = old.build_batches;
+        old.scenario.cancel("activity_cancelled", &mut old.held_input);
+        self.scenario = old.scenario;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay
         old.gestures.clear(&refusal);
@@ -1762,6 +1787,9 @@ impl Desk {
     /// does now.
     pub fn held_input_frame(&mut self, allowed: bool, now: Instant) -> Vec<super::held_input::Key> {
         let allowed = allowed && self.session.is_some() && decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse;
+        if !allowed && self.held_input.active(now) {
+            self.scenario.cancel("manual_input_or_focus_loss", &mut self.held_input);
+        }
         self.held_input.frame(allowed, now)
     }
 
@@ -1811,6 +1839,18 @@ impl Desk {
     /// inventory (phase 3).
     pub(crate) fn build_batch_busy(&self) -> bool {
         self.build_batches.busy()
+    }
+
+    pub(crate) fn scenario_busy(&self) -> bool {
+        self.scenario.active()
+    }
+
+    pub(crate) fn tick_scenario(&mut self, cx: &Ctx, now: Instant) {
+        let may_control = decision(&self.permissions, nav_tools::CONTROL) == Decision::Run
+            && self.permissions.check(Class::Read).is_ok()
+            && (!self.scenario.camera_required() || self.permissions.check(Class::Camera).is_ok());
+        self.scenario
+            .tick(&mut self.recordings, &mut self.held_input, &self.objects, cx, now, may_control);
     }
 
     pub(crate) fn tick_build_batch(&mut self, cx: &Ctx, now: Instant) {
