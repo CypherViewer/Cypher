@@ -233,9 +233,63 @@ apply only to markers. Control events align to the same local monotonic
 recording clock as object samples without modifying world objects or
 running a helper script.
 
-Actual packet transmission, per-script execution reports, script source
-clock alignment and native trace-off versus trace-on benchmarks remain
-open in #60.
+Actual packet transmission and verification of script execution remain
+separate from the prepared control observations.
+
+## Opt-in typed script diagnostics
+
+The `recording_script_diagnostics` capability permits a recording to opt in
+with `config.script_diagnostics`, an array of at most eight distinct prim
+UUIDs already selected in its property tracks. Omit the field for passive
+capture. The viewer requires each selected prim to be currently received,
+personally owned and modifiable under the normal object and privacy rules.
+Ownership is checked when creating, starting, ingesting and retrieving data.
+A change to ownership or privacy can prevent subsequent retrieval of events.
+
+An authorized helper script can send an owner-only diagnostic with a fixed
+prefix and JSON object, for example this payload passed to `llOwnerSay`:
+
+```text
+CYPHER_DIAG_V1 {"version":1,"link_number":1,"source_sequence":1,"source_clock_us":100000,"metric":"tick_interval","unit":"microseconds","value":50000}
+```
+
+The source object UUID comes from the simulator message envelope. The link
+number (0–256), positive source sequence and source elapsed clock are reported
+by the script. One message represents one metric and must be at most 512
+UTF-8 bytes, with exactly the documented fields. Supported metrics are:
+
+| Metric | Unit | Value |
+|---|---|---|
+| `tick_interval` | `microseconds` | Positive scalar |
+| `ray_count` | `count` | Nonnegative integer |
+| `suspension_travel` | `metres` | Scalar |
+| `wheel_load` | `newtons` | Nonnegative scalar |
+| `throttle`, `brake` | `normalized` | Scalar 0–1 |
+| `steering` | `normalized` | Scalar -1 to 1 |
+| `force_command` | `newtons` | Vector `[x,y,z]` |
+| `mode_code` | `code` | Nonnegative integer |
+
+Messages from other residents, nonselected objects, ordinary chat, debug
+errors, invalid fields or units and arbitrary text are excluded from the
+recording diagnostic journal. The existing Script Debug tool remains a
+separate viewer feature. No script is created or modified by opting in.
+
+Use `recording_events` with `kind:"script_diagnostics"`, an optional inclusive
+time range and its own `after_sequence` cursor. The page exposes committed
+or queued typed events and no arbitrary chat text or object names. Each event
+has a separate viewer receipt `elapsed_us` on the recording's monotonic clock,
+so it can be compared with prepared local controls and recorded object state.
+The source clock stays explicitly script-reported. Clock offset and drift are
+unknown, and source sequence gaps, nonmonotonic sequences and clock regression
+are identified without inventing missing values. A script-reported force
+command is evidence of its report and cannot establish simulator solver forces.
+
+At most 4,096 events are retained per recording. The intake scans at most 32
+owner-feed lines per recording per frame, and status reports feed-line loss,
+feed resets, malformed input, queue and capacity drops, and unprocessed feed
+lines at stop. A lost feed line may have been unrelated to selected diagnostics.
+Source gaps remain a separate per-stream indication. No diagnostic payload
+enters the object-property sample representation.
 
 ### Compare finalized trials
 

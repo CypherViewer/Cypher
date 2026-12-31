@@ -431,6 +431,26 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
     }
 }
 
+/// Strict current-world authorization for opt-in script diagnostics. Unlike
+/// ordinary cached Build reads, the source must have a confirmed personal
+/// owner in the current received linkset (including the root) on every read.
+pub(super) fn diagnostic_owner(world: &World, object: Uuid) -> Result<(), ToolError> {
+    if world.rlva.has("showloc") || world.agent_id.is_nil() {
+        return Err(not_allowed("current privacy restriction prevents script diagnostics"));
+    }
+    let Found::Ok(target) = target(world, None, object, None, Access::Owner)? else {
+        return Err(err(ErrorCode::NotReady, "script diagnostic source ownership is unknown"));
+    };
+    if world
+        .objects
+        .get(target.root_idx)
+        .is_none_or(|root| root.owner_id != world.agent_id)
+    {
+        return Err(not_allowed("script diagnostic source root must have current personal ownership"));
+    }
+    Ok(())
+}
+
 /// The task item's rights for the agent, as the Contents tab reads them.
 pub(super) fn rights(item: &TaskItem, agent: Uuid) -> (bool, bool, bool) {
     let mask = actions::task_agent_mask(item, agent);

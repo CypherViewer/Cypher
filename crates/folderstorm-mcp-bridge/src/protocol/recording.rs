@@ -87,7 +87,8 @@ fn create_schema() -> Value {
             "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
             "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence()
         },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
-        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."},"camera":camera_schema()
+        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."},
+        "script_diagnostics":{"type":"array","maxItems":recording::MAX_TRACKS,"uniqueItems":true,"items":{"type":"string"},"description":"Opt in to typed owner-only script diagnostics from explicitly selected recorded owned prim UUIDs."},"camera":camera_schema()
     },"required":["tracks","duration_ms"],"additionalProperties":false}
 },"required":["viewer_session","client_request_id","config"],"additionalProperties":false})
 }
@@ -167,7 +168,7 @@ fn events_schema() -> Value {
         "after_sequence":{"type":"integer","minimum":0},
         "tag":{"type":"string","minLength":1,"maxLength":32},
         "severity":{"type":"string","enum":["info","warning","error"]},
-        "kind":{"type":"string","enum":["markers","controls"],"default":"markers"},
+        "kind":{"type":"string","enum":["markers","controls","script_diagnostics"],"default":"markers"},
         "limit":{"type":"integer","minimum":1,"maximum":64,"default":32}
     }})
 }
