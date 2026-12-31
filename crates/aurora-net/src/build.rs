@@ -441,6 +441,7 @@ pub enum BuildCmd {
     CreateTaskItem {
         handle: RegionHandle,
         item: Box<TaskItem>,
+        enabled: bool,
         tag: u64,
     },
     ScriptReset {

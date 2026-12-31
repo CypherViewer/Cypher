@@ -74,7 +74,7 @@ Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {
 | World and navigation | `world_location`, `world_parcel`, `world_nearby_objects`, `world_nearby_avatars`, `navigation_move_to`, `navigation_flying_set`, `navigation_teleport`, `navigation_status`, `navigation_stop` |
 | Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_edit`, `build_object_link`, `build_object_unlink`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
 | Contents and next-owner permissions | `object_contents_list`, `object_contents_put`, `object_contents_rename`, `object_contents_remove`, `inventory_permissions_get`, `inventory_next_owner_set`, `build_object_next_owner_set` |
-| Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
+| Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_create`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
 | Offline script compilers | `lua_compile`, `lsl_compile` |
 | In-world script testing | `script_debug_poll`, `object_touch`, `object_dialog_list`, `object_dialog_reply`, `object_channel_send`, `script_test_begin`, `script_test_status`, `script_test_stop` |
 | Uploads | `inventory_upload_preview`, `inventory_upload_execute`, `inventory_upload_status`, `inventory_upload_cancel`, `inventory_upload_mesh_preview`, `inventory_upload_mesh_review`, `inventory_snapshot_upload` |
@@ -113,6 +113,8 @@ A targeted `stand` accepts the same guard. A plain `stand` keeps its original un
 
 Use `lua_compile` on the desktop or hosted MCP connection. It compiles SLua source with the standalone Luau compiler. For example, pass `{"source":"local n: number = 42\nreturn n"}` with a JSON newline escape. A successful result includes `compiled` and `artifact_bytes`. Diagnostics use one-based line and column numbers. No code runs, uploads or persists. Grid APIs and simulator acceptance still require a grid compile. The offline source limit is 256 KiB.
 
+To create a new SLua script directly inside an owned object in an SLua-enabled region, call `object_contents_list`, then `object_script_create` with its fresh snapshot, a unique name, `language: "slua"` and a new `client_request_id`. The script is created stopped. Read its returned task item using `object_script_get`, preview the source, and call `object_script_save_compile` with `running: true` when ready. Confirm execution with `object_script_status` or `script_debug_poll`. If creation is unconfirmed, inspect the contents and its receipt before doing anything else.
+
 For an existing SLua item, use a full, current read and close its editor before saving. Copy and Modify permissions and the viewer's usual restrictions apply.
 
 | Operation | Inventory | Inside a prim |
@@ -134,7 +136,7 @@ Check `source_saved`, `compile_checked`, `compiled` and `errors` separately. A f
    ```
 
 2. Inspect the operation result and candidate object IDs, verify which object was created, and record the selection with `object_rez_identify`. Read `build_object_get` for a current revision before making transform, surface or material changes.
-3. Compile the LSL source locally with `lsl_compile`. For a new script, use the inventory creation tools and `object_contents_put` with the target's fresh contents snapshot. Read `object_script_get`, then pass the current snapshot/hash and source to `object_script_preview` and `object_script_save_compile` using the live tool schema. Verify both source-save and compile results. A successful source save alone does not prove compilation succeeded.
+3. Compile the LSL source locally with `lsl_compile`. For a new script in an object use `object_script_create` with the target's fresh contents snapshot; existing inventory scripts can be copied with `object_contents_put`. Read `object_script_get`, then pass the current snapshot/hash and source to `object_script_preview` and `object_script_save_compile` using the live tool schema. Verify both source-save and compile results. A successful source save alone does not prove compilation succeeded.
 4. Verify running state with `object_script_status`. Use `script_debug_poll` to establish an output cursor, then exercise the object with `object_touch` or `object_channel_send`. Use `script_test_begin` and `script_test_status` for repeatable in-world tests. A `camera_snapshot` or `build_object_get` can verify the final visible result.
 
 ### Link or unlink groups of prims

@@ -6432,3 +6432,5 @@ picking, camera and expiring movement plus the optional local WebGL preview.
 `deploy/browser_smoke.py` and `deploy/controller_smoke.py` use simulated data.
 `crates/cypher-headless/portable/` contains the optional
 local/remote launcher and Docker HTTPS gateway preview.
+
+MCP object script creation uses the owned-prim contents snapshot and native CreateTaskInventoryItem or RezScript path. The new script is stopped, SLua is gated on the region's Lua support, and the resulting item is identified by a matching new name, language and owner in a fresh listing. The existing script read, preview, compile, runtime and debug tools complete the workflow.

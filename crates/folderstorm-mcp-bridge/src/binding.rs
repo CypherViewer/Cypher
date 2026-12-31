@@ -95,7 +95,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
     (NAVIGATION, 3),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
-    (OBJECTS, 1),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
+    (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (BUILDING, 3),       // Dedicated link/unlink and grouped edits.
@@ -124,6 +124,7 @@ pub fn assumed() -> Capabilities {
 pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
     let minimum = match spec.name {
         building::LINK | building::UNLINK => 3,
+        crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
     };

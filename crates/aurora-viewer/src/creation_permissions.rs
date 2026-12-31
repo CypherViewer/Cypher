@@ -330,6 +330,7 @@ mod tests {
         defaults.notecards.everyone_copy = true;
         for (asset_type, rights) in [(10, defaults.scripts), (7, defaults.notecards)] {
             let mut created = NetCommand::Build(aurora_net::build::BuildCmd::CreateTaskItem {
+                enabled: true,
                 handle: 0,
                 item: Box::new(aurora_net::build::TaskItem {
                     asset_type,

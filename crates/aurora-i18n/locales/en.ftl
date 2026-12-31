@@ -18828,6 +18828,7 @@ fs-mcp-thumbnail-stopped = The local assistant's snapshot was stopped: its permi
 fs-mcp-ask-object-put = Put a copy of “{ $item }” into the object “{ $object }”
 fs-mcp-ask-object-put-script = Put a copy of the script “{ $item }” into the object “{ $object }”, not running
 fs-mcp-ask-object-rename = Rename “{ $old }” to “{ $new }” in the object “{ $object }”
+fs-mcp-ask-object-create-script = Create stopped script { $name } in { $object }
 fs-mcp-ask-object-remove = Delete “{ $item }” from the object “{ $object }” for good (it does not go to the Trash)
 fs-mcp-ask-object-reconcile = Record “{ $item }” in the object “{ $object }” as the copy sent earlier (not verified)
 fs-mcp-ask-object-take = Take the object “{ $object }” into “{ $folder }” (it leaves the world)

@@ -892,9 +892,14 @@ impl Session<'_> {
                 m.script.item_id = item_id;
                 self.send(addr, &m, true);
             }
-            BuildCmd::CreateTaskItem { handle, item, tag } => {
+            BuildCmd::CreateTaskItem {
+                handle,
+                item,
+                enabled,
+                tag,
+            } => {
                 // an LLSD POST, answered like the other region capabilities
-                let body = crate::task_inventory::create_item_body(&item);
+                let body = crate::task_inventory::create_item_body(&item, enabled);
                 self.on_build_more(BuildCmd::Cap {
                     handle,
                     cap: CREATE_TASK_ITEM.into(),

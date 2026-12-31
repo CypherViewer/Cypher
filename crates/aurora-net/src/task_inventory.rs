@@ -258,7 +258,7 @@ pub fn item_crc(i: &TaskItem) -> u32 {
 /// object is the item's parent, the subtype the low byte of its flags. A
 /// script asks to run, in Luau for SLua and Mono otherwise
 /// (LLPanelContents::onNewScriptFlyoutCommit); a notecard has no params.
-pub fn create_item_body(item: &TaskItem) -> Llsd {
+pub fn create_item_body(item: &TaskItem, enabled: bool) -> Llsd {
     let mut body = aurora_llsd::llsd_map! {
         "object_id" => item.parent_id,
         "inventory_type" => i32::from(item.inv_type),
@@ -277,7 +277,7 @@ pub fn create_item_body(item: &TaskItem) -> Llsd {
     // LLAssetType::AT_LSL_TEXT
     if item.asset_type == 10 {
         let vm = if crate::scripts::is_slua_item(item.flags) { "luau" } else { "mono" };
-        body.insert("params", aurora_llsd::llsd_map! { "enabled" => true, "vm" => vm });
+        body.insert("params", aurora_llsd::llsd_map! { "enabled" => enabled, "vm" => vm });
     }
     body
 }
@@ -475,7 +475,7 @@ mod tests {
             description: "2026-11-14 10:00:00 note card".into(),
             ..Default::default()
         };
-        let body = create_item_body(&item);
+        let body = create_item_body(&item, true);
         assert_eq!(body["object_id"].as_uuid(), object);
         assert_eq!(
             (
@@ -502,12 +502,15 @@ mod tests {
         // a script: running, Mono for LSL, Luau for SLua (SST_LUA in the flags)
         item.asset_type = 10;
         item.inv_type = 10;
-        let body = create_item_body(&item);
+        let body = create_item_body(&item, true);
         assert_eq!(body["params"]["vm"].as_str(), "mono");
         assert!(body["params"]["enabled"].as_bool());
         item.flags = 1;
-        let body = create_item_body(&item);
+        let body = create_item_body(&item, true);
         assert_eq!((body["sub_type"].as_i32(), body["params"]["vm"].as_str()), (1, "luau"));
+        let stopped = create_item_body(&item, false);
+        assert_eq!(stopped["params"]["vm"].as_str(), "luau");
+        assert!(!stopped["params"]["enabled"].as_bool());
         assert!(create_item_succeeded(&aurora_llsd::llsd_map! { "success" => true }));
         assert!(!create_item_succeeded(
             &aurora_llsd::llsd_map! { "success" => false, "message" => "no" }

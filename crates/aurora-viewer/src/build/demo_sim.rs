@@ -989,15 +989,17 @@ impl DemoSim {
                             },
                         ));
                     }
-                    self.running
-                        .insert((id, script_id), (*enabled, aurora_net::scripts::CompileTarget::Mono));
+                    self.running.insert(
+                        (id, script_id),
+                        (*enabled, aurora_net::scripts::CompileTarget::for_item(item.flags)),
+                    );
                 }
                 self.props_of(world, id).inventory_serial = serial;
                 self.reply_props(world, &ids)
             }
             // CreateTaskInventoryItem: the region writes the new item, a
             // running Mono or Luau script or an empty notecard
-            BuildCmd::CreateTaskItem { item, tag, .. } => {
+            BuildCmd::CreateTaskItem { item, enabled, tag, .. } => {
                 let id = item.parent_id;
                 if world.objects.index_of_uuid(&id).is_none() {
                     return vec![NetEvent::CapReply {
@@ -1021,7 +1023,7 @@ impl DemoSim {
                     } else {
                         aurora_net::scripts::CompileTarget::Mono
                     };
-                    self.running.insert((id, item_id), (true, vm));
+                    self.running.insert((id, item_id), (*enabled, vm));
                 }
                 self.props_of(world, id).inventory_serial = serial;
                 let mut events = self.reply_props(world, &[id]);

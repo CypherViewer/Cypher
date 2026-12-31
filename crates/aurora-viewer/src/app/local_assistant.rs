@@ -578,6 +578,12 @@ impl App {
             self.build.contents_changed(send.object);
         }
         log::info!("local assistant object change: {}", send.tool);
+        let command = match command {
+            NetCommand::Build(BuildCmd::CreateTaskItem { handle, item, enabled, .. }) => {
+                NetCommand::Build(self.build.prepare_task_item(handle, *item, enabled))
+            }
+            other => other,
+        };
         self.send(command);
     }
 

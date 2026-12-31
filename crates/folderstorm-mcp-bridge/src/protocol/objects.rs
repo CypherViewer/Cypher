@@ -13,6 +13,7 @@ use std::time::Duration;
 
 pub const LIST: &str = "object_contents_list";
 pub const PUT: &str = "object_contents_put";
+pub const CREATE_SCRIPT: &str = "object_script_create";
 pub const RECONCILE: &str = "object_contents_reconcile";
 pub const RENAME: &str = "object_contents_rename";
 pub const REMOVE: &str = "object_contents_remove";
@@ -113,6 +114,20 @@ fn put_schema() -> Value {
     })
 }
 
+fn create_script_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "object_id": object(OBJECT_ID),
+            "snapshot_id": object(SNAPSHOT_ID),
+            "name": {"type": "string", "minLength": 1, "maxLength": NAME_MAX, "description": "A unique name in the prim's contents."},
+            "language": {"type": "string", "enum": ["lsl", "slua"], "description": "SLua requires an SLua-enabled region."}
+        },
+        "required": ["object_id", "snapshot_id", "name", "language"],
+        "additionalProperties": false
+    })
+}
+
 fn reconcile_schema() -> Value {
     json!({
         "type": "object",
@@ -204,6 +219,15 @@ pub const OBJECT_TOOLS: &[ToolSpec] = &[
         Class::Objects,
         put_schema,
     ),
+    ToolSpec {
+        also: Some(Class::Content),
+        ..change(
+            CREATE_SCRIPT,
+            "Create a new stopped LSL or SLua script in an owned, modifiable prim at a fresh snapshot. SLua requires a region that supports it. Use a unique name; read the returned task_item_id with object_script_get and compile your source with object_script_save_compile. Needs a client_request_id. Never repeat an unconfirmed creation.",
+            Class::Objects,
+            create_script_schema,
+        )
+    },
     change(
         RECONCILE,
         "Record that a task item seen in a fresh snapshot is the copy of an unconfirmed object_contents_put: an explicit association, never proof (associated_unverified). Sends nothing to the grid, copies nothing, and cannot be changed afterwards. Needs a client_request_id different from the put's.",
@@ -284,7 +308,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(OBJECT_TOOLS.len(), 9);
+        assert_eq!(OBJECT_TOOLS.len(), 10);
         assert_eq!(list_schema()["properties"]["limit"]["maximum"], PAGE_MAX);
         assert_eq!(rename_schema()["properties"]["name"]["maxLength"], NAME_MAX);
     }
