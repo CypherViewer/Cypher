@@ -91,6 +91,9 @@ fn query_schema() -> Value {
 fn export_schema() -> Value {
     let mut schema = query_schema();
     schema["properties"]["format"] = json!({"enum":["archive","jsonl","csv"]});
+    schema["properties"]["include_events"] = json!({"type":"boolean","default":false,"description":"Include bounded anonymous committed local control and selected-track script diagnostic events in an archive."});
+    schema["properties"]["control_after_sequence"] = json!({"type":"integer","minimum":0,"default":0});
+    schema["properties"]["script_after_sequence"] = json!({"type":"integer","minimum":0,"default":0});
     schema["required"] = json!([
         "viewer_session",
         "recording_id",

@@ -151,6 +151,40 @@ impl Trace {
             "clock_offset_us":null,"clock_drift_ppm":null})
     }
 
+    pub(super) fn selected(&self, source: Uuid) -> bool {
+        self.sources.contains(&source)
+    }
+
+    pub(super) fn portable_page(
+        &self,
+        source: Uuid,
+        start: u64,
+        end: u64,
+        after: u64,
+        committed: u64,
+    ) -> super::portable_events::EventPage<super::portable_events::Diagnostic> {
+        let enabled = self.selected(source);
+        let id = source.to_string();
+        let events = self
+            .events
+            .iter()
+            .filter(|event| {
+                enabled
+                    && event.object_id == id
+                    && event.sequence > after
+                    && event.sequence <= committed
+                    && (start..=end).contains(&event.elapsed_us)
+            })
+            .map(super::portable_events::Diagnostic::from_event);
+        super::portable_events::EventPage::collect(
+            super::portable_events::Source::ScriptReported,
+            enabled,
+            after,
+            events,
+            super::portable_events::Diagnostic::sequence,
+        )
+    }
+
     pub(super) fn page(&self, start: u64, end: u64, after: u64, limit: usize, committed: u64) -> Value {
         let mut matches = self
             .events

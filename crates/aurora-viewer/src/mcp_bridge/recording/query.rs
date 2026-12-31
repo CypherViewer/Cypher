@@ -26,6 +26,12 @@ struct QueryArgs {
     fields: Option<Vec<String>>,
     format: Option<super::export::Format>,
     summary: Option<super::summary::Request>,
+    #[serde(default)]
+    include_events: bool,
+    #[serde(default)]
+    control_after_sequence: u64,
+    #[serde(default)]
+    script_after_sequence: u64,
 }
 
 fn default_limit() -> usize {
@@ -36,6 +42,7 @@ pub(super) struct QueryWait {
     pub(super) recording_ids: Vec<String>,
     pub(super) call: Option<Pending>,
     pub(super) tracks: Vec<TrackConfig>,
+    pub(super) diagnostic_source: Option<Uuid>,
     pub(super) receiver: mpsc::Receiver<io::Result<Value>>,
     pub(super) deadline: Instant,
 }
@@ -177,6 +184,12 @@ impl Recordings {
         if exporting != request.format.is_some() {
             return Err(invalid("choose an export format only for recording_export"));
         }
+        if request.include_events && !matches!(request.format, Some(super::export::Format::Archive)) {
+            return Err(invalid("portable events require archive format"));
+        }
+        if !request.include_events && (request.control_after_sequence != 0 || request.script_after_sequence != 0) {
+            return Err(invalid("event cursors require include_events"));
+        }
         if self.query.is_some() {
             return Err(err(ErrorCode::Busy, "only one recording query can run per viewer session"));
         }
@@ -214,8 +227,10 @@ impl Recordings {
             return Err(invalid("export requires an explicit numeric, vector or boolean field subset"));
         }
         if let Some(summary) = &request.summary {
-            if request.fields.is_some() || request.after_sequence.is_some() {
-                return Err(invalid("summary cannot be combined with raw page field or cursor selections"));
+            if exporting || request.fields.is_some() || request.after_sequence.is_some() {
+                return Err(invalid(
+                    "summary cannot be combined with archive export or raw page field or cursor selections",
+                ));
             }
             summary.validate(&track, request.start_us, request.end_us)?;
             track.fields = vec![summary.field.clone()];
@@ -234,8 +249,37 @@ impl Recordings {
         let worker_track = track.clone();
         let format = request.format;
         let committed_markers = run.writer.status().markers_written;
-        let context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
+        let mut context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
             "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() }));
+        let diagnostic_source = if request.include_events {
+            let source = Uuid::parse_str(&track.object_id).map_err(|_| invalid("invalid recorded diagnostic source"))?;
+            let diagnostic_source = run.diagnostics.selected(source).then_some(source);
+            if let Some(source) = diagnostic_source {
+                super::super::objects::diagnostic_owner(world, source)?;
+            }
+            let storage = run.writer.status();
+            if let Some(context) = &mut context {
+                context["events"] = json!(super::portable_events::PortableEvents {
+                    controls: run.controls.portable_page(
+                        run.timeline.config.capture_controls,
+                        request.start_us,
+                        request.end_us,
+                        request.control_after_sequence,
+                        storage.control_events_written
+                    ),
+                    script_diagnostics: run.diagnostics.portable_page(
+                        source,
+                        request.start_us,
+                        request.end_us,
+                        request.script_after_sequence,
+                        storage.script_diagnostics_written
+                    ),
+                });
+            }
+            diagnostic_source
+        } else {
+            None
+        };
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("cypher-recording-query".into())
@@ -251,6 +295,7 @@ impl Recordings {
             recording_ids: vec![recording_id],
             call: None,
             tracks: vec![track],
+            diagnostic_source,
             receiver,
             deadline: now + WAIT,
         })
@@ -275,6 +320,11 @@ impl Recordings {
                         .tracks
                         .iter()
                         .try_for_each(|track| authorize(objects, world, track, now))
+                        .and_then(|()| {
+                            query
+                                .diagnostic_source
+                                .map_or(Ok(()), |source| super::super::objects::diagnostic_owner(world, source))
+                        })
                         .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
                     call.answer(result);
                 }

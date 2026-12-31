@@ -26,6 +26,7 @@ pub const MAX_SCRIPT_DIAGNOSTIC_BYTES: usize = 512;
 /// Semantic local movement and the control flags prepared for AgentUpdate.
 /// No raw keyboard events, text fields, chat or avatar identities.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ControlState {
     pub requested_flags: u32,
     pub prepared_flags: u32,
@@ -53,6 +54,7 @@ impl ControlState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ControlEvent {
     pub sequence: u64,
     pub elapsed_us: u64,
@@ -115,7 +117,7 @@ impl ScriptDiagnostic {
         (reported.valid()).then_some(reported)
     }
 
-    fn valid(self) -> bool {
+    pub fn valid(self) -> bool {
         use ScriptMetric as Metric;
         use ScriptUnit as Unit;
         use ScriptValue as Value;

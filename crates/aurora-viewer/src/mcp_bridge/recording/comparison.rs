@@ -200,6 +200,7 @@ impl Recordings {
             recording_ids: ids,
             call: None,
             tracks,
+            diagnostic_source: None,
             receiver,
             deadline: now + std::time::Duration::from_secs(25),
         })
