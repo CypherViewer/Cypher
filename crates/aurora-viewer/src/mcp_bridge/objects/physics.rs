@@ -19,6 +19,7 @@ const PATHS: &[&str] = &[
     "physics.restitution",
     "physics.gravity_multiplier",
     "physics.data_age",
+    "physics.revision",
     "physics.material_code",
     "physics.linkset_physical",
     "physics.linkset_phantom",
@@ -35,6 +36,7 @@ pub(crate) fn physics_cap_field(path: &str) -> bool {
             | "physics.restitution"
             | "physics.gravity_multiplier"
             | "physics.data_age"
+            | "physics.revision"
     )
 }
 
@@ -117,6 +119,22 @@ impl Reads {
             return Observation::unavailable(Availability::Pending);
         }
         let Some(data) = entry.data else { return unknown() };
+        if path == "physics.revision" {
+            return if now.saturating_duration_since(entry.received) <= CACHE_AGE && data.shape_type.is_some() && data.has_materials() {
+                Observation::available(
+                    json!(format!("phys-{}", entry.tag)),
+                    Source::Calculated,
+                    if requested.is_some() {
+                        Freshness::Refreshed
+                    } else {
+                        Freshness::Cached
+                    },
+                    None,
+                )
+            } else {
+                unknown()
+            };
+        }
         let age = now.saturating_duration_since(entry.received);
         let freshness = if requested.is_some() {
             Freshness::Refreshed
@@ -148,6 +166,27 @@ impl Reads {
 }
 
 impl Objects {
+    /// A complete, current simulator baseline. Shape-only replies never
+    /// authorize an ExtraPhysics update that would invent material values.
+    pub(in crate::mcp_bridge) fn physics_baseline(&self, target: &Target, now: Instant) -> Option<(u64, aurora_net::build::PhysicsParams)> {
+        let row = self
+            .physics
+            .cached
+            .get(&target.object)
+            .filter(|entry| entry.target == Identity::from(target) && now.saturating_duration_since(entry.received) <= CACHE_AGE)?;
+        let data = row.data?;
+        Some((
+            row.tag,
+            aurora_net::build::PhysicsParams {
+                shape_type: data.shape_type?,
+                density: data.density?,
+                friction: data.friction?,
+                restitution: data.restitution?,
+                gravity_multiplier: data.gravity_multiplier?,
+            },
+        ))
+    }
+
     pub(in crate::mcp_bridge) fn request_physics(&mut self, targets: &[Target], now: Instant) -> Option<u64> {
         self.physics.pending.retain(|_, batch| now < batch.deadline);
         if self.physics.pending.len() >= MAX_PENDING {

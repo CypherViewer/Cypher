@@ -26,6 +26,7 @@
 //! ids or salted hashes.
 
 mod linksets;
+mod physics_edit;
 mod property_inspection;
 mod shape;
 
@@ -42,7 +43,7 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
+    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, PHYSICS, REACH, REVISION_SECONDS,
     REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
@@ -283,6 +284,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         o.volume.to_raw().hash(&mut h);
         o.volume.sculpt.map(|s| (s.sculpt_type, s.texture)).hash(&mut h);
         o.update_flags.hash(&mut h);
+        o.prim_material.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
         // or recycling its local number must invalidate that revision too.
@@ -463,6 +465,8 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
             if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
         "surface":edit(modify),
         "material":edit(modify),
+        "physics":decision(rezzed&&modify,"native_permission_denied"),
+        "physics_flags":decision(rezzed&&modify&&target.idx==target.root_idx,"root_modify_required"),
         "name":edit(modify),
         "description":edit(modify),
         "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
@@ -490,6 +494,7 @@ enum EditAuthority {
     Owner,
     Transform,
     Modify,
+    Physics,
     Link,
 }
 
@@ -549,6 +554,15 @@ enum Expect {
         position: Option<Vec3>,
         rotation: Option<Quat>,
         scale: Option<Vec3>,
+    },
+    Physics(physics_edit::Change),
+    PhysicsFlags {
+        flags: u32,
+        previous_serial: u64,
+    },
+    PhysicsMaterial {
+        material: u8,
+        previous_serial: u64,
     },
     Shape {
         expected: aurora_prim::RawShape,
@@ -1027,7 +1041,9 @@ impl Building {
         let object = uuid(args, "object_id")?;
         let t = match authority {
             EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
-            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link => objects.build_prim(&cx.objects, world, object)?,
+            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Physics | EditAuthority::Link => {
+                objects.build_prim(&cx.objects, world, object)?
+            }
         };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
@@ -1043,7 +1059,7 @@ impl Building {
             EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
                 return Err(not_allowed("the native linked edit permission rules refuse this object"));
             }
-            EditAuthority::Modify if !crate::build::can_modify(world, t.idx) => {
+            EditAuthority::Modify | EditAuthority::Physics if !crate::build::can_modify(world, t.idx) => {
                 return Err(not_allowed("the simulator does not grant effective Modify on this object"));
             }
             EditAuthority::Transform
@@ -1062,7 +1078,7 @@ impl Building {
             }
             _ => {}
         }
-        if root.update_flags & FLAGS_USE_PHYSICS != 0 {
+        if root.update_flags & FLAGS_USE_PHYSICS != 0 && !matches!(authority, EditAuthority::Physics) {
             return Err(not_allowed("this object is physical: an assistant does not edit it"));
         }
         self.check_revision(text(args, "revision")?, &t, world, now, !at_send)?;
@@ -1079,6 +1095,7 @@ impl Building {
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
             SHAPE => self.plan_shape(args, objects, cx, now, at_send),
+            PHYSICS => physics_edit::plan(self, args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
             REZ_PRIMITIVE => self.plan_rez_primitive(args, cx),
@@ -1816,6 +1833,11 @@ impl Building {
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
+            Expect::Physics(_) => false,
+            Expect::PhysicsFlags { flags, previous_serial } => physics_edit::flags_seen(world, idx, *flags, *previous_serial),
+            Expect::PhysicsMaterial { material, previous_serial } => {
+                o.full_update_serial != *previous_serial && o.prim_material == *material
+            }
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
             Expect::Face { face, wanted } => {
                 o.te.as_deref()
@@ -1851,19 +1873,21 @@ impl Building {
             }
         }
         for mut sent in std::mem::take(&mut self.sent) {
-            let visible = match sent.expect {
-                Expect::Removed(region) => world.main_region == Some(region) && world.objects.index_of_uuid(&sent.object).is_none(),
+            let visible = match &mut sent.expect {
+                Expect::Physics(change) => change.observe(objects, world, now, &mut sent.reply),
+                Expect::Removed(region) => world.main_region == Some(*region) && world.objects.index_of_uuid(&sent.object).is_none(),
                 Expect::Text {
                     description,
-                    ref value,
+                    value,
                     permission_stamp,
                 } => objects.permissions(sent.object).is_some_and(|p| {
-                    PermissionStamp::from_props(p) == permission_stamp && (if description { &p.description } else { &p.name }) == value
+                    PermissionStamp::from_props(p) == *permission_stamp
+                        && (if *description { &p.description } else { &p.name }).as_str() == value.as_str()
                 }),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
-                    .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == wanted),
-                _ => Self::seen(world, sent.object, &sent.expect),
+                    .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == *wanted),
+                expect => Self::seen(world, sent.object, expect),
             };
             match sent.call.take() {
                 Some(call) if visible => {
