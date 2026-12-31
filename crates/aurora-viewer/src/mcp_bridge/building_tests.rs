@@ -1922,3 +1922,92 @@ fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
     serve(&mut desk, &world, DEMO_AGENT, now);
     assert_eq!(code(answered(&answer)), ErrorCode::Stale);
 }
+
+#[test]
+fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
+    use aurora_net::estate::{EstateEvent, SimStats, sim_stat};
+    use aurora_net::objects::TerseUpdate;
+    use folderstorm_mcp_bridge::object_properties::{Availability, Source};
+    use folderstorm_mcp_bridge::recording::{Cadence, TrackConfig};
+
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let region = world.main_region.expect("demo region");
+    let update = crate::demo::events()
+        .into_iter()
+        .find_map(|event| match event {
+            NetEvent::ObjectUpdates { objects, .. } => objects.into_iter().find(|object| object.full_id == the_box()),
+            _ => None,
+        })
+        .expect("demo box update");
+    let first = now - Duration::from_millis(800);
+    let second = now - Duration::from_millis(200);
+    let idx = world.objects.upsert_at(region, update.clone(), Some(first), first);
+    world.objects.apply_terse_at(
+        idx,
+        &TerseUpdate {
+            local_id: update.local_id,
+            state: update.state,
+            is_avatar: false,
+            foot_plane: None,
+            position: update.position + Vec3::X,
+            velocity: Vec3::X,
+            acceleration: Vec3::ZERO,
+            rotation: update.rotation,
+            angular_velocity: Vec3::ZERO,
+            texture_entry: None,
+        },
+        Some(second),
+        now - Duration::from_millis(50),
+    );
+    let _ = world.apply_received(
+        NetEvent::Estate(EstateEvent::Stats {
+            handle: region,
+            stats: Arc::new(SimStats {
+                values: vec![(sim_stat::FPS, 44.0), (sim_stat::TIME_DILATION, 0.75)],
+                object_capacity: 0,
+            }),
+        }),
+        now - Duration::from_millis(500),
+    );
+    let track = TrackConfig {
+        track_id: "timing".into(),
+        object_id: the_box().to_string(),
+        fields: [
+            "timing.update_kind",
+            "timing.update_age",
+            "timing.queue_delay",
+            "timing.arrival_interval",
+            "timing.sim_stats_age",
+            "timing.sim_fps",
+            "timing.time_dilation",
+            "timing.physics_fps",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        cadence: Cadence::Hz { hz: 10 },
+    };
+    read(&mut desk, &world, now).expect("object permission and identity");
+    let sample = |desk: &mut Desk, world: &World, now: Instant| {
+        building::Building::recording_snapshot(desk.objects(), world, &track, "timing", 1, now).expect("timing track")
+    };
+    let fresh = sample(&mut desk, &world, now);
+    assert_eq!(fresh.fields["timing.update_kind"].value, Some(json!("terse")));
+    assert_eq!(fresh.fields["timing.update_age"].value, Some(json!(0.2)));
+    assert_eq!(fresh.fields["timing.queue_delay"].value, Some(json!(0.15)));
+    assert_eq!(fresh.fields["timing.arrival_interval"].value, Some(json!(0.6)));
+    assert_eq!(fresh.fields["timing.sim_stats_age"].value, Some(json!(0.5)));
+    assert_eq!(fresh.fields["timing.sim_fps"].value, Some(json!(44.0)));
+    assert_eq!(fresh.fields["timing.sim_fps"].source, Some(Source::Received));
+    assert_eq!(fresh.fields["timing.physics_fps"].availability, Availability::Unknown);
+    let stale = sample(&mut desk, &world, now + Duration::from_secs(4));
+    assert_eq!(stale.fields["timing.sim_fps"].availability, Availability::Stale);
+    assert_eq!(stale.fields["timing.update_age"].value, Some(json!(4.2)));
+    world.estate.stats = Some((region.wrapping_add(1), Arc::new(SimStats::default())));
+    let mismatch = sample(&mut desk, &world, now);
+    assert_eq!(mismatch.fields["timing.sim_stats_age"].availability, Availability::Unknown);
+    assert_eq!(mismatch.fields["timing.sim_fps"].availability, Availability::Unknown);
+}

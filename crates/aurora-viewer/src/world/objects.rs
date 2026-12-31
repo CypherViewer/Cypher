@@ -171,6 +171,8 @@ pub struct Object {
     /// Clock of its region when the simulator last reported its motion
     /// (`ObjectStore::motion_time`); NaN until the store has stamped it.
     motion_time: f64,
+    /// Timing of the latest network-stamped object report.
+    pub(crate) report_timing: Option<ReportTiming>,
     /// Client-side turn accumulated before the last motion report. The
     /// simulator's base angle remains in `rotation` for edits and reports.
     angular_rotation: Quat,
@@ -359,6 +361,7 @@ impl Object {
             angular_velocity: u.angular_velocity,
             foot_plane: u.foot_plane,
             motion_time: f64::NAN,
+            report_timing: None,
             angular_rotation: Quat::IDENTITY,
             correction: None,
             scale_correction: None,
@@ -612,6 +615,17 @@ impl Object {
         }
     }
 
+    fn note_report_timing(&mut self, received: Option<Instant>, applied: Instant, full: bool) {
+        self.report_timing = received.map(|received| ReportTiming {
+            received,
+            applied,
+            full,
+            interval: self
+                .report_timing
+                .and_then(|previous| received.checked_duration_since(previous.received)),
+        });
+    }
+
     /// Age of this object's last motion report on its region's simulation
     /// clock, when that report has a usable clock stamp.
     pub fn motion_report_age(&self, clock: f64) -> Option<f64> {
@@ -822,6 +836,15 @@ impl Object {
         self.correction
             .is_some_and(|c| c.active(now) && c.leads_to(self.position, self.rotation))
     }
+}
+
+/// Network arrival and frame application are separate local clock observations.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReportTiming {
+    pub received: Instant,
+    pub applied: Instant,
+    pub full: bool,
+    pub interval: Option<std::time::Duration>,
 }
 
 /// The flags of the object update (llprimitive/object_flags.h) a map draws
@@ -1471,6 +1494,7 @@ impl ObjectStore {
         if let Some(sent) = sent {
             o.keep_sent(sent);
         }
+        o.note_report_timing(received, now, false);
         let active = o.stamp_motion(clock, visual_clock, now, drawn, continuing);
         if o.pcode == aurora_prim::params::LL_PCODE_VOLUME
             && (previous != (o.position, o.rotation) || continuing)
@@ -1554,6 +1578,7 @@ impl ObjectStore {
         } else {
             (smooth_scale && drawn_scale != o.scale).then(|| ScaleCorrection::drawable(drawn_scale, o.scale, now))
         };
+        o.note_report_timing(received, now, true);
         let pose_active = o.stamp_motion(clock, visual_clock, now, drawn, continuing);
         if o.pcode == aurora_prim::params::LL_PCODE_VOLUME
             && (previous != (o.position, o.rotation, o.scale) || continuing)
@@ -2163,6 +2188,7 @@ impl ObjectStore {
             return old;
         }
         let mut obj = Object::from_update(region, u);
+        obj.note_report_timing(received, now, true);
         self.additions[0] += 1;
         self.additions[1] += u64::from(obj.parent_id == 0 && !obj.is_avatar());
         if received.is_some() {

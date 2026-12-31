@@ -432,6 +432,62 @@ fn motion_value(
     }
 }
 
+fn timing_observation(world: &World, object: &crate::world::objects::Object, spec: &FieldSpec, now: Instant) -> Observation {
+    use aurora_net::estate::sim_stat;
+    let unknown = || Observation::unavailable(Availability::Unknown);
+    let value = match spec.path {
+        "timing.update_kind" | "timing.update_age" | "timing.queue_delay" | "timing.arrival_interval" => {
+            let Some(timing) = object.report_timing else { return unknown() };
+            match spec.path {
+                "timing.update_kind" => Some(json!(if timing.full { "full" } else { "terse" })),
+                "timing.update_age" => now.checked_duration_since(timing.received).map(|d| json!(d.as_secs_f64())),
+                "timing.queue_delay" => timing
+                    .applied
+                    .checked_duration_since(timing.received)
+                    .map(|d| json!(d.as_secs_f64())),
+                _ => timing.interval.map(|d| json!(d.as_secs_f64())),
+            }
+        }
+        _ => {
+            // The native network path publishes estate statistics for the
+            // main simulator only. Never attach a different region's data.
+            if world.main_region != Some(object.key.region) {
+                return unknown();
+            }
+            let Some(stats) = world.estate.stats_of(object.key.region) else {
+                return unknown();
+            };
+            let Some(age) = world
+                .estate
+                .stats_received
+                .and_then(|received| now.checked_duration_since(received))
+            else {
+                return unknown();
+            };
+            if spec.path == "timing.sim_stats_age" {
+                Some(json!(age.as_secs_f64()))
+            } else {
+                // The usual message cadence is about one second.
+                if age.as_secs_f64() > 3.0 {
+                    return Observation::unavailable(Availability::Stale);
+                }
+                let id = match spec.path {
+                    "timing.sim_fps" => sim_stat::FPS,
+                    "timing.physics_fps" => sim_stat::PHYSFPS,
+                    "timing.time_dilation" => sim_stat::TIME_DILATION,
+                    "timing.sim_frame_time" => sim_stat::FRAMEMS,
+                    "timing.script_time" => sim_stat::SCRIPTMS,
+                    "timing.physics_time" => sim_stat::SIMPHYSICSMS,
+                    "timing.main_agents" => sim_stat::NUMAGENTMAIN,
+                    _ => return unknown(),
+                };
+                stats.get(id).map(|value| json!(value))
+            }
+        }
+    };
+    value.map_or_else(unknown, |value| Observation::available(value, spec.source, Freshness::Cached, None))
+}
+
 fn sample(
     world: &World,
     target: &Target,
@@ -534,6 +590,7 @@ fn sample(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
                 ),
+                Some(spec) if path.starts_with("timing.") => timing_observation(world, o, spec, moment.now),
                 Some(spec) if path.starts_with("motion.") => motion_value(world, o, path, frame, predicted).map_or_else(
                     || Observation::unavailable(Availability::Unknown),
                     |(value, frame)| Observation::available(value, spec.source, Freshness::Cached, frame),

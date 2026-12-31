@@ -3909,6 +3909,7 @@ impl World {
             }
             NetEvent::MainRegionChanged { handle } => {
                 if self.set_main_region(handle) {
+                    self.estate.stats_received = None;
                     // no agent update before the new region completes the move
                     self.movement_complete = false;
                     if self.teleporting {
@@ -5274,9 +5275,12 @@ impl World {
                     aurora_net::estate::EstateEvent::SimVersion { version, .. } => self.on_sim_version_alert(version),
                     _ => {}
                 }
-                if self.estate.apply(ev)
-                    && let Some(handle) = self.estate.open
-                {
+                let stats_update = matches!(&ev, aurora_net::estate::EstateEvent::Stats { .. });
+                let refresh = self.estate.apply(ev);
+                if stats_update {
+                    self.estate.stats_received = self.received;
+                }
+                if refresh && let Some(handle) = self.estate.open {
                     self.refresh_region_window(handle, false);
                 }
                 None

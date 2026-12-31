@@ -581,6 +581,114 @@ pub const FIELDS: &[FieldSpec] = &[
         "Age since the last report on the object's region simulation clock; not network or wall latency."
     ),
     field!(
+        "timing.update_kind",
+        Text,
+        "",
+        Received,
+        false,
+        None,
+        "Full or terse object report; only network-stamped reports are available."
+    ),
+    field!(
+        "timing.update_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Monotonic local time since the latest network-stamped object report."
+    ),
+    field!(
+        "timing.queue_delay",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local elapsed time from report receipt to frame application."
+    ),
+    field!(
+        "timing.arrival_interval",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local time between the last two network-stamped reports; not simulator tick time."
+    ),
+    field!(
+        "timing.sim_stats_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local time since the latest matching main-region statistics message."
+    ),
+    field!(
+        "timing.sim_fps",
+        Number,
+        "frames/s",
+        Received,
+        false,
+        None,
+        "Simulator FPS from the matching main-region statistics message."
+    ),
+    field!(
+        "timing.physics_fps",
+        Number,
+        "frames/s",
+        Received,
+        false,
+        None,
+        "Physics FPS from the matching main-region statistics message."
+    ),
+    field!(
+        "timing.time_dilation",
+        Number,
+        "ratio",
+        Received,
+        false,
+        None,
+        "Simulator time dilation from the matching main-region statistics message."
+    ),
+    field!(
+        "timing.sim_frame_time",
+        Number,
+        "ms",
+        Received,
+        false,
+        None,
+        "Simulator frame time; not viewer frame time."
+    ),
+    field!(
+        "timing.script_time",
+        Number,
+        "ms",
+        Received,
+        false,
+        None,
+        "Aggregate simulator script frame time; not individual script execution time."
+    ),
+    field!(
+        "timing.physics_time",
+        Number,
+        "ms",
+        Received,
+        false,
+        None,
+        "Aggregate simulator physics frame time."
+    ),
+    field!(
+        "timing.main_agents",
+        Number,
+        "count",
+        Received,
+        false,
+        None,
+        "Main agent count in the matching main-region report."
+    ),
+    field!(
         "face.color",
         Rgba,
         "0..1",

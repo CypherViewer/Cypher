@@ -83,3 +83,26 @@ were not requested.
 
 Automatic dynamic track expansion, source-specific packet timing, full
 trajectory derivatives and crossing validation remain open in #57/#58.
+
+### Local arrival and simulator timing
+
+Select `timing.update_kind`, `timing.update_age`, `timing.arrival_interval`
+and `timing.queue_delay` alongside the motion fields. These distinguish the
+last object report's full/terse classification, its local monotonic age,
+the interval between two network-stamped reports and the delay before the
+viewer applied the report. A synthetic or unstamped update leaves these
+observations unavailable. Sampling may skip intermediate reports.
+
+Select `timing.sim_stats_age`, `timing.sim_fps`, `timing.physics_fps`,
+`timing.time_dilation`, `timing.sim_frame_time`, `timing.script_time`,
+`timing.physics_time` or `timing.main_agents` to correlate the last
+simulator statistics message. The existing network path publishes these
+statistics for the agent's main region only. The target must be in that
+same region and the message must have a local receipt timestamp.
+Statistics older than three seconds have stale availability; their age
+remains available. Missing individual statistics are unknown. No
+simulator timestamp, individual script execution time, or packet loss
+is inferred from an object-update gap.
+
+Event-by-event capture, packet sequence, viewer CPU/GPU timing, multi-region
+statistics and transport measurements remain open in #58.
