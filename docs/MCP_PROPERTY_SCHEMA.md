@@ -1,6 +1,6 @@
 # MCP object property contract
 
-This is the shared wire contract for object inspection, edits, future local recordings and replay (#46, #47, #48). Version 1 covers the existing safe Build observations and names the first unavailable physics fields. The catalogue is maintained in `folderstorm-mcp-bridge/src/object_properties.rs`.
+This is the shared wire contract for object inspection, edits, local recordings and replay (#46, #47, #48). Version 1 covers the existing safe Build observations and names the first unavailable physics fields. The catalogue is maintained in `folderstorm-mcp-bridge/src/object_properties.rs`.
 
 ## Discovery and selective inspection
 
@@ -29,34 +29,34 @@ Call `build_object_inspect` with this shape, substituting a real permitted objec
 - Object and root UUIDs identify prims. The parent UUID is resolved from the actual parent region and local key; a nil UUID means a world root and an unknown value means unresolved parent. Face indices are zero-based and local to the prim. Loaded member lists are not proof of complete server topology.
 - Position and orientation refer to region space for world roots and parent space for attached or linked children. Rotation is a unit quaternion ordered `[x,y,z,w]`. Scale is the prim-local scale in metres, not a bounding box or the collision dimensions. UV rotation is radians, repeats and offsets use S,T, RGBA is 0–1.
 - `sampled_at_unix_ms` is the local observation clock shared by the batch. It is not the time of an underlying simulator update. Version 1 does not claim packet arrival timestamps, server solver data or rendered transforms. Wire quantization is catalogue metadata for received texture entries; it does not guarantee precision of local preview values. Cached viewer state may include a local preview; explicitly refreshed properties are received from the server.
-- Availability is separate from value. Unknown, unsupported, pending, stale and permission-denied observations cannot become numeric zero. Source and freshness distinguish cached viewer state, server properties and derived values. Predicted, rendered and script-reported sources are reserved for subsequent implementations with explicit provenance.
+- Availability is separate from value. Unknown, unsupported, pending, stale and permission-denied observations cannot become numeric zero. Source and freshness distinguish cached viewer state, server properties and derived values. Predicted positions and rotations use the explicitly labelled native viewer prediction. Rendered GPU measurements and script-reported values require separately established provenance.
 - Object inspection uses the effective Move/Modify and ownership gate, its creator permission checks and texture classification. `permissions.effective` and `permissions.actions` describe simulator rights and action eligibility. Raw owner/base/next-owner permission masks are redacted for non-personally-owned objects. History is invalidated on observed root, ownership, grant or group-context changes. No protected texture, mesh or material UUID is emitted. New captures and exports must reuse the same filtered representation.
 - Serialized snapshots preserve unknown field paths and additional metadata, including older schema versions. An unsupported version requested for a current live read is refused and clients should discover the current catalogue.
 
 ## Native Build control-to-MCP matrix
 
-This initial matrix is based on the native Build modules and existing MCP actions. Later #46 tasks extend it with specific tested fields and commands.
+The matrix covers the integrated native Build adapters exposed through MCP. All edits use the applicable Build policy, current object and region, location and RLVa restrictions, guarded revisions and simulator readback or an explicit unconfirmed result. A supported command does not establish live-grid parity across every permission or simulator configuration. The `action_permissions` results describe current eligibility and the individual command must still validate its arguments.
 
-| Native control / source | Existing MCP parity | Version 1 observation / outstanding issue |
+| Native control / source | Integrated MCP actions and permission requirements | Observations and remaining limits |
 |---|---|---|
-| General: name, description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_get`, `build_object_edit` name/description | `object.name`, `object.description`; refreshed properties when requested |
-| General: owner/group, deed, sale, click action, search, permission masks | Read and set next owner only; inventory permissions tools | Base/owner/next owner CMT, effective move/modify/copy/transfer flags and action eligibility; sale/click/search/group edits remain #51 |
-| Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported; root move/rotation on physical objects uses native permissions (#54) |
-| Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases | Root, parent and loaded member UUIDs; complete linkset inspection #50 |
-| Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
-| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; `build_object_shape` edits existing standard parametric prims | Numeric UI controls and normalized inspection; type conversion, flex and unusual primitives remain #51 |
-| Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
-| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | Selective per-link read from GetObjectPhysicsData | Explicit shape and material fields when returned, no mass estimate; #52 guarded writes and remaining diagnostics. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
-| Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
-| Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Selected or all faces; legacy bump, shininess, mapping and texture entry fields; PBR asset selection, scalar/texture/transform overrides and reset | Safe texture classification, stored override values, media/material presence; #53 legacy material data and effective base values remain pending |
-| Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools | Contents are a separate snapshot with independent rights; #50 integrates selectors; no protected asset IDs |
-| Native edit history/clipboard, align, grid snapping, transform handles, batch edits (`build/edits.rs`, `build/ui/tools.rs`) | Individual guarded operations and verified link changes | #55 plans, reversible batches, verification/restore; UI-only commands evaluated in #51 |
-| Particles and other specialist editors | No full generic property editing | Field-level implementations scoped by #51 and Web #28/#31 |
-| Physics solver forces, contacts, server-only collision response | No observed server data | Unsupported. #47 records available viewer observations and explicit probes without promising server internals |
+| General: name and description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_edit` with a permission-stamped revision and effective Modify | `object.name`, `object.description`. Refreshed properties when requested |
+| General: owner/group, deed, sale, click action, search, permission masks | `build_object_edit` click action requires a received volume, effective Modify and fresh permission revision. Buy requires an existing sale. `build_object_next_owner_set` requires personal root ownership, effective Modify and fresh owner Transfer rights. Inventory permissions use their own guards | Base/owner/next-owner CMT, effective flags, action eligibility and numeric click action. Sale, search, ownership transfer and group deed remain unsupported |
+| Object: position, rotation, size and fixed pivots (`build/ui/object.rs`) | `build_object_transform` requires native Move for root movement and rotation. Child movement and resize require both native Move and Modify. Fixed pivot rotation preserves the specified anchor | `transform.*` including coordinate frames. Physical roots support direct movement and rotation. Physical child transforms, physical resize and linked-root resize are refused |
+| Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases require native linked Move plus Modify and nonphysical rezzed objects | `build_linkset_inspect` paginates loaded topology. A loaded member list is not authoritative server topology |
+| Object: rez, duplicate, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` duplicate/delete/return. Rez and duplicate require a buildable destination. Duplicate additionally requires native root Copy. Delete and return require personal ownership, root Move and an unoccupied, nonphysical rezzed root | Existing receipt and confirmation rules. Duplicate identifies observed candidate roots rather than assuming a returned ID |
+| Object: standard parametric shape, taper, cuts, hollow, twist, shear, path and profile | `build_object_shape` uses native numeric controls on supported non-flexible parametric prims with effective Modify. Primitive rez supports four base shapes | `geometry.*`, normalized native controls and verified packed shape. Arbitrary base-type conversion, sculpt and mesh conversion, and noncanonical shape editing remain unsupported |
+| Features: flex, light, projector, animated mesh and reflection probes | `build_object_feature` requires a received volume, fresh permission revision and effective Modify. Coupled flex/probe changes require confirmed root Modify. New projector texture requires effective Copy, Modify and Transfer on an inventory item | `feature.*`. Supported compound native transitions are confirmed together. Sculpt/mesh conversion for parametric reflection probes is refused |
+| Physics: shape, friction, density, gravity multiplier, restitution, physical material, physical/phantom/temporary flags (`build/ui/features.rs`) | `build_object_physics` requires effective Modify and current revision. Per-link parameter writes also require fresh complete `physics.revision`. Flags only on root. Native material preset code supported | `physics.*` where capability response provides values. No mass or collision dimensions inferred. Unverified mesh shape changes and root shape None are refused. Collision visualization remains UI-only |
+| Texture: color/opacity, glow, fullbright, UV transform, bump, shiny and mapping (`build/ui/texture`) | `build_object_surface` requires effective Modify on an eligible nonphysical rezzed prim. Selected faces or all faces. Replacement inventory textures require effective Copy, Modify and Transfer | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` and legacy bump/shiny/mapping. This path refuses PBR faces |
+| Texture: legacy normal/specular maps, alpha modes, PBR materials and overrides | `build_object_material` requires effective Modify on a nonphysical rezzed prim and a current object revision that includes override state. Selected faces or all faces. Replacement inventory material/map items require effective Copy, Modify and Transfer. Supports native legacy patch/reset, PBR asset selection/override/reset | Permission-filtered legacy definitions, stored PBR override values, anonymous texture states and media presence. Effective protected base asset values and identities remain unavailable. Media settings and independent occlusion are unsupported |
+| Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools with fresh contents snapshot and applicable personal ownership, effective Modify and item rights | Contents are a separate permission-filtered snapshot. Protected asset IDs remain hidden |
+| Arrangement: align, grid snap, transform handles and reversible batches (`build/edits.rs`, `build/ui/tools.rs`) | `build_objects_align`, `build_objects_snap_xy` require distinct current-region roots with native Move and fresh permission revisions. `build_batch_preview`, `build_batch_start`, `build_batch_status`, `build_batch_cancel`, `build_batch_restore_preview` reuse ordinary guarded operations and selected-value checks | Loaded-linkset bounds, grid transforms, per-step receipts and conflict-aware restoration. UI clipboard, visual transform handles and edit-history interface operations remain local. Asset-changing, material-preset and topology changes are excluded from reversible batches |
+| Particles, media configuration and other specialist editors | No generic MCP editor for these fields | Unsupported mutation. Media presence is observed without URLs or asset IDs |
+| Physics solver forces, contacts, server-only collision response | No observed server solver data | Unsupported. #47 records available viewer observations and explicit probes without claiming server internals |
 
 ## Tests
 
-The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Future recorder and native Build adapters must use this contract and extend the parity matrix along with the field definitions.
+The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Recording and native Build adapters use this contract. New field definitions and adapters must update the matrix.
 
 ## Paginated loaded linksets (Build capability v5)
 
@@ -85,8 +85,9 @@ are explicitly unsupported. Composed poses require a resolved rezzed prim
 parent chain. Bounds are estimated from the scale box and its orientation,
 not exact mesh bounds or physics hulls. Motion is the last stored report with
 no inferred timing or coordinate frame for ambiguous simulator fields.
-Protected asset identifiers remain absent. The collision shape/material
-inspection and full contents metadata remain tracked under #52 and #50.
+Protected asset identifiers remain absent. Per-link collision shape and material
+inspection uses the separate physics capability below; contents are returned
+through the dedicated contents snapshot rather than the property mask.
 
 ## Native numeric shape editing (Build capability v6)
 
@@ -137,10 +138,11 @@ cached and values older than 120 seconds are stale.
 `physics.linkset_temporary` read the root's current flags for a child.
 `physics.material_code` describes the prim's existing material preset.
 `physics.mass_kg` is explicitly unsupported because the capability does
-not report mass. Geometry-derived mass, inertia, collision contacts,
-per-link physics mutation and recording refresh cadence remain open in
-#52/#57. The native panel uses the same optional-field parser so a
-shape-only response preserves its existing material settings.
+not report mass. Geometry-derived mass, inertia, collision contacts and exact
+server solver state remain unsupported. Guarded per-link parameter and root flag mutation is
+described below. Recording samples retained capability reports and does not
+infer a fresh value for every sample. The native panel uses the same
+optional-field parser so a shape-only response preserves its existing settings.
 
 ### Guarded physics writes
 
