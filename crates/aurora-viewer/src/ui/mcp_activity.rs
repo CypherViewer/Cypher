@@ -42,7 +42,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, active: bool) -> bool {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return false;
     }
-    let painter = ctx.layer_painter(egui::LayerId::unique(egui::Order::Foreground, Id::unique("mcp_activity_perimeter")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("mcp_activity_perimeter")));
     painter.add(egui::Shape::mesh(perimeter(rect, p.success)));
     painter.rect_stroke(rect, 0.0, Stroke::new(2.0, p.success), StrokeKind::Inside);
     let top = (crate::ui::layout::work_area(ctx).top() - rect.top()).max(0.0) + 10.0;
