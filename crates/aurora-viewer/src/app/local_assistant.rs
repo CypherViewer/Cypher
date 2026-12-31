@@ -1286,3 +1286,48 @@ impl App {
         request
     }
 }
+
+impl App {
+    pub(super) fn set_recorded_controls(&mut self, controls: aurora_net::AgentControls) {
+        if crate::mcp_bridge::recording_controls_enabled() {
+            use aurora_net::control;
+            use folderstorm_mcp_bridge::recording::ControlState;
+            const MASK: u32 = !(control::AWAY | control::FINISH_ANIM);
+            let input = &self.input;
+            let requested_flags = [
+                (input.forward, control::AT_POS),
+                (input.back, control::AT_NEG),
+                (input.strafe_left, control::LEFT_POS),
+                (input.strafe_right, control::LEFT_NEG),
+                (input.turn_left, control::TURN_LEFT),
+                (input.turn_right, control::TURN_RIGHT),
+                (input.up, control::UP_POS),
+                (input.down, control::UP_NEG),
+                (input.stop, control::STOP),
+                (input.run, control::FAST_AT),
+            ]
+            .into_iter()
+            .filter_map(|(held, flag)| held.then_some(flag))
+            .fold(0, |flags, bit| flags | bit);
+            let captured_flags = (0..32)
+                .map(|bit| 1u32 << bit)
+                .filter(|&flag| MASK & flag != 0 && self.world.script_controls.is_grabbed(flag))
+                .fold(0, |flags, bit| flags | bit);
+            let milli = |value: f32| if value.is_finite() { (value * 1000.0).round() as i32 } else { 0 };
+            crate::mcp_bridge::record_control_state(ControlState {
+                requested_flags,
+                prepared_flags: controls.control_flags & MASK,
+                captured_flags,
+                pad_yaw_millirad_per_sec: milli(input.pad_yaw),
+                joystick_yaw_millirad_per_sec: milli(input.joystick_yaw),
+                joystick_pitch_millirad_per_sec: milli(input.joystick_pitch),
+                focused: self.in_front(),
+                seated: self.world.agent.is_sitting(),
+                mouselook: self.camera.mouselook(),
+                autopilot: self.autopilot.is_some(),
+                mcp_held: false,
+            });
+        }
+        self.net.set_controls(controls);
+    }
+}

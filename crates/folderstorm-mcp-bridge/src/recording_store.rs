@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::recording::{Config, Marker, Sample, VERSION};
+use crate::recording::{Config, ControlEvent, Marker, Sample, VERSION};
 
 pub const QUEUE_CAPACITY: usize = 64;
 pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
@@ -35,6 +35,7 @@ pub enum JournalEvent {
     Configuration { revision: u64, elapsed_us: u64, config: Config },
     Sample { sample: Sample },
     Marker { marker: Marker },
+    Control { event: ControlEvent },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,8 @@ pub struct WriterStatus {
     pub samples_written: u64,
     #[serde(default)]
     pub markers_written: u64,
+    #[serde(default)]
+    pub control_events_written: u64,
     pub samples_by_track: BTreeMap<String, u64>,
     pub bytes_written: u64,
     pub queue_depth: usize,
@@ -247,6 +250,7 @@ fn write_journal(
             JournalEvent::Start { .. } => (None, 0, None, false),
             JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
             JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
+            JournalEvent::Control { event } => (None, event.elapsed_us, None, false),
             JournalEvent::Sample { sample } => (
                 Some(sample.timing.sequence),
                 sample.timing.elapsed_us,
@@ -278,6 +282,7 @@ fn write_journal(
             state.total_enqueue_to_index_us = state.total_enqueue_to_index_us.saturating_add(latency);
             state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
             state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
+            state.control_events_written += u64::from(matches!(event, JournalEvent::Control { .. }));
             state.samples_written += u64::from(sequence.is_some());
             if let Some(track) = entry.track_id {
                 *state.samples_by_track.entry(track).or_default() += 1;
@@ -553,6 +558,7 @@ mod tests {
                 }],
                 duration_ms: 1000,
                 start_delay_ms: 0,
+                capture_controls: false,
             },
         }
     }
@@ -597,6 +603,20 @@ mod tests {
             }),
             Enqueue::Queued
         );
+        assert_eq!(
+            a.enqueue(JournalEvent::Control {
+                event: ControlEvent {
+                    sequence: 1,
+                    elapsed_us: 2000,
+                    state: crate::recording::ControlState {
+                        focused: true,
+                        prepared_flags: 1,
+                        ..Default::default()
+                    }
+                }
+            }),
+            Enqueue::Queued
+        );
         a.finish(Terminal {
             end_us: 3000,
             reason: "manual".into(),
@@ -609,6 +629,7 @@ mod tests {
         assert!(a.status().finalized && a.status().error.is_none());
         assert_eq!(a.status().samples_written, 2);
         assert_eq!(a.status().markers_written, 1);
+        assert_eq!(a.status().control_events_written, 1);
         let status = a.status();
         assert!((1..=QUEUE_CAPACITY).contains(&status.peak_queue_depth));
         assert!(status.total_enqueue_to_index_us >= status.peak_enqueue_to_index_us);

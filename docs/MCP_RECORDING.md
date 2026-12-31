@@ -206,3 +206,33 @@ and repeated run timings. Repeat with more tracks and compare achieved
 rates, missed intervals, work duration, queue peaks and frame timing.
 Camera/encoder overhead, GPU-specific timing, process memory and adaptive
 image degradation remain future work in #59/#65.
+
+## Opt-in local control events (recording capability v4)
+
+Set `config.capture_controls=true` when creating a recording. Cypher records
+changes to its semantic local movement request and the movement/control
+flags prepared for AgentUpdate, plus outright script-grabbed flags, pad and
+joystick angular rates in milliradians/second, effective focus, seated and
+mouselook state, autopilot and MCP-held input. Raw keyboard/pointer events,
+typing, chat text or identity are not recorded. The recorded flag mask
+excludes away/animation-finish status; the input is an observed local
+movement state, not an individual physical key or an assertion that an
+AgentUpdate was transmitted or a script executed.
+
+Digital changes are eligible for immediate capture. Analog-only changes
+are coalesced within 50 milliseconds, while unchanged input is periodically
+reported after one second when the viewer continues to prepare controls.
+Each session retains at most 8,192 accepted control events; status exposes
+coalesced analog observations, capacity drops, queue drops and committed
+event counts.
+
+Retrieve controls through the existing `recording_events` call with
+`kind:"controls"`, optional inclusive time window and its own sequence
+cursor. The default kind is markers, as before. Tag and severity filters
+apply only to markers. Control events align to the same local monotonic
+recording clock as object samples without modifying world objects or
+running a helper script.
+
+Actual packet transmission, per-script execution reports, script source
+clock alignment and native trace-off versus trace-on benchmarks remain
+open in #60.

@@ -61,7 +61,7 @@ fn create_schema() -> Value {
             "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
             "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence()
         },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
-        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0}
+        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."}
     },"required":["tracks","duration_ms"],"additionalProperties":false}
 },"required":["viewer_session","client_request_id","config"],"additionalProperties":false})
 }
@@ -106,6 +106,7 @@ fn events_schema() -> Value {
         "after_sequence":{"type":"integer","minimum":0},
         "tag":{"type":"string","minLength":1,"maxLength":32},
         "severity":{"type":"string","enum":["info","warning","error"]},
+        "kind":{"type":"string","enum":["markers","controls"],"default":"markers"},
         "limit":{"type":"integer","minimum":1,"maximum":64,"default":32}
     }})
 }
@@ -118,7 +119,7 @@ pub const TOOLS: &[ToolSpec] = &[
     ),
     spec(
         EVENTS,
-        "List timestamped local markers for a current-session recording, with bounds, tag, severity and a sequence cursor. Accepted and committed annotations are distinguished.",
+        "List timestamped local markers or opt-in semantic control events for a current-session recording, with bounds and a sequence cursor. Tag and severity apply to markers. Accepted and committed events are distinguished.",
         events_schema,
     ),
     ToolSpec {

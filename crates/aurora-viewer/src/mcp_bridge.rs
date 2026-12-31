@@ -486,6 +486,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
                 }
             }
             rt.desk.close();
+            RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.close();
             return Vec::new();
         }
@@ -942,6 +943,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
             rt.desk.tick_uploads(cx.get_or_insert_with(context), now);
         }
         rt.desk.tick_reads(view.world, now);
+        RECORD_CONTROL_INTEREST.store(rt.desk.recording_controls_enabled(), std::sync::atomic::Ordering::Relaxed);
         // Folderstorm: the gesture and pose tools' waits, playback and session
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);
@@ -983,6 +985,18 @@ pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
     with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
 }
 
+static RECORD_CONTROL_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn recording_controls_enabled() -> bool {
+    RECORD_CONTROL_INTEREST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn record_control_state(state: folderstorm_mcp_bridge::recording::ControlState) {
+    if recording_controls_enabled() {
+        with(|rt| rt.desk.record_control_state(state, Instant::now()));
+    }
+}
+
 /// The viewport highlights accepted calls, including their asynchronous
 /// continuation after an early MCP response. Idle health probes do not count.
 pub fn automation_active() -> bool {
@@ -996,6 +1010,7 @@ pub fn cancel_activity() {
         let had_active = rt.running.as_ref().is_some_and(|running| running.bridge.cancel_automation());
         if had_active || rt.desk.automation_in_progress() {
             rt.desk.cancel_activity();
+            RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.cancel_activity();
         }
     });
@@ -1342,6 +1357,7 @@ pub fn observe(event: &aurora_net::NetEvent) {
 pub fn shutdown() {
     with(|rt| {
         rt.desk.close();
+        RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
         rt.studio = studio::Studio::default();
         rt.running = None;
     });

@@ -19,6 +19,43 @@ pub const MAX_AGGREGATE_HZ: u64 = 80;
 pub const KEYFRAME_INTERVAL: u64 = 30;
 pub const MAX_MARKERS: usize = 256;
 pub const MAX_MARKER_TEXT: usize = 512;
+pub const MAX_CONTROL_EVENTS: usize = 8192;
+
+/// Semantic local movement and the control flags prepared for AgentUpdate.
+/// No raw keyboard events, text fields, chat or avatar identities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlState {
+    pub requested_flags: u32,
+    pub prepared_flags: u32,
+    pub captured_flags: u32,
+    pub pad_yaw_millirad_per_sec: i32,
+    pub joystick_yaw_millirad_per_sec: i32,
+    pub joystick_pitch_millirad_per_sec: i32,
+    pub focused: bool,
+    pub seated: bool,
+    pub mouselook: bool,
+    pub autopilot: bool,
+    pub mcp_held: bool,
+}
+
+impl ControlState {
+    pub fn digital_changed(self, other: Self) -> bool {
+        let without_analog = |state: Self| Self {
+            pad_yaw_millirad_per_sec: 0,
+            joystick_yaw_millirad_per_sec: 0,
+            joystick_pitch_millirad_per_sec: 0,
+            ..state
+        };
+        without_analog(self) != without_analog(other)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlEvent {
+    pub sequence: u64,
+    pub elapsed_us: u64,
+    pub state: ControlState,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +129,8 @@ pub struct Config {
     pub duration_ms: u64,
     #[serde(default)]
     pub start_delay_ms: u64,
+    #[serde(default)]
+    pub capture_controls: bool,
 }
 
 impl Config {
@@ -521,6 +560,7 @@ mod tests {
             tracks: vec![track("a", Cadence::Hz { hz: 10 }), track("b", Cadence::Hz { hz: 2 })],
             duration_ms: 30_000,
             start_delay_ms: 500,
+            capture_controls: false,
         })
         .expect("config");
         recorder.start(1_000_000).expect("start");
@@ -545,6 +585,7 @@ mod tests {
             tracks: vec![track("a", Cadence::Hz { hz: 10 })],
             duration_ms: 3000,
             start_delay_ms: 0,
+            capture_controls: false,
         })
         .expect("config");
         delayed.start(0).expect("start");
@@ -558,6 +599,7 @@ mod tests {
             tracks: vec![track("a", Cadence::Hz { hz: 20 }), track("b", Cadence::Hz { hz: 20 })],
             duration_ms: 2000,
             start_delay_ms: 0,
+            capture_controls: false,
         })
         .expect("config");
         recorder.start(0).expect("start");
@@ -601,7 +643,8 @@ mod tests {
             Timeline::new(Config {
                 tracks,
                 duration_ms: 1000,
-                start_delay_ms: 0
+                start_delay_ms: 0,
+                capture_controls: false,
             })
             .is_err()
         );
@@ -611,7 +654,8 @@ mod tests {
             Timeline::new(Config {
                 tracks: vec![face],
                 duration_ms: 1000,
-                start_delay_ms: 0
+                start_delay_ms: 0,
+                capture_controls: false,
             })
             .is_err()
         );

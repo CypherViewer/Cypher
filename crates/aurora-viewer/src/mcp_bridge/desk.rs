@@ -1160,6 +1160,17 @@ impl Desk {
         self.end_activity(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation"));
     }
 
+    pub fn recording_controls_enabled(&self) -> bool {
+        self.permissions.check(Class::Read).is_ok() && self.recordings.controls_enabled()
+    }
+
+    pub fn record_control_state(&mut self, mut state: folderstorm_mcp_bridge::recording::ControlState, now: Instant) {
+        if self.recording_controls_enabled() {
+            state.mcp_held = self.held_input.active(now);
+            self.recordings.observe_controls(state, now);
+        }
+    }
+
     pub fn automation_in_progress(&self) -> bool {
         self.nav.automation_in_progress()
             || self.testing.automation_in_progress()

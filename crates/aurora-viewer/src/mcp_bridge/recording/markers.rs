@@ -17,6 +17,14 @@ struct MarkArgs {
     severity: Severity,
     exclusion_reason: Option<String>,
 }
+#[derive(Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum EventKind {
+    #[default]
+    Markers,
+    Controls,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EventArgs {
@@ -29,6 +37,8 @@ struct EventArgs {
     after_sequence: u64,
     tag: Option<String>,
     severity: Option<Severity>,
+    #[serde(default)]
+    kind: EventKind,
     #[serde(default = "default_limit")]
     limit: usize,
 }
@@ -139,6 +149,21 @@ impl Recordings {
             .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
         if run.deletion.is_some() {
             return Err(err(ErrorCode::Busy, "recording is being deleted"));
+        }
+        if request.kind == EventKind::Controls {
+            if request.tag.is_some() || request.severity.is_some() {
+                return Err(invalid("tag and severity filters only apply to markers"));
+            }
+            let mut page = run.controls.page(
+                request.start_us,
+                end_us,
+                request.after_sequence,
+                request.limit,
+                run.writer.status().control_events_written,
+            );
+            page["recording_id"] = json!(request.recording_id);
+            page["capture_enabled"] = json!(run.timeline.config.capture_controls);
+            return Ok(page);
         }
         let mut matches = run.markers.iter().map(|saved| &saved.marker).filter(|marker| {
             marker.sequence > request.after_sequence

@@ -1741,7 +1741,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let config = json!({"tracks":[
         {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.full_update_serial","object.parent_id"],"cadence":{"mode":"hz","hz":2}},
         {"track_id":"slow","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":1}}
-    ],"duration_ms":30000});
+    ],"duration_ms":30000,"capture_controls":true});
     let create_args = json!({"viewer_session":session,"client_request_id":"test-recording","config":config});
     let (create, answer) = call(recording::CREATE, create_args.clone());
     desk.take(create, &view, now);
@@ -1760,6 +1760,50 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(code(answered(&answer)), ErrorCode::Busy);
     for step in 0..300 {
         let instant = now + Duration::from_millis(step * 100);
+        if step == 10 {
+            use aurora_net::control;
+            use folderstorm_mcp_bridge::recording::ControlState;
+            let throttle_brake = ControlState {
+                requested_flags: control::AT_POS | control::STOP,
+                prepared_flags: control::AT_POS | control::STOP,
+                captured_flags: control::AT_POS,
+                focused: true,
+                seated: true,
+                ..ControlState::default()
+            };
+            assert!(desk.recording_controls_enabled());
+            desk.record_control_state(throttle_brake, instant);
+            desk.record_control_state(
+                ControlState {
+                    pad_yaw_millirad_per_sec: 5,
+                    ..throttle_brake
+                },
+                instant + Duration::from_millis(10),
+            );
+        }
+        if step == 12 {
+            use aurora_net::control;
+            desk.record_control_state(
+                folderstorm_mcp_bridge::recording::ControlState {
+                    requested_flags: control::TURN_RIGHT,
+                    prepared_flags: control::YAW_NEG,
+                    focused: true,
+                    seated: true,
+                    ..Default::default()
+                },
+                instant,
+            );
+        }
+        if step == 13 {
+            desk.record_control_state(
+                folderstorm_mcp_bridge::recording::ControlState {
+                    focused: false,
+                    seated: true,
+                    ..Default::default()
+                },
+                instant,
+            );
+        }
         if step == 80 {
             let marker_args = json!({"viewer_session":session,"recording_id":recording_id,
                 "client_request_id":"impact-1","elapsed_us":7_500_000,"text":"External impact",
@@ -1821,6 +1865,37 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(last["tracks"]["slow"]["due"], 49);
     assert_eq!(last["storage"]["finalized"], true);
     assert_eq!(last["storage"]["markers_written"], 2);
+    assert_eq!(last["storage"]["control_events_written"], 3);
+    assert_eq!(last["controls"]["accepted_events"], 3);
+    assert_eq!(last["controls"]["coalesced_analog_observations"], 1);
+    let (controls, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":recording_id,
+        "kind":"controls","start_us":1_000_000,"end_us":2_000_000,"limit":2}),
+    );
+    desk.take(controls, &view, end);
+    let controls = answered(&answer).expect("committed controls");
+    assert_eq!(controls["kind"], "controls");
+    assert_eq!(
+        controls["events"][0]["control"]["state"]["requested_flags"],
+        aurora_net::control::AT_POS | aurora_net::control::STOP
+    );
+    assert_eq!(
+        controls["events"][1]["control"]["state"]["prepared_flags"],
+        aurora_net::control::YAW_NEG
+    );
+    assert_eq!(controls["events"][0]["committed"], true);
+    let (release, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":recording_id,
+        "kind":"controls","after_sequence":controls["next_after_sequence"]}),
+    );
+    desk.take(release, &view, end);
+    let release = answered(&answer).expect("focus release");
+    assert_eq!(release["events"][0]["control"]["state"]["focused"], false);
+    assert_eq!(release["events"][0]["control"]["state"]["requested_flags"], 0);
+    assert!(release["events"][0]["control"]["state"].get("text").is_none());
+
     assert!(last["sampling_work"]["due_frames"].as_u64().expect("measured frames") > 0);
     assert!(last["tracks"]["fast"]["sampling_attempts"].as_u64().expect("attempts") > 0);
     assert!(
@@ -2166,6 +2241,8 @@ fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing
     desk.take(start, &view, now);
     assert_eq!(answered(&answer).expect("start")["phase"], "running");
     assert!(desk.automation_in_progress());
+    assert!(!desk.recording_controls_enabled());
+    desk.record_control_state(folderstorm_mcp_bridge::recording::ControlState::default(), now);
     desk.tick_reads(&world, now);
     std::thread::sleep(Duration::from_millis(60));
     desk.tick_reads(&world, Instant::now());
@@ -2185,6 +2262,7 @@ fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing
     assert_eq!(status["phase"], "stopped");
     assert_eq!(status["stop_reason"], "user_cancelled");
     assert_eq!(status["storage"]["finalized"], true);
+    assert_eq!(status["storage"]["control_events_written"], 0);
     assert!(status["storage"]["samples_written"].as_u64().expect("sample count") > 0);
 
     let (query, answer) = call(

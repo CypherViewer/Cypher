@@ -1,0 +1,91 @@
+//! Opt-in trace of semantic movement and prepared local AgentUpdate flags.
+use super::*;
+use folderstorm_mcp_bridge::recording::{ControlEvent, ControlState};
+
+const ANALOG_INTERVAL_US: u64 = 50_000;
+const HEARTBEAT_US: u64 = 1_000_000;
+
+#[derive(Default)]
+pub(super) struct Trace {
+    events: Vec<ControlEvent>,
+    queue_drops: u64,
+    capacity_drops: u64,
+    coalesced_analog_observations: u64,
+}
+
+impl Trace {
+    pub(super) fn status(&self) -> Value {
+        json!({"accepted_events":self.events.len(),"queue_drops":self.queue_drops,
+            "capacity_drops":self.capacity_drops,"coalesced_analog_observations":self.coalesced_analog_observations})
+    }
+
+    fn observe(&mut self, state: ControlState, elapsed_us: u64, writer: &Writer) {
+        if let Some(previous) = self.events.last() {
+            let interval = elapsed_us.saturating_sub(previous.elapsed_us);
+            if state == previous.state && interval < HEARTBEAT_US {
+                return;
+            }
+            if !state.digital_changed(previous.state) && interval < ANALOG_INTERVAL_US {
+                self.coalesced_analog_observations = self.coalesced_analog_observations.saturating_add(1);
+                return;
+            }
+        }
+        if self.events.len() >= recording::MAX_CONTROL_EVENTS {
+            self.capacity_drops = self.capacity_drops.saturating_add(1);
+            return;
+        }
+        let event = ControlEvent {
+            sequence: self.events.len() as u64 + 1,
+            elapsed_us,
+            state,
+        };
+        if writer.enqueue(JournalEvent::Control { event: event.clone() }) == Enqueue::Queued {
+            self.events.push(event);
+        } else {
+            self.queue_drops = self.queue_drops.saturating_add(1);
+        }
+    }
+
+    pub(super) fn page(&self, start: u64, end: u64, after: u64, limit: usize, committed: u64) -> Value {
+        let mut matches = self
+            .events
+            .iter()
+            .filter(|event| event.sequence > after && (start..=end).contains(&event.elapsed_us));
+        let mut last = None;
+        let events: Vec<_> = matches
+            .by_ref()
+            .take(limit)
+            .map(|event| {
+                last = Some(event.sequence);
+                json!({"control":event,"committed":event.sequence <= committed})
+            })
+            .collect();
+        let truncated = matches.next().is_some();
+        json!({"kind":"controls","events":events,"truncated":truncated,
+            "next_after_sequence":if truncated {last} else {None},"last_sequence":last})
+    }
+}
+
+impl Recordings {
+    pub(crate) fn controls_enabled(&self) -> bool {
+        self.runs
+            .values()
+            .any(|run| run.timeline.config.capture_controls && run.timeline.phase == Phase::Running)
+    }
+
+    pub(crate) fn observe_controls(&mut self, state: ControlState, now: Instant) {
+        let Some(clock) = &self.clock else { return };
+        let elapsed = clock.elapsed(now);
+        for run in self.runs.values_mut() {
+            if run.timeline.config.capture_controls
+                && run.timeline.phase == Phase::Running
+                && let Some(start) = run.timeline.started_us
+            {
+                let relative = elapsed.saturating_sub(start);
+                if relative <= run.timeline.config.duration_ms * 1000 {
+                    run.controls.observe(state, relative, &run.writer);
+                }
+            }
+        }
+    }
+}

@@ -10825,7 +10825,7 @@ impl App {
             }
             let mut controls = *self.net.controls.lock();
             controls.control_flags |= control::FLY;
-            self.net.set_controls(controls);
+            self.set_recorded_controls(controls);
             log::info!(
                 "friend join: flight enabled after local arrival at {:.1?}",
                 self.world.agent.position
@@ -13944,7 +13944,7 @@ impl App {
             if late_camera_frame.is_some() && poser_auto_moves && self.camera.needs_animated_eyes(&self.world.agent, &camera_settings) {
                 late_controls = Some(c);
             } else {
-                self.net.set_controls(c);
+                self.set_recorded_controls(c);
             }
         }
         self.update_voice();
@@ -14544,7 +14544,7 @@ impl App {
                     // AgentUpdate must describe the displayed eye and aim,
                     // keeping the movement, script and RLVa flags prepared above.
                     let current = self.studio_agent_controls();
-                    self.net.set_controls(aurora_net::AgentControls {
+                    self.set_recorded_controls(aurora_net::AgentControls {
                         control_flags: (controls.control_flags & !control::MOUSELOOK) | (current.control_flags & control::MOUSELOOK),
                         state: controls.state,
                         flags: controls.flags,
