@@ -81,6 +81,9 @@ pub const PREFERENCES: &str = "preferences";
 /// tools, `inventory_snapshot_upload` and the `upload` class.
 pub const UPLOADS: &str = "uploads";
 pub const RECORDING: &str = "recording";
+pub const RECORDING_ARCHIVE: &str = "recording_archive";
+pub const RECORDING_ARCHIVE_CAMERA: &str = "recording_archive_camera";
+pub const RECORDING_TRIGGERS: &str = "recording_triggers";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -100,6 +103,9 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (RECORDING, 7),
+    (RECORDING_ARCHIVE, 1),
+    (RECORDING_ARCHIVE_CAMERA, 1),
+    (RECORDING_TRIGGERS, 1),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -247,6 +253,15 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
                 "Update the viewer for grouped link and unlink operations",
             ));
         }
+    }
+    if spec.name == crate::protocol::recording::EXPORT
+        && arguments.get("include_camera").is_some()
+        && !viewer.contains_key(RECORDING_ARCHIVE_CAMERA)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for portable camera archives",
+        ));
     }
     if spec.name == crate::protocol::recording::CREATE
         && arguments["config"].get("camera").is_some_and(|v| !v.is_null())
@@ -492,6 +507,9 @@ mod tests {
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
                 RECORDING,
+                RECORDING_ARCHIVE,
+                RECORDING_ARCHIVE_CAMERA,
+                RECORDING_TRIGGERS,
                 BUILDING,
                 GESTURES,
                 POSING,

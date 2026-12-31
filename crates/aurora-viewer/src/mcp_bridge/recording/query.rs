@@ -25,6 +25,16 @@ struct QueryArgs {
     limit: usize,
     fields: Option<Vec<String>>,
     format: Option<super::export::Format>,
+    include_camera: Option<CameraExport>,
+    #[serde(default)]
+    camera_after_sequence: u64,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CameraExport {
+    Metadata,
+    Images,
 }
 
 fn default_limit() -> usize {
@@ -35,6 +45,7 @@ pub(super) struct QueryWait {
     pub(super) recording_ids: Vec<String>,
     pub(super) call: Option<Pending>,
     pub(super) tracks: Vec<TrackConfig>,
+    pub(super) camera: Option<recording::CameraMode>,
     pub(super) receiver: mpsc::Receiver<io::Result<Value>>,
     pub(super) deadline: Instant,
 }
@@ -149,8 +160,8 @@ fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: b
 }
 
 impl Recordings {
-    pub(crate) fn start_query(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
-        match self.prepare_query(&call.arguments, call.tool == tool::EXPORT, objects, cx, now) {
+    pub(crate) fn start_query(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant, allow_camera: bool) {
+        match self.prepare_query(&call.arguments, call.tool == tool::EXPORT, objects, cx, now, allow_camera) {
             Ok(mut query) => {
                 query.call = Some(call);
                 self.query = Some(query);
@@ -159,11 +170,28 @@ impl Recordings {
         }
     }
 
-    fn prepare_query(&self, args: &Value, exporting: bool, objects: &mut Objects, cx: &Ctx, now: Instant) -> Result<QueryWait, ToolError> {
+    fn prepare_query(
+        &self,
+        args: &Value,
+        exporting: bool,
+        objects: &mut Objects,
+        cx: &Ctx,
+        now: Instant,
+        allow_camera: bool,
+    ) -> Result<QueryWait, ToolError> {
         let request: QueryArgs = decode(args)?;
         session(cx, &request.viewer_session)?;
         if exporting != request.format.is_some() {
             return Err(invalid("choose an export format only for recording_export"));
+        }
+        if request.include_camera.is_some() && (!matches!(request.format, Some(super::export::Format::Archive)) || !allow_camera) {
+            return Err(err(
+                ErrorCode::PermissionDenied,
+                "camera export requires archive format and Camera Allow",
+            ));
+        }
+        if request.camera_after_sequence != 0 && request.include_camera.is_none() {
+            return Err(invalid("camera cursor requires camera export"));
         }
         if self.query.is_some() {
             return Err(err(ErrorCode::Busy, "only one recording query can run per viewer session"));
@@ -212,8 +240,29 @@ impl Recordings {
         let worker_track = track.clone();
         let format = request.format;
         let committed_markers = run.writer.status().markers_written;
-        let context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
+        let mut context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
             "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() }));
+        let camera = if let Some(mode) = request.include_camera {
+            let camera = run
+                .timeline
+                .config
+                .camera
+                .as_ref()
+                .ok_or_else(|| err(ErrorCode::NotFound, "recording has no camera track"))?;
+            super::camera_track::target_access(objects, world, &camera.view, now)?;
+            if let Some(context) = &mut context {
+                context["camera"] = run.camera.portable_page(
+                    request.start_us,
+                    request.end_us,
+                    request.camera_after_sequence,
+                    matches!(mode, CameraExport::Images),
+                    run.writer.status().camera_frames_written,
+                );
+            }
+            Some(camera.view.clone())
+        } else {
+            None
+        };
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("cypher-recording-query".into())
@@ -229,12 +278,13 @@ impl Recordings {
             recording_ids: vec![recording_id],
             call: None,
             tracks: vec![track],
+            camera,
             receiver,
             deadline: now + WAIT,
         })
     }
 
-    pub(super) fn poll_query(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
+    pub(super) fn poll_query(&mut self, objects: &mut Objects, world: &World, allow_read: bool, allow_camera: bool, now: Instant) {
         let Some(mut query) = self.query.take() else { return };
         if (!allow_read || now >= query.deadline)
             && let Some(call) = query.call.take()
@@ -249,10 +299,15 @@ impl Recordings {
         match query.receiver.try_recv() {
             Ok(result) => {
                 if let Some(call) = query.call.take() {
-                    let result = query
-                        .tracks
-                        .iter()
-                        .try_for_each(|track| authorize(objects, world, track, now))
+                    let camera_access = query.camera.as_ref().map_or(Ok(()), |mode| {
+                        if allow_camera {
+                            super::camera_track::target_access(objects, world, mode, now)
+                        } else {
+                            Err(err(ErrorCode::PermissionDenied, "camera access revoked during export"))
+                        }
+                    });
+                    let result = camera_access
+                        .and_then(|()| query.tracks.iter().try_for_each(|track| authorize(objects, world, track, now)))
                         .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
                     call.answer(result);
                 }

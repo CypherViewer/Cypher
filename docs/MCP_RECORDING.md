@@ -296,3 +296,47 @@ readback and encoding completion times and target full-update serial. It does no
 claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
 metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth,
 object IDs pass or arbitrary images are captured.
+
+
+### Reopen a portable page
+
+In a clean isolated viewer session, call `recording_archive` with `action: open`,
+the exact archive JSON `payload` returned by `recording_export`, its `sha256`,
+and the new `viewer_session`. The viewer validates size, digest, schema,
+monotonic sample sequence, elapsed time, anonymous marker timing, face selectors
+and the typed privacy-filtered observation values. The response contains an
+in-memory `archive_id` and the validated historical page; `get` retrieves it and
+`close` releases it. The page contains no link to live object or asset identities.
+The importer accepts at most four open pages, 16 observations per page and a
+512 KiB payload. No filesystem path or network resource is opened.
+
+
+### Triggered capture windows
+
+`recording_triggers` arms up to eight rules on a created or running recording.
+Each has up to four predicates selecting a recorded track, exact field and optional
+face. Conditions are numeric `above`/`below` with hysteresis, numeric `change`,
+and `missing`; combine with `all` or `any`. Specify `debounce_us`, `cooldown_us`,
+`max_age_us`, `pre_us` and `post_us` explicitly. Pre/post and freshness are limited
+to 60 seconds. Status returns the original elapsed-time window, available history
+boundary, post-window elapsed coverage and marker queue status. Trigger markers are
+committed to the normal journal. Query each relevant track for the returned interval,
+retaining gaps and actual marker/sample commit status. Overlapping windows reference
+the same bounded recording and do not duplicate observations. The frame-side ring
+holds up to 5,000 queued sample references; original values remain in the existing
+bounded journal. `disarm` disables new triggers without erasing committed evidence.
+
+
+### Portable camera pages
+
+An archive export may explicitly include `include_camera: metadata` or
+`include_camera: images`, with current Camera Allow and Read access. The
+viewer rechecks camera target authorization before delivery. Up to four
+committed frames are included from the requested elapsed window, stripped
+of target and region identities. The original frame sequence, request,
+readback and completion times, anonymous pose, dimensions and explicit
+availability are preserved. `camera_after_sequence` independently pages
+camera frames. Encoded images are limited to 256 KiB per page and the total
+archive to 512 KiB; `has_image` remains true if the image itself does not fit.
+Reopening validates dimensions, JPEG bytes and frame ordering locally. No
+current scene or live object is bound to imported camera data.

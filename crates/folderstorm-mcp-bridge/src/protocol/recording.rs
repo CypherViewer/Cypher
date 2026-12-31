@@ -15,9 +15,11 @@ pub const LIST: &str = "recording_list";
 pub const DELETE: &str = "recording_delete";
 pub const QUERY: &str = "recording_query";
 pub const COMPARE: &str = "recording_compare";
+pub const ARCHIVE: &str = "recording_archive";
 pub const EXPORT: &str = "recording_export";
 pub const CAMERA_FRAMES: &str = "recording_camera_frames";
 pub const REPLAY: &str = "recording_replay";
+pub const TRIGGERS: &str = "recording_triggers";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -112,6 +114,8 @@ fn query_schema() -> Value {
 fn export_schema() -> Value {
     let mut schema = query_schema();
     schema["properties"]["format"] = json!({"enum":["archive","jsonl","csv"]});
+    schema["properties"]["include_camera"] = json!({"enum":["metadata","images"]});
+    schema["properties"]["camera_after_sequence"] = json!({"type":"integer","minimum":0});
     schema["required"] = json!([
         "viewer_session",
         "recording_id",
@@ -182,6 +186,14 @@ pub const TOOLS: &[ToolSpec] = &[
         camera_frames_schema,
     ),
     ToolSpec {
+        group: binding::RECORDING_ARCHIVE,
+        ..spec(
+            ARCHIVE,
+            "Open a portable bounded recording archive page using its exact JSON payload and SHA-256, retrieve the validated historical data, or close the local in-memory archive. No disk path or simulator objects are accessed.",
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{"viewer_session":session(),"action":{"enum":["open","get","close"]},"payload":{"type":"string","maxLength":524288},"sha256":{"type":"string","minLength":64,"maxLength":64},"archive_id":{"type":"string"}}}),
+        )
+    },
+    ToolSpec {
         wait: Duration::from_secs(30),
         ..spec(
             EXPORT,
@@ -195,6 +207,14 @@ pub const TOOLS: &[ToolSpec] = &[
             COMPARE,
             "Compare one recorded scalar field in two finalized current-session tracks, aligned by elapsed time, a committed marker or control event. Returns nearest observed sample references, provenance, deltas, coverage and tolerance results. Both tracks require current retrieval permission.",
             compare_schema,
+        )
+    },
+    ToolSpec {
+        group: binding::RECORDING_TRIGGERS,
+        ..spec(
+            TRIGGERS,
+            "Arm, disarm or inspect bounded compound predicates on recorded fields. Query the returned original journal time windows, including available pre/post history and gaps.",
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
         )
     },
     spec(

@@ -1755,6 +1755,12 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let (start, answer) = call(recording::START, args.clone());
     desk.take(start, &view, now);
     assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    let (arm, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":recording_id,"action":"arm","rules":[{"id":"speed","predicates":[{"track_id":"fast","field":"motion.speed","condition":{"kind":"above","threshold":4.0,"hysteresis":0.5}}],"combine":"all","debounce_us":100000,"cooldown_us":1000000,"max_age_us":1000000,"pre_us":1000000,"post_us":1000000}]}),
+    );
+    desk.take(arm, &view, now);
+    assert_eq!(answered(&answer).expect("trigger armed")["armed"], true);
     let (early_delete, answer) = call(recording::DELETE, args.clone());
     desk.take(early_delete, &view, now);
     assert_eq!(code(answered(&answer)), ErrorCode::Busy);
@@ -1829,7 +1835,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
                 "client_request_id":"baseline-1","text":"Baseline recovery","tags":["baseline"]}),
             );
             desk.take(mark, &view, instant);
-            assert_eq!(answered(&answer).expect("current marker")["marker"]["sequence"], 2);
+            assert_eq!(answered(&answer).expect("current marker")["marker"]["sequence"], 3);
         }
         if step == 100 {
             let (update, answer) = call(
@@ -1864,7 +1870,16 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
 
     assert_eq!(last["tracks"]["slow"]["due"], 49);
     assert_eq!(last["storage"]["finalized"], true);
-    assert_eq!(last["storage"]["markers_written"], 2);
+    assert_eq!(last["storage"]["markers_written"], 3);
+    let (trigger_status, answer) = call(
+        recording::TRIGGERS,
+        json!({"viewer_session":session,"recording_id":recording_id,"action":"status"}),
+    );
+    desk.take(trigger_status, &view, end);
+    let trigger_status = answered(&answer).expect("trigger status");
+    assert_eq!(trigger_status["windows"].as_array().expect("windows").len(), 1);
+    assert_eq!(trigger_status["windows"][0]["post_complete"], true);
+    assert_eq!(trigger_status["windows"][0]["marker_queued"], true);
     assert_eq!(last["storage"]["control_events_written"], 3);
     assert_eq!(last["controls"]["accepted_events"], 3);
     assert_eq!(last["controls"]["coalesced_analog_observations"], 1);
@@ -1985,7 +2000,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(next["storage_finalized_at_request"], true);
 
     let compare_args = json!({"viewer_session":session,"field":"motion.speed",
-        "baseline":{"recording_id":recording_id,"track_id":"fast","anchor":{"kind":"marker","sequence":1}},
+        "baseline":{"recording_id":recording_id,"track_id":"fast","anchor":{"kind":"marker","sequence":2}},
         "candidate":{"recording_id":recording_id,"track_id":"fast","anchor":{"kind":"control","sequence":1}},
         "start_offset_us":0,"step_us":500000,"points":3,"max_distance_us":100000,"tolerance":0.0,"minimum_coverage":1.0});
     let (comparison, answer) = call(recording::COMPARE, compare_args);
@@ -2033,6 +2048,28 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(reopened["manifest"]["context"]["markers"][0]["elapsed_us"], 7_500_000);
     assert_eq!(reopened["samples"][0]["fields"]["motion.speed"]["value"], 5.0);
     assert!(reopened["samples"][0].get("snapshot").is_none());
+    let mut clean_desk = desk_with(allow_all());
+    let clean_session = format!("vs-{}", Uuid::new_v4().simple());
+    clean_desk.set_login(1, Some(clean_session.clone()));
+    let mut clean_view = ctx(&world);
+    clean_view.viewer_session = Some(clean_session.clone());
+    let (import, answer) = call(
+        recording::ARCHIVE,
+        json!({"viewer_session":clean_session,"action":"open","payload":payload,"sha256":expected}),
+    );
+    clean_desk.take(import, &clean_view, end);
+    let imported = answered(&answer).expect("reopened in independent session");
+    assert_eq!(imported["archive"]["samples"], reopened["samples"]);
+    assert_eq!(imported["archive"]["manifest"], reopened["manifest"]);
+    assert_eq!(imported["world_objects_bound"], false);
+    let archive_id = imported["archive_id"].clone();
+    let (close, answer) = call(
+        recording::ARCHIVE,
+        json!({"viewer_session":clean_session,"action":"close","archive_id":archive_id}),
+    );
+    clean_desk.take(close, &clean_view, end);
+    assert_eq!(answered(&answer).expect("archive closed")["closed"], true);
+    clean_desk.close();
 
     let (revoked, answer) = call(recording::QUERY, query_args);
     desk.take(revoked, &view, end);
@@ -2054,7 +2091,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let (open, answer) = call(
         recording::REPLAY,
         json!({"viewer_session":session,"action":"open",
-        "tracks":[{"recording_id":recording_id,"track_id":"fast","marker_sequence":1}],
+        "tracks":[{"recording_id":recording_id,"track_id":"fast","marker_sequence":2}],
         "start_offset_us":0,"duration_us":1_000_000,"max_gap_us":600_000,"stream":"stored"}),
     );
     desk.take(open, &view, end);
