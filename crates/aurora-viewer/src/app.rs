@@ -11315,12 +11315,17 @@ impl App {
         // the viewer's attention handling before accepting or renewing inputs.
         #[cfg(windows)]
         {
-            self.focused && self.gfx.as_ref().is_some_and(|gfx| attention::window_in_front(&gfx.window))
+            self.focused && self.mcp_native_foreground()
         }
         #[cfg(not(windows))]
         {
             self.focused
         }
+    }
+
+    #[cfg(windows)]
+    fn mcp_native_foreground(&self) -> bool {
+        self.gfx.as_ref().is_some_and(|gfx| attention::window_in_front(&gfx.window))
     }
 
     fn mcp_held_input_allowed(&self) -> bool {
@@ -29915,6 +29920,16 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(false) => {
+                // A native MCP drag can receive a stale Winit focus notification
+                // while GetForegroundWindow still names this exact viewer. Do
+                // not discard that lease or native gesture on the stale event.
+                // Actual foreground loss still cancels on each input frame,
+                // including minimization and a secure desktop transition.
+                #[cfg(windows)]
+                if crate::mcp_bridge::held_input_active() && self.mcp_native_foreground() {
+                    log::debug!("MCP input: ignored stale focus-loss notification while viewer is foreground");
+                    return;
+                }
                 if !from_outside {
                     self.own_modifiers = ModifiersState::empty();
                 }
