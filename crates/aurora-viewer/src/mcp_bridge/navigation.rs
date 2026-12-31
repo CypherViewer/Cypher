@@ -579,7 +579,7 @@ impl Reason {
             Reason::Replaced => "the user started another walk or follow, which goes on".into(),
             Reason::Timeout => "its timeout_seconds ran out before it arrived".into(),
             Reason::AssistantStop => "stopped by the assistant".into(),
-            Reason::UserStop => "stopped by the user in Preferences › Privacy › Local assistant".into(),
+            Reason::UserStop => "stopped by the user".into(),
             Reason::PermissionsChanged => "the user no longer allows the assistant to move the avatar".into(),
             Reason::AccessOff => "local assistant access was turned off".into(),
             Reason::LoginChanged => "the viewer's login changed (logout, another login or character)".into(),
@@ -797,6 +797,22 @@ impl Navigator {
         self.end_teleport(Reason::LoginChanged, None, now);
         self.last = None;
         self.last_teleport = None;
+    }
+
+    pub fn automation_in_progress(&self) -> bool {
+        self.moving.is_some() || self.teleport.is_some()
+    }
+
+    /// Cancel only assistant-owned navigation, including asking the native
+    /// teleport flow to cancel a teleport which was already submitted.
+    pub fn cancel_activity(&mut self, now: Instant) {
+        self.end_move(Reason::UserStop, None, now);
+        if let Some(teleport) = &mut self.teleport
+            && !teleport.cancel_requested
+        {
+            teleport.cancel_requested = true;
+            self.acts.push(Act::CancelTeleport);
+        }
     }
 
     /// Access turned off: the move stops (nothing more is sent), a teleport

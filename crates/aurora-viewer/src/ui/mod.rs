@@ -118,6 +118,7 @@ pub mod looks_editor;
 pub mod map_tiles;
 pub mod marketplace;
 pub mod marketplace_listings;
+pub mod mcp_activity;
 pub mod media;
 pub mod media_filter;
 pub mod media_pack;

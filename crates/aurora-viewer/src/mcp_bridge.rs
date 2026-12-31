@@ -536,6 +536,10 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         let mut lifecycle = Vec::new();
         for _ in 0..PER_FRAME {
             let Ok(call) = running.calls.try_recv() else { break };
+            if call.automation_cancelled() {
+                call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+                continue;
+            }
             if matches!(
                 call.tool.as_str(),
                 "viewer_shutdown"
@@ -963,6 +967,24 @@ pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
 /// one is under way).
 pub fn teleport_wait() -> Option<std::time::Duration> {
     with(|rt| rt.desk.teleport_wait(Instant::now()))
+}
+
+/// The viewport highlights accepted calls, including their asynchronous
+/// continuation after an early MCP response. Idle health probes do not count.
+pub fn automation_active() -> bool {
+    with(|rt| rt.running.as_ref().is_some_and(|running| running.bridge.automation_active()) || rt.desk.automation_in_progress())
+}
+
+/// The viewport's Cancel control. Old queued requests are invalidated while
+/// the current listener remains connected; committed grid actions may settle.
+pub fn cancel_activity() {
+    with(|rt| {
+        let had_active = rt.running.as_ref().is_some_and(|running| running.bridge.cancel_automation());
+        if had_active || rt.desk.automation_in_progress() {
+            rt.desk.cancel_activity();
+            rt.studio.cancel_activity();
+        }
+    });
 }
 
 /// Folderstorm: Preferences' Stop: the operation is cancelled if it was not

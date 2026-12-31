@@ -236,3 +236,9 @@ $cypherMcp = Join-Path $env:LOCALAPPDATA 'Programs\Cypher\cypher-mcp.exe'
 - Inventory trash and restore are supported. Permanent inventory deletion, purge and emptying Trash are excluded from MCP. Removing an item's contents from an object can be permanent.
 - The offline demo and local compiler are useful development tools. Simulation does not prove a script works in the grid's runtime. Validate products in-world under the relevant permissions, events and regional conditions.
 - MCP currently focuses on the tools listed above. Features not exposed by a native MCP tool, full headless operation, and viewing another running avatar's live session remain areas for future development.
+
+### MCP activity and cancellation
+
+Accepted automation draws a green perimeter gradient and a top-centre **MCP automation active** banner. Idle connections, viewer status and routine diagnostic polls do not keep the indicator visible. Long-running calls and script tests remain visible, including after an early operation receipt.
+
+Select **Click here to cancel** to cancel the current automation generation. Queued requests from that generation are invalidated before they can reach the viewer. Assistant-owned movement and script runs stop, camera work and other waiting calls are refused, and the viewer attempts the native cancellation of an in-flight teleport. Previously committed grid changes may still settle and their receipts remain available. The MCP listener stays connected; a genuinely new operation can be submitted after cancellation. Manual camera, movement and other ordinary input remain available.

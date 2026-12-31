@@ -22183,3 +22183,10 @@ are outside this hyperlink menu's scope.
 `cargo run -p aurora-viewer -- --session-host --title "Test cypher-host"`.
 Verify both profiles connect, bring each to the front, then quit the desk and
 check the managed processes exit. Clear the demo variables before ordinary use.
+
+
+## MCP activity indicator
+
+For the MCP activity overlay, start an isolated demo with `--mcp-api`, issue an actual MCP request, and inspect the perimeter gradient and top banner during and shortly after the call. Test a queued change and click **Click here to cancel** before it is sent: the old request should return `cancelled` and the next explicitly submitted request should still work. Do not use the developer's ordinary viewer for cancellation tests.
+
+For a Windows PR dry-run, the `cypher-windows-pr-test` GitHub Actions artifact contains the matching viewer and MCP executable with its build commit and PR head recorded in `pr-build.json`. Extract it into the task worktree's scratch area; launch a named demo profile with independent logs and discovery, never install it over the developer's normal viewer. The artifact expires after three days.

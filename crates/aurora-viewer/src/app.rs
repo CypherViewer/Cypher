@@ -16283,6 +16283,9 @@ impl App {
             ui::bar_scale::end_frame(ui.ctx());
             self.ao_preview_unseen();
             self.studio_overlay(ui.ctx());
+            if ui::mcp_activity::show(ui.ctx(), &self.palette, crate::mcp_bridge::automation_active()) {
+                crate::mcp_bridge::cancel_activity();
+            }
             if self.demo {
                 crate::demo::water::sea_panel(ui.ctx(), &self.scene.lists.water_sea);
             }
