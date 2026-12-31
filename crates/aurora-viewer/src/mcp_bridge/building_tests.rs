@@ -775,7 +775,7 @@ fn rezzing_needs_buildable_land_of_the_parcel_and_no_rlv_rez() {
     let world = plaza();
     let mut desk = desk_with(allow_all());
     let mut args = rez(&world, Vec3::X);
-    args["shape"] = json!("torus");
+    args["shape"] = json!("not_a_primitive");
     assert_eq!(code(plan(&mut desk, &world, REZ_PRIMITIVE, args, now)), ErrorCode::InvalidArguments);
     // the client_request_id is required
     let mut args = rez(&world, Vec3::X);
