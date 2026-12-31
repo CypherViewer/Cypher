@@ -1177,7 +1177,7 @@ pub enum Control {
     Face(f32, Option<f32>),
     Mouselook(bool),
     Fire,
-    Held(super::held_input::Request),
+    Held(Vec<super::held_input::Request>),
     Aim(f32, f32),
     Pointer(f32, f32),
     Message(Option<Uuid>, String),
@@ -1306,7 +1306,11 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             }
             Some("held_input") => {
                 known(args, &["action", "keys", "duration_ms"])?;
-                Control::Held(super::held_input::Request::parse(args)?)
+                Control::Held(vec![super::held_input::Request::parse(args)?])
+            }
+            Some("input_sequence") => {
+                known(args, &["action", "steps"])?;
+                Control::Held(super::held_input::parse_sequence(args)?)
             }
             Some("pointer_move") => {
                 known(args, &["action", "x", "y"])?;

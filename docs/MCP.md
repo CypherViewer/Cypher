@@ -259,7 +259,11 @@ automation-owned controls for 100 to 5000 milliseconds. Supply a new
 
 Keys are `forward`, `back`, `turn_left`, `turn_right`, `strafe_left`,
 `strafe_right`, `up`, `down`, `brake` and `mouse_left`. An empty list
-releases the automation controls. Use `navigation_status.held_input` to
+releases the automation controls. For ordered inputs, use `input_sequence` with a
+`steps` array of up to 32 `{ "keys": [...], "duration_ms": ... }` holds (30 s total).
+Empty steps are timed release intervals; missed steps expire rather than being
+replayed after a delayed frame. Cancellation releases the entire sequence.
+Use `navigation_status.held_input` to
 inspect the active lease and remaining milliseconds.
 
 Controls follow the viewer's movement paths, including seated control

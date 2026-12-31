@@ -761,20 +761,21 @@ impl App {
                 }
                 return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
             }
-            Control::Held(request) => {
-                if !request.keys.is_empty()
+            Control::Held(requests) => {
+                let keys = || requests.iter().flat_map(|request| request.keys.iter().copied());
+                if keys().next().is_some()
                     && (!self.mcp_held_input_allowed()
                         || self.autopilot.is_some()
-                        || (request.keys.contains(&mcp_bridge::held_input::Key::Brake) && self.world.agent.is_sitting()))
+                        || (keys().any(|key| key == mcp_bridge::held_input::Key::Brake) && self.world.agent.is_sitting()))
                 {
                     return Err(denied());
                 }
-                if request.keys.contains(&mcp_bridge::held_input::Key::MouseLeft)
+                if keys().any(|key| key == mcp_bridge::held_input::Key::MouseLeft)
                     && (!self.assistant_mouse_available() || !self.mcp_left_button_allowed())
                 {
                     return Err(denied());
                 }
-                mcp_bridge::held_input_set(request);
+                mcp_bridge::held_input_set(requests);
                 return Ok(());
             }
             Control::Pointer(x, y) => {

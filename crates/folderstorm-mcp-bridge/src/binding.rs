@@ -93,7 +93,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 5),     // Folderstorm: navigation (phase 3, part 4)
+    (NAVIGATION, 6),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
@@ -202,6 +202,19 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
+    if spec.name == "navigation_control" {
+        let required = match arguments["action"].as_str() {
+            Some("pointer_move") => 5,
+            Some("input_sequence") => 6,
+            _ => 0,
+        };
+        if required != 0 && viewer.get(NAVIGATION).is_none_or(|version| *version < required) {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Update the viewer for this native input action",
+            ));
+        }
+    }
     if spec.name == "navigation_control"
         && matches!(arguments["action"].as_str(), Some("held_input" | "mouse_delta"))
         && viewer.get(NAVIGATION).is_none_or(|v| *v < 4)
@@ -411,6 +424,20 @@ mod tests {
             assert_eq!(check_arguments(&old, spec, &args).unwrap_err().code, ErrorCode::Unsupported);
             assert!(check_arguments(&capabilities(), spec, &args).is_ok());
         }
+    }
+
+    #[test]
+    fn pointer_and_sequence_require_their_native_navigation_versions() {
+        let mut old = capabilities();
+        let spec = protocol::tool("navigation_control").unwrap();
+        let pointer = serde_json::json!({"action":"pointer_move","x":10,"y":10});
+        let sequence = serde_json::json!({"action":"input_sequence","steps":[{"keys":["forward"],"duration_ms":200}]});
+        old.insert(NAVIGATION.into(), 4);
+        assert_eq!(check_arguments(&old, spec, &pointer).unwrap_err().code, ErrorCode::Unsupported);
+        old.insert(NAVIGATION.into(), 5);
+        assert!(check_arguments(&old, spec, &pointer).is_ok());
+        assert_eq!(check_arguments(&old, spec, &sequence).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &sequence).is_ok());
     }
 
     #[test]
