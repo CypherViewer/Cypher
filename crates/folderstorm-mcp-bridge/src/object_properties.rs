@@ -1095,6 +1095,60 @@ pub const FIELDS: &[FieldSpec] = &[
         "Unsupported until actual simulator mass is available; never substitute density or zero."
     ),
     field!(
+        "environment.wind_velocity",
+        Vec3,
+        "m/s",
+        Calculated,
+        false,
+        None,
+        "Native interpolation of the latest received Wind layer at the permitted prim's region position; unknown before a layer arrives."
+    ),
+    field!(
+        "environment.wind_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Monotonic age of the latest received Wind layer for the prim's region."
+    ),
+    field!(
+        "environment.parcel_local_id",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Region-local parcel identifier when the viewer has received the parcel's bitmap and the prim is inside it."
+    ),
+    field!(
+        "environment.parcel_flags",
+        Integer,
+        "bits",
+        Received,
+        false,
+        None,
+        "Last received public parcel flags at the prim's known location."
+    ),
+    field!(
+        "environment.viewer_sun_direction",
+        Vec3,
+        "unit vector",
+        ViewerState,
+        false,
+        None,
+        "Sun direction in the main viewer's shown local sky; may include personal environment overrides."
+    ),
+    field!(
+        "environment.viewer_moon_direction",
+        Vec3,
+        "unit vector",
+        ViewerState,
+        false,
+        None,
+        "Moon direction in the main viewer's shown local sky; may include personal environment overrides."
+    ),
+    field!(
         "spatial.configured_probes",
         TerrainProbes,
         "m",

@@ -633,3 +633,25 @@ historical, repeated stop is idempotent, and restart is refused. Explicit
 `recording_delete` is asynchronous and validated against the exact prior
 account/session directory and writer lease. Other accounts, profiles and
 active-session journals do not participate.
+
+### Environment and parcel context
+
+Select the following fields in the same object track to correlate environmental
+changes with motion and probes:
+
+- `environment.wind_velocity` is the native interpolation of the received
+  regional wind lattice at the prim's region position, in m/s.
+  `environment.wind_age` records local monotonic seconds since the last
+  network-stamped Wind layer. An unreceived lattice is unknown, and an observed
+  zero wind remains a real zero measurement. No server wind timestamp is inferred.
+- `environment.parcel_local_id` and `environment.parcel_flags` use currently
+  known received parcel bitmaps covering the prim. Unresolved parcels are
+  unknown; there are no extra land requests or owner identifiers in these fields.
+- `environment.viewer_sun_direction` and `environment.viewer_moon_direction`
+  are the actual shown local sky directions for the main viewer when its main
+  region matches the recorded target. Personal lighting and transitions may
+  affect them. They do not describe separate environments evaluated for each
+  remote object or parcel.
+
+These fields preserve their source and availability through the existing
+keyframe, delta, query and replay paths. Location restrictions are respected.

@@ -4501,3 +4501,86 @@ fn recovered_recording_can_be_queried_after_login_replaced_and_deleted_without_t
     desk.take(stop, &view, end);
     assert_eq!(answered(&answer).expect("stop current")["phase"], "stopped");
 }
+
+#[test]
+fn environment_recording_observes_received_wind_known_parcel_and_local_lighting() {
+    use folderstorm_mcp_bridge::object_properties::{Availability, Frame, Source};
+    use folderstorm_mcp_bridge::recording::{Cadence, TrackConfig};
+
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let region = world.main_region.expect("demo region");
+    world.regions.get_mut(&region).expect("region").wind_received = None;
+    world.parcel = None;
+    let mut time_of_day = 0;
+    let (sky, _) = world.environment_frames(&mut time_of_day);
+    world.sky_directions = (sky.sun_direction(), sky.moon_direction());
+    let track = TrackConfig {
+        track_id: "environment".into(),
+        object_id: the_box().to_string(),
+        fields: [
+            "environment.wind_velocity",
+            "environment.wind_age",
+            "environment.parcel_local_id",
+            "environment.parcel_flags",
+            "environment.viewer_sun_direction",
+            "environment.viewer_moon_direction",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        probes: vec![],
+        cadence: Cadence::Hz { hz: 5 },
+    };
+    read(&mut desk, &world, now).expect("authorized box");
+    let sample = |desk: &mut Desk, world: &World, now: Instant| {
+        building::Building::recording_snapshot(desk.objects(), world, &track, "environment", 1, now).expect("environment track")
+    };
+    let before = sample(&mut desk, &world, now);
+    assert_eq!(before.fields["environment.wind_velocity"].availability, Availability::Unknown);
+    assert_eq!(before.fields["environment.parcel_local_id"].availability, Availability::Unknown);
+    let sun = &before.fields["environment.viewer_sun_direction"];
+    assert_eq!(sun.source, Some(Source::ViewerState));
+    assert_eq!(sun.value, Some(json!(world.sky_directions.0.to_array())));
+
+    let grid = aurora_net::terrain::WindGrid {
+        velocities: [Vec3::new(1.0, -2.0, 0.25); 256],
+    };
+    world.apply_received(
+        NetEvent::Wind {
+            handle: region,
+            grid: Box::new(grid),
+        },
+        now - Duration::from_millis(500),
+    );
+    world.parcel = Some(Arc::new(aurora_net::ParcelInfo {
+        local_id: 12,
+        flags: 0x42,
+        bitmap: vec![255; 512],
+        ..Default::default()
+    }));
+    let fresh = sample(&mut desk, &world, now);
+    let wind = &fresh.fields["environment.wind_velocity"];
+    assert_eq!(wind.value, Some(json!([2.0, -4.0, 0.5])));
+    assert_eq!(wind.source, Some(Source::Calculated));
+    assert_eq!(wind.frame, Some(Frame::Region));
+    assert_eq!(fresh.fields["environment.wind_age"].value, Some(json!(0.5)));
+    assert_eq!(fresh.fields["environment.parcel_local_id"].value, Some(json!(12)));
+    assert_eq!(fresh.fields["environment.parcel_flags"].value, Some(json!(0x42)));
+
+    let still = aurora_net::terrain::WindGrid::default();
+    world.apply_received(
+        NetEvent::Wind {
+            handle: region,
+            grid: Box::new(still),
+        },
+        now,
+    );
+    world.parcel = None;
+    let after = sample(&mut desk, &world, now);
+    assert_eq!(after.fields["environment.wind_velocity"].value, Some(json!([0.0, 0.0, 0.0])));
+    assert_eq!(after.fields["environment.wind_age"].value, Some(json!(0.0)));
+    assert_eq!(after.fields["environment.parcel_flags"].availability, Availability::Unknown);
+}
