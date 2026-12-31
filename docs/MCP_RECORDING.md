@@ -452,7 +452,7 @@ boundary, post-window elapsed coverage and marker queue status. Trigger markers 
 committed to the normal journal. Query each relevant track for the returned interval,
 retaining gaps and actual marker/sample commit status. Overlapping windows reference
 the same bounded recording and do not duplicate observations. The frame-side ring
-holds up to 5,000 queued sample references; original values remain in the existing
+holds up to 5,000 queued sample references and the eviction boundary per track, so differently phased tracks can establish coverage across an exact 60-second window; original values remain in the existing
 bounded journal. `disarm` disables new triggers without erasing committed evidence.
 
 

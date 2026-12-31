@@ -178,6 +178,9 @@ pub struct Engine {
     // Only time/sequence references are retained here. Original samples live in
     // the bounded journal; overlapping windows share the same evidence.
     ring: VecDeque<RingSample>,
+    // The most recently removed reference per track establishes whether
+    // pruning crossed the requested interval or only preceded it.
+    evicted_through: BTreeMap<String, u64>,
     tracks: Vec<String>,
     windows: Vec<Window>,
     dropped_windows: u64,
@@ -254,7 +257,9 @@ impl Engine {
             .is_some_and(|sample| time.saturating_sub(sample.time) > MAX_HISTORY_US)
             || self.ring.len() > 5000
         {
-            self.ring.pop_front();
+            if let Some(sample) = self.ring.pop_front() {
+                self.evicted_through.insert(sample.track_id, sample.time);
+            }
         }
     }
     pub fn note_queued_sample(&mut self, track: &str, time: u64, sequence: u64, available: bool, missed: u64) {
@@ -358,9 +363,11 @@ impl Engine {
                     }
                 }
             }
-            for coverage in tracks.values_mut() {
-                coverage.prehistory_complete = rule.config.pre_us == 0
-                    || (time >= rule.config.pre_us && coverage.history_first_us.is_some_and(|first| first <= begin));
+            for (track, coverage) in &mut tracks {
+                let covers_start = coverage
+                    .history_first_us
+                    .is_some_and(|first| first <= begin || self.evicted_through.get(track).is_some_and(|last| *last <= begin));
+                coverage.prehistory_complete = rule.config.pre_us == 0 || (time >= rule.config.pre_us && covers_start);
             }
             let complete = !tracks.is_empty() && tracks.values().all(|coverage| coverage.prehistory_complete);
             self.windows.push(Window {
@@ -387,6 +394,55 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn complete_sixty_second_history_does_not_require_a_sample_on_the_exact_boundary() {
+        let mut engine = Engine::default();
+        engine.tracks = vec!["slow".into(), "fast".into()];
+        for i in 0..=350 {
+            engine.note_queued_sample("slow", i * 200_000, i * 2, true, 0);
+            engine.note_queued_sample("fast", i * 200_000 + 50_000, i * 2 + 1, true, 0);
+        }
+        engine.rules.push(Rule {
+            config: ConfigRule {
+                id: "trigger".into(),
+                predicates: vec![Predicate {
+                    track_id: "slow".into(),
+                    field: "motion.speed".into(),
+                    face: None,
+                    condition: Condition::Missing,
+                }],
+                combine: Combine::All,
+                debounce_us: 0,
+                cooldown_us: 1_000_000,
+                max_age_us: 100_000,
+                pre_us: MAX_HISTORY_US,
+                post_us: 500_000,
+                burst: None,
+            },
+            states: vec![State::default()],
+            since: None,
+            last_fire: None,
+            latched: false,
+        });
+        engine.observe("slow", 70_075_000, None);
+        let window = &engine.windows()[0];
+        assert_eq!(window.begin_us, 10_075_000);
+        assert!(window.prehistory_complete);
+        assert!(window.tracks["slow"].pre.first_us.unwrap() > window.begin_us);
+        assert!(window.tracks["fast"].pre.first_us.unwrap() > window.begin_us);
+        // A capacity-limited history may have lost samples inside the requested
+        // window. It must never be labelled complete.
+        engine.rules[0].latched = false;
+        engine.rules[0].last_fire = None;
+        for i in 0..=5002 {
+            engine.note_queued_sample("slow", 71_000_000 + i * 1_000, 1000 + i, true, 0);
+        }
+        engine.observe("slow", 76_003_000, None);
+        let window = &engine.windows()[1];
+        assert!(!window.prehistory_complete);
+        assert!(!window.tracks["slow"].prehistory_complete);
+    }
+
     #[test]
     fn bounded_ring_wrap_and_overlapping_missing_triggers() {
         let config = ConfigRule {
