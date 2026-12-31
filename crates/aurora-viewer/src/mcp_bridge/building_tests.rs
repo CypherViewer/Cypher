@@ -2484,6 +2484,143 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
 }
 
 #[test]
+fn recording_script_diagnostics_capture_only_selected_owned_typed_events() {
+    use aurora_net::{ChatMessage, ChatSourceType, ChatType};
+    use folderstorm_mcp_bridge::protocol::recording;
+    use folderstorm_mcp_bridge::recording::ControlState;
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    let now = Instant::now();
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    super::script_feed::set_capturing(true);
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let send = |source: Uuid, owner: Uuid, chat_type, text: &str| {
+        super::script_feed::capture(
+            &ChatMessage {
+                from_name: "private object name".into(),
+                source_id: source,
+                owner_id: owner,
+                source_type: ChatSourceType::Object,
+                chat_type,
+                region: None,
+                position: Vec3::ZERO,
+                message: text.into(),
+            },
+            DEMO_AGENT,
+        );
+    };
+    let tick = |sequence, clock| {
+        format!(
+            r#"CYPHER_DIAG_V1 {{"version":1,"link_number":1,"source_sequence":{sequence},"source_clock_us":{clock},"metric":"tick_interval","unit":"microseconds","value":100}}"#
+        )
+    };
+    let config = json!({"tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":5}}],
+        "duration_ms":5000,"capture_controls":true,"script_diagnostics":[the_box()]});
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({"viewer_session":session,"client_request_id":"script-diagnostic","config":config}),
+    );
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("create typed recording")["recording_id"].clone();
+    let args = json!({"viewer_session":session,"recording_id":id});
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, &tick(1, 100));
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, Instant::now());
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    desk.record_control_state(
+        ControlState {
+            requested_flags: aurora_net::control::AT_POS | aurora_net::control::STOP,
+            focused: true,
+            seated: true,
+            ..Default::default()
+        },
+        Instant::now(),
+    );
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, &tick(2, 200));
+    send(the_box(), STRANGER, ChatType::OwnerSay, &tick(99, 999));
+    send(the_box(), DEMO_AGENT, ChatType::Debug, &tick(99, 999));
+    send(STRANGER, DEMO_AGENT, ChatType::OwnerSay, &tick(99, 999));
+    send(the_box(), DEMO_AGENT, ChatType::Normal, &tick(99, 999));
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, "private text");
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, &format!("{}\n", tick(99, 999)));
+    std::thread::sleep(Duration::from_millis(2));
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, &tick(4, 400));
+    desk.tick_reads(&world, Instant::now());
+    desk.record_control_state(
+        ControlState {
+            requested_flags: aurora_net::control::TURN_RIGHT,
+            focused: true,
+            seated: true,
+            ..Default::default()
+        },
+        Instant::now(),
+    );
+    send(the_box(), DEMO_AGENT, ChatType::OwnerSay, &tick(3, 100));
+    desk.tick_reads(&world, Instant::now());
+    desk.record_control_state(
+        ControlState {
+            focused: false,
+            seated: true,
+            ..Default::default()
+        },
+        Instant::now(),
+    );
+    let (stop, answer) = call(recording::STOP, args.clone());
+    desk.take(stop, &view, Instant::now());
+    answered(&answer).expect("stop recording");
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        let (read, answer) = call(recording::STATUS, args.clone());
+        desk.take(read, &view, Instant::now());
+        status = answered(&answer).expect("typed status");
+        if status["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["storage"]["finalized"], true);
+    assert_eq!(status["storage"]["script_diagnostics_written"], 3);
+    assert_eq!(status["script_diagnostics"]["malformed"], 1);
+    assert_eq!(status["storage"]["control_events_written"], 3);
+    assert_eq!(status["script_diagnostics"]["clock_alignment"], "unknown");
+    let page_args = json!({"viewer_session":session,"recording_id":id,"kind":"script_diagnostics","limit":2});
+    let (request, answer) = call(recording::EVENTS, page_args.clone());
+    desk.take(request, &view, Instant::now());
+    let page = answered(&answer).expect("typed page");
+    let first = &page["events"][0]["script_diagnostic"];
+    let second = &page["events"][1]["script_diagnostic"];
+    assert_eq!(first["diagnostic"]["source_sequence"], 2);
+    assert_eq!(second["missing_source_sequences"], 1);
+    assert!(second["elapsed_us"].as_u64().unwrap_or_default() >= first["elapsed_us"].as_u64().unwrap_or(u64::MAX));
+    assert_eq!(page["events"][0]["committed"], true);
+    assert_eq!(page["truncated"], true);
+    assert!(!page.to_string().contains("private"));
+    let (request, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":id,"kind":"script_diagnostics","after_sequence":page["next_after_sequence"]}),
+    );
+    desk.take(request, &view, Instant::now());
+    let last = answered(&answer).expect("typed continuation");
+    assert_eq!(last["events"][0]["script_diagnostic"]["sequence_nonmonotonic"], true);
+    assert_eq!(last["events"][0]["script_diagnostic"]["source_clock_regressed"], true);
+    assert_eq!(last["events"][0]["script_diagnostic"]["missing_source_sequences"], Value::Null);
+    let (request, answer) = call(recording::DELETE, args.clone());
+    object_mut(&mut world).owner_id = STRANGER;
+    let mut changed = ctx(&world);
+    changed.viewer_session = Some(session.clone());
+    let (query, denied) = call(recording::EVENTS, page_args);
+    desk.take(query, &changed, Instant::now());
+    assert_eq!(code(answered(&denied)), ErrorCode::NotAllowed);
+    desk.take(request, &changed, Instant::now());
+    answered(&answer).expect("delete owned local recording");
+    desk.close();
+    super::script_feed::set_capturing(false);
+}
+
+#[test]
 fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing_access() {
     use folderstorm_mcp_bridge::protocol::recording;
     let mut world = plaza();
@@ -2528,6 +2665,8 @@ fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing
     assert_eq!(status["stop_reason"], "user_cancelled");
     assert_eq!(status["storage"]["finalized"], true);
     assert_eq!(status["storage"]["control_events_written"], 0);
+    assert_eq!(status["storage"]["script_diagnostics_written"], 0);
+    assert_eq!(status["script_diagnostics"]["capture_enabled"], false);
     assert!(status["storage"]["samples_written"].as_u64().expect("sample count") > 0);
 
     let (query, answer) = call(
