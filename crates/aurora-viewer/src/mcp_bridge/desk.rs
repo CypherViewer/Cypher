@@ -1189,7 +1189,7 @@ impl Desk {
 
     pub fn recording_camera_due(
         &mut self,
-        world: &World,
+        world: &crate::world::World,
         now: Instant,
         available: bool,
     ) -> Option<super::recording::camera_track::Capture> {
