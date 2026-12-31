@@ -346,3 +346,17 @@ five rotated scale-box bottom points, including the world-space origins and
 available terrain normals. Missing terrain remains unknown. Sampling reuses
 received heightmap data without issuing simulator requests; it is subject to the
 same frame and recording budgets as other fields.
+
+
+### Historical diagnostic images and vectors
+
+Replay can display the closest committed camera JPEG for each selected run
+within the requested maximum sample gap. Current Camera/Read and target access
+are checked throughout. A bounded background decode feeds the local UI texture;
+when the selected image changes, goes missing, or loses authorization, its
+previous image disappears. The primary camera remains free for inspection.
+Record root `motion.velocity` and `motion.acceleration` to display historical
+vectors and `spatial.terrain_probes` to display the received terrain observations,
+signed clearance and normals. Missing ground observations display the probe
+origin only. Child velocity without known region frame is not drawn as a world
+vector. Paths retain the region and hierarchy discontinuities.

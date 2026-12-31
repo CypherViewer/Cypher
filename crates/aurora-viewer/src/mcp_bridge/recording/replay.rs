@@ -65,10 +65,54 @@ pub struct Ghost {
     pub source: Source,
     pub elapsed_us: u64,
     pub parent_known: bool,
+    pub velocity: Option<[f32; 3]>,
+    pub acceleration: Option<[f32; 3]>,
+    pub probes: Vec<Probe>,
     #[serde(skip)]
     parent: Option<String>,
 }
 
+#[derive(Clone, Serialize)]
+pub struct Probe {
+    pub origin: [f32; 3],
+    pub terrain: Option<[f32; 3]>,
+    pub normal: Option<[f32; 3]>,
+    pub clearance: Option<f32>,
+}
+fn probe_values(sample: &ReconstructedSample, handle: u64) -> Vec<Probe> {
+    let Some(probes) = observation(sample, "spatial.terrain_probes").and_then(|value| value.value.as_ref()?.get("probes")?.as_array())
+    else {
+        return Vec::new();
+    };
+    let (x, y) = aurora_net::handle_to_origin(handle);
+    let vector = |value: &Value, global: bool| -> Option<[f32; 3]> {
+        let values = value.as_array()?;
+        if values.len() != 3 {
+            return None;
+        }
+        let result = [
+            (values[0].as_f64()? - if global { f64::from(x) } else { 0.0 }) as f32,
+            (values[1].as_f64()? - if global { f64::from(y) } else { 0.0 }) as f32,
+            values[2].as_f64()? as f32,
+        ];
+        result.iter().all(|v| v.is_finite()).then_some(result)
+    };
+    probes
+        .iter()
+        .take(5)
+        .filter_map(|value| {
+            let available = value["availability"] == "available";
+            Some(Probe {
+                origin: vector(&value["origin_global_m"], true)?,
+                terrain: available.then(|| vector(&value["terrain_global_m"], true)).flatten(),
+                normal: available.then(|| vector(&value["terrain_normal_global"], false)).flatten(),
+                clearance: available
+                    .then(|| value["signed_clearance_m"].as_f64().map(|v| v as f32).filter(|v| v.is_finite()))
+                    .flatten(),
+            })
+        })
+        .collect()
+}
 struct Point {
     time: u64,
     ghost: Option<Ghost>,
@@ -185,6 +229,14 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
         source: pos.source?,
         elapsed_us: sample.timing.elapsed_us,
         parent_known: parent.is_some() || root == Some(object_id),
+        velocity: observation(sample, "motion.velocity")
+            .filter(|obs| obs.frame == Some(Frame::Region) || root == Some(object_id))
+            .and_then(numeric_vector::<3>),
+        acceleration: observation(sample, "motion.acceleration")
+            .filter(|obs| obs.frame == Some(Frame::Region) || root == Some(object_id))
+            .and_then(numeric_vector::<3>),
+        probes: probe_values(sample, snapshot.region_handle),
+
         parent: parent.and_then(|value| value.value.as_ref()?.as_str().map(str::to_owned)),
     })
 }
@@ -558,7 +610,15 @@ impl Recordings {
                     }
                     track.fields.retain(|field| {
                         required.contains(&field.as_str())
-                            || matches!(field.as_str(), "transform.scale" | "object.parent_id" | "object.root_id")
+                            || matches!(
+                                field.as_str(),
+                                "transform.scale"
+                                    | "object.parent_id"
+                                    | "object.root_id"
+                                    | "motion.velocity"
+                                    | "motion.acceleration"
+                                    | "spatial.terrain_probes"
+                            )
                     });
                     track.object_id = Uuid::parse_str(&track.object_id)
                         .map_err(|_| invalid("invalid recorded target"))?
@@ -694,6 +754,9 @@ mod tests {
                 source: Source::Received,
                 elapsed_us: time,
                 parent_known: true,
+                velocity: None,
+                acceleration: None,
+                probes: Vec::new(),
                 parent: Some(parent.into()),
             }),
         }
