@@ -81,8 +81,9 @@ missing or refused track still produces explicit availability records. The
 recorder skips unnecessary face and linkset expansion when those properties
 were not requested.
 
-Automatic dynamic track expansion, source-specific packet timing, full
-trajectory derivatives and crossing validation remain open in #57/#58.
+Automatic dynamic track expansion, full trajectory derivatives and live
+region crossing validation remain open in #57/#58. Native packet timing
+is documented in the native timing section below.
 
 ### Local arrival and simulator timing
 
