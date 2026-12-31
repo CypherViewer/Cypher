@@ -22226,3 +22226,16 @@ check the managed processes exit. Clear the demo variables before ordinary use.
 For the MCP activity overlay, start an isolated demo with `--mcp-api`, issue an actual MCP request, and inspect the perimeter gradient and top banner during and shortly after the call. Test a queued change and click **Click here to cancel** before it is sent: the old request should return `cancelled` and the next explicitly submitted request should still work. Do not use the developer's ordinary viewer for cancellation tests.
 
 For a Windows PR dry-run, the `cypher-windows-pr-test` GitHub Actions artifact contains the matching viewer and MCP executable with its build commit and PR head recorded in `pr-build.json`. Extract it into the task worktree's scratch area; launch a named demo profile with independent logs and discovery, never install it over the developer's normal viewer. The artifact expires after three days.
+
+
+### Isolated live MCP sessions
+
+With an explicitly authorized saved account that is not logged into another viewer,
+launch the matching test binaries using the same isolated launcher with `-LiveAccount`
+set to that account. The launcher generates an independent profile, config/cache/log
+root, temporary and discovery directories, and a matching `.cypher-live-test` marker.
+The viewer reads the named account's existing main-grid saved credentials internally.
+Credential writes and removals stay disabled; no credentials are copied into test files.
+MCP `viewer_status` must confirm the intended character, `isolated_live`, profile and
+exact `viewer_session`. Coordinate exclusive account access and shut down only the
+owned test process. The offline scenario options are unavailable in live mode.

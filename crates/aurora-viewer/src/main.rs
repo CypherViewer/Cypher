@@ -200,7 +200,7 @@ fn main() -> anyhow::Result<()> {
     allocator::refused::this_is_the_main_thread();
     anyhow::ensure!(
         std::env::var_os(test_root::ENV).is_none() || (test_root::get().is_some() && std::env::var_os("AURORA_UPDATE_TEST_ROOT").is_none()),
-        "CYPHER_TEST_ROOT requires an existing absolute directory and offline demo mode"
+        "CYPHER_TEST_ROOT requires an existing absolute directory and offline demo mode or an explicit matching live account marker"
     );
     #[cfg(all(target_os = "linux", feature = "cypher-host"))]
     if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--export-map-atlas")]) {
@@ -237,7 +237,7 @@ fn main() -> anyhow::Result<()> {
     // without a window: before the crash watcher, the logs and the link
     // hand-off
     if cli::get().uninstall {
-        anyhow::ensure!(test_root::get().is_none(), "uninstall is unavailable in an isolated demo");
+        anyhow::ensure!(test_root::get().is_none(), "uninstall is unavailable in an isolated test");
         std::process::exit(uninstall::command_line());
     }
     anyhow::ensure!(
