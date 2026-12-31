@@ -45,7 +45,7 @@ pub(super) struct QueryWait {
     pub(super) recording_ids: Vec<String>,
     pub(super) call: Option<Pending>,
     pub(super) tracks: Vec<TrackConfig>,
-    pub(super) camera: Option<recording::CameraMode>,
+    pub(super) camera: Option<recording::CameraConfig>,
     pub(super) receiver: mpsc::Receiver<io::Result<Value>>,
     pub(super) deadline: Instant,
 }
@@ -249,7 +249,7 @@ impl Recordings {
                 .camera
                 .as_ref()
                 .ok_or_else(|| err(ErrorCode::NotFound, "recording has no camera track"))?;
-            super::camera_track::target_access(objects, world, &camera.view, now)?;
+            super::camera_track::config_access(objects, world, camera, now)?;
             if let Some(context) = &mut context {
                 context["camera"] = run.camera.portable_page(
                     request.start_us,
@@ -259,7 +259,7 @@ impl Recordings {
                     run.writer.status().camera_frames_written,
                 );
             }
-            Some(camera.view.clone())
+            Some(camera.clone())
         } else {
             None
         };
@@ -301,7 +301,7 @@ impl Recordings {
                 if let Some(call) = query.call.take() {
                     let camera_access = query.camera.as_ref().map_or(Ok(()), |mode| {
                         if allow_camera {
-                            super::camera_track::target_access(objects, world, mode, now)
+                            super::camera_track::config_access(objects, world, mode, now)
                         } else {
                             Err(err(ErrorCode::PermissionDenied, "camera access revoked during export"))
                         }

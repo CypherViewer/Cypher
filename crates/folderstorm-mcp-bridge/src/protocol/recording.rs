@@ -71,16 +71,23 @@ fn replay_schema() -> Value {
 
 fn camera_schema() -> Value {
     let vector = json!({"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}});
+    let quaternion = json!({"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Unit [x,y,z,w] quaternion with local +X forward and +Z up."});
+    let view = json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed"},"position":vector,"focus":vector}},
+        {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","focus_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"tracked"},"object_id":{"type":"string"},"camera_offset":vector,"focus_offset":vector,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed_global"},"position":vector,"focus":vector}},
+        {"type":"object","additionalProperties":false,"required":["mode","position","rotation"],"properties":{"mode":{"const":"fixed_pose"},"position":vector,"rotation":quaternion}},
+        {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","rotation_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"mounted"},"object_id":{"type":"string"},"camera_offset":vector,"rotation_offset":quaternion,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["mode","object_id","radius","height","period_ms","initial_angle_degrees","focus_offset"],"properties":{"mode":{"const":"orbit"},"object_id":{"type":"string"},"radius":{"type":"number","minimum":0.1,"maximum":64},"height":{"type":"number","minimum":-64,"maximum":64},"period_ms":{"type":"integer","minimum":1000,"maximum":600000},"initial_angle_degrees":{"type":"number"},"focus_offset":vector}},
+        {"type":"object","additionalProperties":false,"required":["mode","keyframes"],"properties":{"mode":{"const":"keyframed"},"keyframes":{"type":"array","minItems":2,"maxItems":recording::MAX_CAMERA_KEYFRAMES,"items":{"type":"object","additionalProperties":false,"required":["at_ms","position","rotation"],"properties":{"at_ms":{"type":"integer","minimum":0},"position":vector,"rotation":quaternion}}}}}
+    ]});
     json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
-        "view":{"oneOf":[
-            {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed"},"position":vector,"focus":vector}},
-            {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","focus_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"tracked"},"object_id":{"type":"string"},"camera_offset":vector,"focus_offset":vector,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}}
-        ]},"hz":{"type":"integer","minimum":1,"maximum":2},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
+        "view":view,"secondary_view":view,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
     }})
 }
 
 fn camera_frames_schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id"],"properties":{"viewer_session":session(),"recording_id":id(),"sequence":{"type":"integer","minimum":1},"after_sequence":{"type":"integer","minimum":0}}})
+    json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id"],"properties":{"viewer_session":session(),"recording_id":id(),"sequence":{"type":"integer","minimum":1},"after_sequence":{"type":"integer","minimum":0},"view_index":{"type":"integer","minimum":1,"maximum":2}}})
 }
 
 fn create_schema() -> Value {
