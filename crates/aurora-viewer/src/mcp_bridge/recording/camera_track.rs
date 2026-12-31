@@ -309,10 +309,9 @@ impl Track {
                     previous.region_handle == pose.region_handle
                         && previous.target_object_id == pose.target_object_id
                         && previous.target_avatar_id == pose.target_avatar_id
-                }) {
-                    if let Some(filtered) = smoothed_pose(previous, &pose, elapsed.saturating_sub(*previous_at), ms, world.agent.position) {
-                        pose = filtered;
-                    }
+                }) && let Some(filtered) = smoothed_pose(previous, &pose, elapsed.saturating_sub(*previous_at), ms, world.agent.position)
+                {
+                    pose = filtered;
                 }
                 *smooth = Some((elapsed, pose.clone()));
             }
