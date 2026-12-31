@@ -56,7 +56,9 @@ fn cadence() -> Value {
     json!({"oneOf":[
         {"type":"object","properties":{"mode":{"const":"interval"},"milliseconds":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","milliseconds"],"additionalProperties":false},
         {"type":"object","properties":{"mode":{"const":"hz"},"hz":{"type":"integer","minimum":1,"maximum":20}},"required":["mode","hz"],"additionalProperties":false},
-        {"type":"object","properties":{"mode":{"const":"on_change"},"min_interval_ms":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","min_interval_ms"],"additionalProperties":false}
+        {"type":"object","properties":{"mode":{"const":"on_change"},"min_interval_ms":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","min_interval_ms"],"additionalProperties":false},
+        {"type":"object","properties":{"mode":{"const":"every_received_update"}},"required":["mode"],"additionalProperties":false},
+        {"type":"object","properties":{"mode":{"const":"every_rendered_frame"}},"required":["mode"],"additionalProperties":false}
     ]})
 }
 fn replay_schema() -> Value {
@@ -116,7 +118,7 @@ fn create_schema() -> Value {
             "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence(),
             "probes":probes
         },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
-        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."},
+        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"rolling_retention_ms":{"type":"integer","minimum":1000,"maximum":recording::MAX_DURATION_MS,"description":"Optional bounded rolling history. Older committed recording segments are evicted; must not exceed duration_ms."},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."},
         "script_diagnostics":{"type":"array","maxItems":recording::MAX_TRACKS,"uniqueItems":true,"items":{"type":"string"},"description":"Opt in to typed owner-only script diagnostics from explicitly selected recorded owned prim UUIDs."},"camera":camera_schema()
     },"required":["tracks","duration_ms"],"additionalProperties":false}
 },"required":["viewer_session","client_request_id","config"],"additionalProperties":false})

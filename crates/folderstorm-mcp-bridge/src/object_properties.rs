@@ -753,6 +753,33 @@ pub const FIELDS: &[FieldSpec] = &[
         "Stored base rotation before extrapolation or smoothing."
     ),
     field!(
+        "motion.rendered_position",
+        Vec3,
+        "m",
+        Rendered,
+        false,
+        None,
+        "Rigid prim's native primary frame draw-model translation in its region axes, correlated with the acknowledged frame; unknown if the model is unresolved or the frame was unshown."
+    ),
+    field!(
+        "motion.rendered_rotation",
+        QuatXyzw,
+        "unit quaternion",
+        Rendered,
+        false,
+        None,
+        "Rigid prim's native primary frame draw-model rotation in its region axes; does not prove pixel visibility."
+    ),
+    field!(
+        "motion.rendered_scale",
+        Vec3,
+        "m",
+        Rendered,
+        false,
+        None,
+        "Scale decomposed from the rigid model supplied to an acknowledged primary render frame."
+    ),
+    field!(
         "motion.predicted_position",
         Vec3,
         "m",

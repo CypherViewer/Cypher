@@ -7,7 +7,8 @@ use folderstorm_mcp_bridge::recording::{MAX_SCRIPT_DIAGNOSTICS, ScriptDiagnostic
 pub(super) struct Trace {
     sources: Vec<Uuid>,
     cursor: Option<(String, u64)>,
-    events: Vec<ScriptDiagnosticEvent>,
+    events: VecDeque<ScriptDiagnosticEvent>,
+    accepted: u64,
     previous: BTreeMap<(Uuid, u16), (u64, u64)>,
     malformed: u64,
     feed_lines_lost: u64,
@@ -111,7 +112,7 @@ impl Trace {
                 continue;
             }
             let event = ScriptDiagnosticEvent {
-                sequence: self.events.len() as u64 + 1,
+                sequence: self.accepted.saturating_add(1),
                 elapsed_us,
                 object_id: sample.object.to_string(),
                 diagnostic,
@@ -122,7 +123,8 @@ impl Trace {
             };
             if writer.enqueue(JournalEvent::ScriptDiagnostic { event: event.clone() }) == Enqueue::Queued {
                 self.pending_feed_loss = 0;
-                self.events.push(event);
+                self.accepted = event.sequence;
+                self.events.push_back(event);
             } else {
                 self.queue_drops = self.queue_drops.saturating_add(1);
             }
@@ -138,8 +140,12 @@ impl Trace {
         }
     }
 
+    pub(super) fn prune_before(&mut self, cutoff: u64) {
+        self.events.retain(|event| event.elapsed_us >= cutoff);
+    }
+
     pub(super) fn status(&self) -> Value {
-        json!({"capture_enabled":self.enabled(),"accepted_events":self.events.len(),"malformed":self.malformed,
+        json!({"capture_enabled":self.enabled(),"accepted_events":self.accepted,"retained_events":self.events.len(),"malformed":self.malformed,
             "feed_lines_lost":self.feed_lines_lost,"feed_resets":self.feed_resets,"feed_unavailable":self.feed_unavailable,
             "unauthorized_source_checks":self.unauthorized_sources,"queue_drops":self.queue_drops,
             "capacity_drops":self.capacity_drops,"unprocessed_feed_lines_at_stop":self.unprocessed_feed_lines_at_stop,

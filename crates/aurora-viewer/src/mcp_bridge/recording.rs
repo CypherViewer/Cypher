@@ -10,6 +10,7 @@ mod markers;
 mod portable_events;
 mod query;
 mod recovery;
+pub(crate) mod rendered;
 pub(crate) mod replay;
 pub(super) use recovery::session_root;
 mod summary;
@@ -141,6 +142,10 @@ struct Run {
     deletion: Option<mpsc::Receiver<bool>>,
     delete_failed: bool,
     markers: Vec<markers::SavedMarker>,
+    marker_count: u64,
+    evicted_markers: BTreeMap<String, markers::EvictedMarker>,
+    queued_trigger_markers: std::collections::BTreeSet<u64>,
+    retained_cutoff_us: Option<u64>,
     sampling_work: SamplingWork,
     controls: controls::Trace,
     camera: camera_track::Track,
@@ -149,8 +154,39 @@ struct Run {
     trigger_markers: usize,
     burst_baselines: BTreeMap<String, Cadence>,
     burst_error: Option<String>,
+    rendered_status: rendered::FrameStatus,
 }
 impl Run {
+    fn retention_start(&self) -> Option<u64> {
+        self.retained_cutoff_us
+    }
+
+    fn prune_rolling(&mut self) {
+        if self.timeline.config.rolling_retention_ms.is_none() {
+            return;
+        }
+        let Some(cutoff) = self.writer.status().retained_start_us else {
+            return;
+        };
+        if self.retained_cutoff_us.is_some_and(|prior| cutoff <= prior) {
+            return;
+        }
+        self.retained_cutoff_us = Some(cutoff);
+        self.controls.prune_before(cutoff);
+        self.diagnostics.prune_before(cutoff);
+        self.camera.prune_before(cutoff);
+        let receipts = &mut self.evicted_markers;
+        self.markers.retain(|marker| {
+            if marker.elapsed_us() >= cutoff {
+                return true;
+            }
+            if let Ok((id, receipt)) = marker.evicted_receipt() {
+                receipts.insert(id, receipt);
+            }
+            false
+        });
+    }
+
     fn answer(&self, now_us: u64) -> Value {
         let stats = self.timeline.stats();
         let storage = self.writer.status();
@@ -179,7 +215,7 @@ impl Run {
                 ))
             })
             .collect();
-        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"camera":self.camera.status(),"script_diagnostics":self.diagnostics.status(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":stats,"track_rates":rates,"sampling_work":self.sampling_work,"controls":self.controls.status(),"camera":self.camera.status(),"script_diagnostics":self.diagnostics.status(),"rendered_frames":self.rendered_status,"retained_start_us":self.retention_start(),"retained_markers":self.markers.len(),"storage":storage,"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
     }
     fn sync_bursts(&mut self, now: u64, relative: u64) {
         let active = self.triggers.active_bursts(relative);
@@ -236,6 +272,82 @@ impl Run {
         }
         self.burst_baselines = baseline;
     }
+    fn store_sample(
+        &mut self,
+        mut timing: recording::Due,
+        track: &recording::TrackConfig,
+        observation: Result<Snapshot, Availability>,
+        report: Option<recording::NetworkReportStamp>,
+        snapshot_us: u64,
+    ) {
+        self.timeline.record_observation(&timing.track_id, report, snapshot_us);
+        if observation.is_err() {
+            timing.source_event = None;
+        }
+        let mut new_previous = None;
+        let mut unavailable = None;
+        let payload = match observation {
+            Ok(snapshot) => {
+                self.triggers.observe(&timing.track_id, timing.elapsed_us, Some(&snapshot));
+                self.unavailable.remove(&timing.track_id);
+                let before = self.previous.get(&timing.track_id);
+                let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
+                if track.cadence.on_change() && delta.as_ref().is_some_and(|patch| !patch.changed()) {
+                    self.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
+                    return;
+                }
+                let since = before.map_or(recording::KEYFRAME_INTERVAL, |prior| prior.since_keyframe);
+                let (payload, count) = match delta {
+                    Some(delta) if since < recording::KEYFRAME_INTERVAL => (Payload::Delta { delta }, since + 1),
+                    _ => (
+                        Payload::Keyframe {
+                            snapshot: snapshot.clone(),
+                        },
+                        0,
+                    ),
+                };
+                new_previous = Some(Previous {
+                    snapshot,
+                    since_keyframe: count,
+                });
+                payload
+            }
+            Err(availability) => {
+                self.triggers.observe(&timing.track_id, timing.elapsed_us, None);
+                self.previous.remove(&timing.track_id);
+                if track.cadence.on_change() && self.unavailable.get(&timing.track_id) == Some(&availability) {
+                    self.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
+                    return;
+                }
+                unavailable = Some(availability);
+                Payload::Unavailable { availability }
+            }
+        };
+        let track_id = timing.track_id.clone();
+        let sample_time = timing.elapsed_us;
+        let sample_seq = timing.sequence;
+        let missed = timing.missed_intervals;
+        let available = new_previous.is_some();
+        match self.writer.enqueue(JournalEvent::Sample {
+            sample: Sample { timing, payload },
+        }) {
+            Enqueue::Queued => {
+                self.triggers
+                    .note_queued_sample(&track_id, sample_time, sample_seq, available, missed);
+                self.timeline.record_result(&track_id, SampleResult::Queued);
+                if let Some(previous) = new_previous {
+                    self.previous.insert(track_id.clone(), previous);
+                }
+                if let Some(state) = unavailable {
+                    self.unavailable.insert(track_id, state);
+                }
+            }
+            Enqueue::Full | Enqueue::Closed => {
+                self.timeline.record_result(&track_id, SampleResult::QueueDropped);
+            }
+        }
+    }
+
     fn finish(&mut self, now: u64, why: &str) {
         self.camera.cancel(&self.writer, why);
         self.timeline.stop(now, why);
@@ -260,6 +372,9 @@ pub(crate) struct Recordings {
     query: Option<query::QueryWait>,
     replay: Option<replay::Replay>,
     recovery: recovery::Recovery,
+    event_budget: FrameBudget,
+    event_work: Duration,
+    rendered_frames: rendered::PendingFrames,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -299,7 +414,7 @@ impl Recordings {
                 let restart_recovery = json!({"profile_and_grid_account_scoped":true,"list_discovers_prior_sessions":true,"property_query":true,"old_unscoped_sessions":false});
                 let camera = json!({"modes":["fixed","tracked","fixed_global","fixed_pose","mounted","orbit","keyframed"],"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"maximum_views":recording::MAX_CAMERA_VIEWS, "interleaved_views":true,"target_loss":{"modes":["gap","hold_last_pose"],"max_hold_age_ms":5000,"requires_current_target_access":true},"jpeg_quality_range":[40,90],"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"});
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"spatial_probes":spatial_probes,"storage":"indexed_jsonl_local","restart_recovery":restart_recovery,"rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":camera,"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true,"archive_events":{"opt_in":true,"maximum_per_kind":portable_events::MAX_EVENTS_PER_KIND}},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change","every_received_update","every_rendered_frame"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"spatial_probes":spatial_probes,"storage":"indexed_jsonl_local","restart_recovery":restart_recovery,"rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true,"physical_retention":true,"config_field":"rolling_retention_ms"},"every_received_update":true,"every_rendered_frame":true,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":camera,"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true,"archive_events":{"opt_in":true,"maximum_per_kind":portable_events::MAX_EVENTS_PER_KIND}},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
                 )
             }
             tool::CREATE => {
@@ -356,6 +471,10 @@ impl Recordings {
                     deletion: None,
                     delete_failed: false,
                     markers: Vec::new(),
+                    marker_count: 0,
+                    evicted_markers: BTreeMap::new(),
+                    queued_trigger_markers: Default::default(),
+                    retained_cutoff_us: None,
                     sampling_work: SamplingWork::default(),
                     controls: controls::Trace::default(),
                     camera: camera_track::Track::default(),
@@ -364,6 +483,7 @@ impl Recordings {
                     trigger_markers: 0,
                     burst_baselines: BTreeMap::new(),
                     burst_error: None,
+                    rendered_status: Default::default(),
                 };
                 let result = run.answer(elapsed);
                 self.runs.insert(recording_id, run);
@@ -486,6 +606,7 @@ impl Recordings {
                                 &run.writer,
                             );
                         }
+                        self.rendered_frames.discard_recording(&request.recording_id, run);
                         run.finish(elapsed, "manual");
                     }
                     tool::DELETE => {
@@ -526,6 +647,107 @@ impl Recordings {
         }
     }
 
+    pub fn received_targets(&self) -> Vec<Uuid> {
+        self.runs
+            .values()
+            .filter(|run| matches!(run.timeline.phase, Phase::Scheduled | Phase::Running))
+            .flat_map(|run| &run.timeline.config.tracks)
+            .filter(|track| track.cadence == Cadence::EveryReceivedUpdate)
+            .filter_map(|track| Uuid::parse_str(&track.object_id).ok())
+            .collect()
+    }
+
+    pub fn received_lock_drops(&mut self, object: Uuid, count: u64) {
+        for run in self.runs.values_mut() {
+            if !matches!(run.timeline.phase, Phase::Scheduled | Phase::Running) {
+                continue;
+            }
+            for track in &run.timeline.config.tracks.clone() {
+                if track.cadence == Cadence::EveryReceivedUpdate && Uuid::parse_str(&track.object_id).ok() == Some(object) {
+                    run.timeline.record_event_lock_drops(&track.track_id, count);
+                }
+            }
+        }
+    }
+
+    /// Called synchronously after the store applies one real native report,
+    /// before a later object report can overwrite it. Use the same
+    /// authorization and persistence path as periodic recording.
+    pub fn capture_received(&mut self, objects: &mut Objects, world: &World, object: Uuid, raw: super::ReceivedMotion) {
+        let Some(clock) = &self.clock else { return };
+        let Some(native) = world.objects.index_of_uuid(&object).and_then(|idx| world.objects.get(idx)) else {
+            return;
+        };
+        let Some(stamp) = native.report_timing else { return };
+        if stamp.received < clock.monotonic {
+            return;
+        }
+        let now = stamp.applied;
+        let predicted = world.objects.predicted(native, now).0;
+        let applied = clock.elapsed(now);
+        let received = clock.elapsed(stamp.received);
+        let unix = clock.unix(applied);
+        let (event_budget, event_work) = (&mut self.event_budget, &mut self.event_work);
+        for (id, run) in &mut self.runs {
+            let tracks: Vec<_> = run
+                .timeline
+                .config
+                .tracks
+                .iter()
+                .filter(|track| track.cadence == Cadence::EveryReceivedUpdate && Uuid::parse_str(&track.object_id).ok() == Some(object))
+                .cloned()
+                .collect();
+            for track in tracks {
+                let Some(timing) = run
+                    .timeline
+                    .received_due(&track.track_id, applied, received, stamp.serial, stamp.full)
+                else {
+                    continue;
+                };
+                if let Err(result) = event_budget.claim(*event_work) {
+                    run.timeline.record_result(&timing.track_id, result);
+                    continue;
+                }
+                let started = Instant::now();
+                if world.rlva.has("showloc") {
+                    run.timeline.record_result(&timing.track_id, SampleResult::Dropped);
+                    run.finish(applied, "recorded_target_permission_revoked");
+                    continue;
+                }
+                let revision = format!("{id}-{}", timing.sequence);
+                let mut observation = Building::recording_snapshot(objects, world, &track, &revision, unix, now);
+                if let Ok(snapshot) = &mut observation {
+                    raw.apply_to_snapshot(snapshot, predicted);
+                }
+                if matches!(observation, Err(Availability::PermissionDenied)) {
+                    run.timeline.record_result(&timing.track_id, SampleResult::Dropped);
+                    run.finish(applied, "recorded_target_permission_revoked");
+                    continue;
+                }
+                let report = observation.is_ok().then(|| network_report(world, &track.object_id)).flatten();
+                if observation.is_err() {
+                    // No incoming timestamp or report serial is persisted for an
+                    // unresolved target. Start with a fresh keyframe on recovery.
+                    run.previous.remove(&track.track_id);
+                    run.timeline.record_observation(&track.track_id, None, micros(started.elapsed()));
+                    run.timeline.record_result(&track.track_id, SampleResult::Dropped);
+                } else {
+                    run.store_sample(timing, &track, observation, report, micros(started.elapsed()));
+                }
+                let spent = started.elapsed();
+                *event_work = event_work.saturating_add(spent);
+                run.sampling_work.total_us = run.sampling_work.total_us.saturating_add(micros(spent));
+                run.sampling_work.peak_us = run.sampling_work.peak_us.max(micros(spent));
+            }
+        }
+    }
+
+    pub fn prune_rolling(&mut self) {
+        for run in self.runs.values_mut() {
+            run.prune_rolling();
+        }
+    }
+
     pub fn tick(
         &mut self,
         objects: &mut Objects,
@@ -536,6 +758,7 @@ impl Recordings {
         now: Instant,
     ) {
         self.recovery.poll();
+        self.prune_rolling();
         self.poll_query(objects, world, allow_read, allow_camera, now);
         if let Some(replay) = &mut self.replay {
             replay.poll(objects, world, allow_read, now);
@@ -548,7 +771,8 @@ impl Recordings {
         let elapsed = clock.elapsed(now);
         let unix = clock.unix(elapsed);
         let mut deleted = Vec::new();
-        let mut budget = FrameBudget::default();
+        let mut budget = std::mem::take(&mut self.event_budget);
+        let event_work = std::mem::take(&mut self.event_work);
         let frame_started = Instant::now();
         // Rotate session priority when all requested rates align on a frame.
         let ids: Vec<_> = self.runs.keys().cloned().collect();
@@ -569,12 +793,14 @@ impl Recordings {
             }
             if let Some(error) = run.writer.status().error {
                 if run.timeline.phase != Phase::Failed {
+                    self.rendered_frames.discard_recording(id, run);
                     run.timeline.fail(elapsed, &error);
                     run.finish(elapsed, &error);
                 }
                 continue;
             }
             if !allow_read {
+                self.rendered_frames.discard_recording(id, run);
                 run.finish(elapsed, "permission_revoked");
                 continue;
             }
@@ -595,6 +821,7 @@ impl Recordings {
             }
             let due = run.timeline.due(elapsed);
             if run.timeline.phase == Phase::Stopped {
+                self.rendered_frames.discard_recording(id, run);
                 run.finish(elapsed, "duration_complete");
                 continue;
             }
@@ -603,7 +830,7 @@ impl Recordings {
             }
             let run_started = Instant::now();
             for timing in due {
-                if let Err(result) = budget.claim(frame_started.elapsed()) {
+                if let Err(result) = budget.claim(event_work.saturating_add(frame_started.elapsed())) {
                     run.timeline.record_result(&timing.track_id, result);
                     continue;
                 }
@@ -611,73 +838,11 @@ impl Recordings {
                     continue;
                 };
                 let revision = format!("{}-{}", id, timing.sequence);
-                let mut new_previous = None;
-                let mut unavailable = None;
                 let sampling_started = Instant::now();
                 let observation = Building::recording_snapshot_with_scene(objects, world, scene, &track, &revision, unix, now);
                 let snapshot_us = micros(sampling_started.elapsed());
                 let report = observation.is_ok().then(|| network_report(world, &track.object_id)).flatten();
-                run.timeline.record_observation(&timing.track_id, report, snapshot_us);
-                let payload = match observation {
-                    Ok(snapshot) => {
-                        run.triggers.observe(&timing.track_id, timing.elapsed_us, Some(&snapshot));
-                        run.unavailable.remove(&timing.track_id);
-                        let before = run.previous.get(&timing.track_id);
-                        let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
-                        if track.cadence.on_change() && delta.as_ref().is_some_and(|patch| !patch.changed()) {
-                            run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
-                            continue;
-                        }
-                        let since = before.map_or(recording::KEYFRAME_INTERVAL, |prior| prior.since_keyframe);
-                        let (payload, count) = match delta {
-                            Some(delta) if since < recording::KEYFRAME_INTERVAL => (Payload::Delta { delta }, since + 1),
-                            _ => (
-                                Payload::Keyframe {
-                                    snapshot: snapshot.clone(),
-                                },
-                                0,
-                            ),
-                        };
-                        new_previous = Some(Previous {
-                            snapshot,
-                            since_keyframe: count,
-                        });
-                        payload
-                    }
-                    Err(availability) => {
-                        run.triggers.observe(&timing.track_id, timing.elapsed_us, None);
-                        run.previous.remove(&timing.track_id);
-                        if track.cadence.on_change() && run.unavailable.get(&timing.track_id) == Some(&availability) {
-                            run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
-                            continue;
-                        }
-                        unavailable = Some(availability);
-                        Payload::Unavailable { availability }
-                    }
-                };
-                let track_id = timing.track_id.clone();
-                let sample_time = timing.elapsed_us;
-                let sample_seq = timing.sequence;
-                let missed = timing.missed_intervals;
-                let available = new_previous.is_some();
-                match run.writer.enqueue(JournalEvent::Sample {
-                    sample: Sample { timing, payload },
-                }) {
-                    Enqueue::Queued => {
-                        run.triggers
-                            .note_queued_sample(&track_id, sample_time, sample_seq, available, missed);
-                        run.timeline.record_result(&track_id, SampleResult::Queued);
-                        if let Some(previous) = new_previous {
-                            run.previous.insert(track_id.clone(), previous);
-                        }
-                        if let Some(state) = unavailable {
-                            run.unavailable.insert(track_id, state);
-                        }
-                    }
-                    Enqueue::Full | Enqueue::Closed => {
-                        run.timeline.record_result(&track_id, SampleResult::QueueDropped);
-                    }
-                }
+                run.store_sample(timing, &track, observation, report, snapshot_us);
             }
             if run.timeline.phase == Phase::Running {
                 let relative = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
@@ -724,8 +889,9 @@ impl Recordings {
         self.replay = None;
         let Some(clock) = &self.clock else { return };
         let elapsed = clock.elapsed(now);
-        for run in self.runs.values_mut() {
+        for (id, run) in &mut self.runs {
             if matches!(run.timeline.phase, Phase::Scheduled | Phase::Running) {
+                self.rendered_frames.discard_recording(id, run);
                 run.finish(elapsed, "user_cancelled");
             }
         }
@@ -735,7 +901,8 @@ impl Recordings {
         self.replay = None;
         let Some(clock) = &self.clock else { return };
         let elapsed = clock.elapsed(now);
-        for run in self.runs.values_mut() {
+        for (id, run) in &mut self.runs {
+            self.rendered_frames.discard_recording(id, run);
             run.finish(elapsed, reason);
         }
     }

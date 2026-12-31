@@ -4626,3 +4626,132 @@ fn environment_recording_observes_received_wind_known_parcel_and_local_lighting(
     assert_eq!(after.fields["environment.wind_age"].value, Some(json!(0.0)));
     assert_eq!(after.fields["environment.parcel_flags"].availability, Availability::Unknown);
 }
+
+#[test]
+fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame() {
+    use aurora_net::objects::TerseUpdate;
+    use folderstorm_mcp_bridge::protocol::recording;
+
+    let now = Instant::now();
+    let mut world = plaza();
+    let region = world.main_region.expect("demo region");
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    read(&mut desk, &world, now).expect("permitted recorded object");
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({
+            "viewer_session": session, "client_request_id": "native-report-cadence",
+            "config": {"duration_ms":2000,"tracks":[{
+                "track_id":"native", "object_id":the_box(),
+                "fields":["motion.reported_position","motion.velocity","timing.update_serial"],
+                "cadence":{"mode":"every_received_update"}
+            }]}
+        }),
+    );
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("create native event track")["recording_id"].clone();
+    let args = json!({"viewer_session":session,"recording_id":id});
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    assert!(desk.recording_received_targets().contains(&the_box()));
+
+    let update = crate::demo::events()
+        .into_iter()
+        .find_map(|event| match event {
+            NetEvent::ObjectUpdates { objects, .. } => objects.into_iter().find(|o| o.full_id == the_box()),
+            _ => None,
+        })
+        .expect("demo full report");
+    let first_pos = update.position;
+    let full_raw = super::ReceivedMotion::full(&update);
+    let idx = world.objects.upsert_at(
+        region,
+        update.clone(),
+        Some(now + Duration::from_millis(15)),
+        now + Duration::from_millis(20),
+    );
+    desk.record_received(&world, the_box(), full_raw);
+    let second_pos = first_pos + Vec3::X;
+    let terse = TerseUpdate {
+        local_id: update.local_id,
+        state: update.state,
+        is_avatar: false,
+        foot_plane: None,
+        position: second_pos,
+        velocity: Vec3::new(2.0, 3.0, 0.0),
+        acceleration: Vec3::ZERO,
+        rotation: update.rotation,
+        angular_velocity: Vec3::ZERO,
+        texture_entry: None,
+    };
+    world
+        .objects
+        .apply_terse_at(idx, &terse, Some(now + Duration::from_millis(21)), now + Duration::from_millis(22));
+    desk.record_received(&world, the_box(), super::ReceivedMotion::terse(&terse));
+    // Only now does the viewer reach its ordinary frame sampling pass.
+    let end = now + Duration::from_millis(200);
+    desk.tick_reads(&world, end);
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let (stop, answer) = call(recording::STOP, args.clone());
+    desk.take(stop, &view, end);
+    assert_eq!(answered(&answer).expect("stop")["phase"], "stopped");
+    let mut status = json!(null);
+    for _ in 0..300 {
+        let (call, answer) = call(recording::STATUS, args.clone());
+        desk.take(call, &view, end);
+        status = answered(&answer).expect("status");
+        if status["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["storage"]["finalized"], true);
+    assert_eq!(status["tracks"]["native"]["due"], 2);
+    assert_eq!(status["storage"]["samples_written"], 2);
+    assert_eq!(status["tracks"]["native"]["distinct_report_observations"], 2);
+    assert!(status["track_rates"]["native"]["requested_max_hz"].is_null());
+    let (query, answer) = call(
+        recording::QUERY,
+        json!({
+            "viewer_session":session, "recording_id":id, "track_id":"native", "start_us":0, "end_us":200000
+        }),
+    );
+    desk.take(query, &view, end);
+    let mut page = None;
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        if let Ok(result) = answer.try_recv() {
+            page = Some(result.expect("native query"));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let page = page.expect("committed query");
+    let rows = page["samples"].as_array().expect("native samples");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0]["snapshot"]["fields"]["motion.reported_position"]["value"],
+        json!(first_pos.to_array())
+    );
+    assert_eq!(
+        rows[1]["snapshot"]["fields"]["motion.reported_position"]["value"],
+        json!(second_pos.to_array())
+    );
+    assert_eq!(rows[1]["snapshot"]["fields"]["motion.velocity"]["value"], json!([2.0, 3.0, 0.0]));
+    assert_eq!(rows[0]["timing"]["source_event"]["received_offset_us"], 15000);
+    assert_eq!(rows[0]["timing"]["source_event"]["applied_us"], 20000);
+    assert_eq!(rows[0]["timing"]["source_event"]["full"], true);
+    assert_eq!(rows[1]["timing"]["source_event"]["received_offset_us"], 21000);
+    assert_eq!(rows[1]["timing"]["source_event"]["applied_us"], 22000);
+    assert_eq!(rows[1]["timing"]["source_event"]["full"], false);
+    assert!(rows[1]["timing"]["source_event"]["report_serial"].as_u64() > rows[0]["timing"]["source_event"]["report_serial"].as_u64());
+    let (delete, answer) = call(recording::DELETE, args);
+    desk.take(delete, &view, end);
+    assert!(answered(&answer).is_ok());
+}

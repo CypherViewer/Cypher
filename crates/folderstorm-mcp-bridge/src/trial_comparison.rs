@@ -194,6 +194,7 @@ mod tests {
                 elapsed_us: time,
                 scheduled_us: time,
                 missed_intervals: 0,
+                source_event: None,
             },
             snapshot: value.map(|value| Snapshot {
                 schema_version: 1,
@@ -220,6 +221,7 @@ mod tests {
                 point(300_000, 3, Some(3.0)),
             ],
             truncated: false,
+            retained_start_us: None,
         };
         let mut candidate = Window {
             samples: vec![
@@ -230,6 +232,7 @@ mod tests {
                 point(700_000, 5, Some(3.5)),
             ],
             truncated: false,
+            retained_start_us: None,
         };
         let alignment = Alignment {
             start_offset_us: 0,

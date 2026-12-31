@@ -92,6 +92,8 @@ pub struct Submitted<R> {
     pub previous: Option<R>,
     /// Time spent waiting for the worker to be free (back-pressure).
     pub waited: Duration,
+    /// The instant the worker job was actually handed over.
+    pub handed_at: Instant,
 }
 
 pub struct Owner<J, R>(Arc<Shared<J, R>>);
@@ -128,7 +130,11 @@ impl<J, R> Owner<J, R> {
         let now = Instant::now();
         s.handed = Some((now, self.0.setup.spent_at(now)));
         self.0.to_worker.notify_one();
-        Ok(Submitted { previous, waited })
+        Ok(Submitted {
+            previous,
+            waited,
+            handed_at: now,
+        })
     }
 
     /// Wait for the job handed over to be done; its result unless already

@@ -3,7 +3,7 @@ use super::*;
 use folderstorm_mcp_bridge::{
     object_properties::{Freshness, Source, ValueKind, field_spec},
     recording::TrackConfig,
-    recording_store::{MAX_SUMMARY_SAMPLES, WindowRequest, visit_track_window},
+    recording_store::{MAX_SUMMARY_SAMPLES, WindowRequest, visit_track_window_with_retention},
 };
 use serde::Serialize;
 use std::{io, path::Path};
@@ -123,7 +123,7 @@ pub(super) fn read(
     let mut buckets = vec![Bucket::default(); request.buckets];
     let mut extrema = Bucket::default();
     let span = end.saturating_sub(start).max(1);
-    let truncated = visit_track_window(
+    let visit = visit_track_window_with_retention(
         root,
         recording_id,
         &track.track_id,
@@ -187,7 +187,7 @@ pub(super) fn read(
         .filter(|value| value.is_finite());
     let scheduled = coverage.observed.saturating_add(coverage.missed_intervals);
     Ok(
-        json!({"recording_id":recording_id,"track_id":track.track_id,"start_us":start,"end_us":end,"storage_finalized_at_request":finalized,"truncated":truncated,"summary":{"selection":request,"units":field_spec(&request.field).map(|field|field.units),"count":values.len(),"mean":mean,"minimum":extrema.minimum,"maximum":extrema.maximum,"first":extrema.first,"last":extrema.last,"percentiles":{"p05":percentile(&values,0.05),"p50":percentile(&values,0.5),"p95":percentile(&values,0.95)},"buckets":buckets,"coverage":{"observed":coverage.observed,"excluded":coverage.excluded,"unavailable":coverage.unavailable,"filtered":coverage.filtered,"missed_intervals":coverage.missed_intervals,"first_observed_us":coverage.first_us,"last_observed_us":coverage.last_us,"observed_schedule_fraction":(scheduled>0).then(||coverage.observed as f64 / scheduled as f64)},"raw_evidence_retained":true}}),
+        json!({"recording_id":recording_id,"track_id":track.track_id,"start_us":start,"end_us":end,"storage_finalized_at_request":finalized,"truncated":visit.truncated,"retained_start_us":visit.retained_start_us,"history_evicted":visit.retained_start_us.is_some_and(|cutoff|start<cutoff),"summary":{"selection":request,"units":field_spec(&request.field).map(|field|field.units),"count":values.len(),"mean":mean,"minimum":extrema.minimum,"maximum":extrema.maximum,"first":extrema.first,"last":extrema.last,"percentiles":{"p05":percentile(&values,0.05),"p50":percentile(&values,0.5),"p95":percentile(&values,0.95)},"buckets":buckets,"coverage":{"observed":coverage.observed,"excluded":coverage.excluded,"unavailable":coverage.unavailable,"filtered":coverage.filtered,"missed_intervals":coverage.missed_intervals,"first_observed_us":coverage.first_us,"last_observed_us":coverage.last_us,"observed_schedule_fraction":(scheduled>0).then(||coverage.observed as f64 / scheduled as f64)},"raw_evidence_retained":visit.retained_start_us.is_none_or(|cutoff|start>=cutoff)}}),
     )
 }
 

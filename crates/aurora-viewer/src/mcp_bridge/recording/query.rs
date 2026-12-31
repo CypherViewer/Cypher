@@ -141,6 +141,7 @@ fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: b
     let mut total = 0usize;
     let mut last_sequence = None;
     let mut truncated = window.truncated;
+    let retained_start_us = window.retained_start_us;
     for mut sample in window.samples {
         if let Some(snapshot) = &mut sample.snapshot {
             if Uuid::parse_str(&snapshot.object_id).ok() != Some(object) {
@@ -180,6 +181,7 @@ fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: b
         "recording_id":request.recording_id,"track_id":request.track_id,
         "start_us":request.start_us,"end_us":request.end_us,"after_sequence":request.after_sequence,
         "storage_finalized_at_request":finalized,"samples":samples,"truncated":truncated,
+        "retained_start_us":retained_start_us,"history_evicted":retained_start_us.is_some_and(|cutoff|request.start_us<cutoff),
         "last_sequence":last_sequence, "next_after_sequence":if truncated {last_sequence} else {None}
     }))
 }
@@ -403,7 +405,15 @@ impl Recordings {
                                 )
                             })
                         })
-                        .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
+                        .and_then(|()| {
+                            result.map_err(|failure| {
+                                if failure.kind() == io::ErrorKind::WouldBlock {
+                                    err(ErrorCode::Busy, "retention advanced while preparing the export; retry the query")
+                                } else {
+                                    err(ErrorCode::Internal, "could not reconstruct recorded window")
+                                }
+                            })
+                        });
                     call.answer(result);
                 }
             }

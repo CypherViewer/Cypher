@@ -195,6 +195,7 @@ mod preview_blend;
 mod preview_mesh;
 mod preview_mips;
 mod preview_veil;
+mod primary_frames;
 pub mod probes;
 pub mod projector_shadows;
 #[cfg(test)]
@@ -288,6 +289,7 @@ pub use hud::HudView;
 pub use label_depth::{WORLD_OVERLAY_NEAR_W, clip_world_line, world_label_at, world_label_of, world_line_at};
 pub use main_thread::{GpuInfo, Renderer, VulkanLimits};
 pub use outside::{OutsideEvent, OutsideFrame, same_picture};
+pub use primary_frames::{PrimaryFrameAck, PrimaryFrameBatch, PrimaryFrameSubmission, PrimaryFrameSubmissions};
 /// The window's settings trace nothing for DLSS Ray Reconstruction
 /// (`RenderSettings::dlss_rr`) to clean up: Preferences says so when it is
 /// chosen and ready.

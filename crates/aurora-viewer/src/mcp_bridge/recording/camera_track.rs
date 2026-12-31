@@ -47,6 +47,10 @@ pub(super) struct Track {
     fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
     last_resolved: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
     frames: Vec<CameraFrame>,
+    frame_ordinals: Vec<u64>,
+    accepted_frames: u64,
+    accepted_images: u64,
+    accepted_per_view: [u64; recording::MAX_CAMERA_VIEWS],
     pending: Option<PendingFrame>,
 }
 
@@ -234,6 +238,16 @@ impl Track {
 
     fn commit(&mut self, frame: CameraFrame, writer: &Writer) {
         if writer.enqueue(JournalEvent::Camera { frame: frame.clone() }) == Enqueue::Queued {
+            self.accepted_frames = self.accepted_frames.saturating_add(1);
+            self.accepted_images = self.accepted_images.saturating_add(u64::from(frame.jpeg_base64.is_some()));
+            if let Some(count) = frame
+                .view_index
+                .checked_sub(1)
+                .and_then(|index| self.accepted_per_view.get_mut(index as usize))
+            {
+                *count = count.saturating_add(1);
+            }
+            self.frame_ordinals.push(self.accepted_frames);
             self.frames.push(frame);
         } else {
             self.queue_drops = self.queue_drops.saturating_add(1);
@@ -381,10 +395,29 @@ impl Track {
         self.commit(pending.frame, writer);
     }
 
-    pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<&CameraFrame> {
+    pub(super) fn prune_before(&mut self, cutoff: u64) {
+        // Completion of an older pending frame can follow a newer busy-gap
+        // record. Keep the original enqueue ordinal for commit accounting.
+        let frames = &self.frames;
+        let mut index = 0;
+        self.frame_ordinals.retain(|_| {
+            let keep = frames[index].requested_us >= cutoff;
+            index += 1;
+            keep
+        });
+        self.frames.retain(|frame| frame.requested_us >= cutoff);
+    }
+
+    fn committed_frames(&self, committed: u64) -> impl Iterator<Item = &CameraFrame> {
         self.frames
             .iter()
-            .take(committed as usize)
+            .zip(&self.frame_ordinals)
+            .filter(move |(_, ordinal)| **ordinal <= committed)
+            .map(|(frame, _)| frame)
+    }
+
+    pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<&CameraFrame> {
+        self.committed_frames(committed)
             .filter(|frame| frame.view_index == view_index && frame.jpeg_base64.is_some())
             .min_by_key(|frame| frame.requested_us.abs_diff(time))
             .filter(|frame| frame.requested_us.abs_diff(time) <= gap)
@@ -396,9 +429,7 @@ impl Track {
 
     pub(super) fn portable_page(&self, start: u64, end: u64, after: u64, include_images: bool, committed: u64) -> Value {
         let mut matches = self
-            .frames
-            .iter()
-            .take(committed as usize)
+            .committed_frames(committed)
             .filter(|frame| frame.sequence > after && (start..=end).contains(&frame.requested_us));
         let mut bytes = 0usize;
         let mut rows = Vec::new();
@@ -424,8 +455,8 @@ impl Track {
     }
 
     pub(super) fn status(&self) -> Value {
-        json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.frames.len(),
-            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":([1,2].map(|index|self.frames.iter().filter(|frame|frame.view_index==index).count())),"pending":self.pending.is_some()})
+        json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.accepted_frames,"retained_frames":self.frames.len(),
+            "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":self.accepted_per_view,"pending":self.pending.is_some()})
     }
 }
 
@@ -545,13 +576,11 @@ impl Recordings {
             .objects
             .world
             .ok_or_else(|| err(ErrorCode::NotReady, "viewer world unavailable"))?;
-        let committed = run.writer.status().camera_frames_written as usize;
+        let committed = run.writer.status().camera_frames_written;
         if let Some(sequence) = args.sequence {
             let frame = run
                 .camera
-                .frames
-                .iter()
-                .take(committed)
+                .committed_frames(committed)
                 .find(|frame| frame.sequence == sequence && args.view_index.is_none_or(|index| index == frame.view_index))
                 .ok_or_else(|| err(ErrorCode::NotFound, "committed camera frame not found"))?;
             target_access(
@@ -560,7 +589,7 @@ impl Recordings {
                 config.view_at(frame.view_index).ok_or_else(|| invalid("unknown camera view"))?,
                 now,
             )?;
-            return Ok(json!({"recording_id":args.recording_id,"frame":frame}));
+            return Ok(json!({"recording_id":args.recording_id,"frame":frame,"retained_start_us":run.retention_start()}));
         }
         if let Some(index) = args.view_index {
             target_access(
@@ -574,9 +603,7 @@ impl Recordings {
         }
         let mut matches = run
             .camera
-            .frames
-            .iter()
-            .take(committed)
+            .committed_frames(committed)
             .filter(|frame| frame.sequence > args.after_sequence && args.view_index.is_none_or(|index| index == frame.view_index));
         let mut frames = Vec::new();
         for frame in matches.by_ref().take(16) {
@@ -591,7 +618,9 @@ impl Recordings {
         let next = truncated
             .then(|| frames.last().and_then(|frame| frame["sequence"].as_u64()))
             .flatten();
-        Ok(json!({"recording_id":args.recording_id,"frames":frames,"truncated":truncated,"next_after_sequence":next}))
+        Ok(
+            json!({"recording_id":args.recording_id,"frames":frames,"truncated":truncated,"next_after_sequence":next,"retained_start_us":run.retention_start()}),
+        )
     }
 }
 

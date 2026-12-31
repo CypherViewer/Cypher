@@ -194,6 +194,8 @@ pub enum Cadence {
     Interval { milliseconds: u64 },
     Hz { hz: u64 },
     OnChange { min_interval_ms: u64 },
+    EveryReceivedUpdate,
+    EveryRenderedFrame,
 }
 
 impl Cadence {
@@ -203,11 +205,20 @@ impl Cadence {
             Self::OnChange { min_interval_ms } => min_interval_ms,
             Self::Hz { hz } if (1..=20).contains(&hz) => return Ok(1_000_000 / hz),
             Self::Hz { .. } => return Err("hz must be from 1 to 20"),
+            Self::EveryReceivedUpdate | Self::EveryRenderedFrame => return Err("native event cadence has no periodic interval"),
         };
         if !(MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&millis) {
             return Err("sample interval must be from 50 to 10000 milliseconds");
         }
         Ok(millis * 1000)
+    }
+
+    pub fn period_us(self) -> Result<Option<u64>, &'static str> {
+        if matches!(self, Self::EveryReceivedUpdate | Self::EveryRenderedFrame) {
+            Ok(None)
+        } else {
+            self.interval_us().map(Some)
+        }
     }
 
     pub fn on_change(self) -> bool {
@@ -493,6 +504,8 @@ pub struct CameraFrame {
 pub struct Config {
     pub tracks: Vec<TrackConfig>,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolling_retention_ms: Option<u64>,
     #[serde(default)]
     pub start_delay_ms: u64,
     #[serde(default)]
@@ -512,6 +525,12 @@ impl Config {
             return Err("duration or scheduled delay is outside the recording limits");
         }
         if self
+            .rolling_retention_ms
+            .is_some_and(|retention| !(1000..=self.duration_ms).contains(&retention))
+        {
+            return Err("rolling retention must be from 1000 ms to the recording duration");
+        }
+        if self
             .camera
             .as_ref()
             .is_some_and(|camera| !camera.validate(self.duration_ms, &self.tracks))
@@ -529,6 +548,7 @@ impl Config {
         }
         let mut ids = BTreeSet::new();
         let mut rate = 0;
+        let mut event_tracks = 0;
         for track in &self.tracks {
             if !valid_token(&track.track_id) || !ids.insert(&track.track_id) || !valid_token(&track.object_id) {
                 return Err("invalid or repeated track selector");
@@ -543,6 +563,9 @@ impl Config {
             for path in &track.fields {
                 let spec = field_spec(path).ok_or("unknown property recording path")?;
                 uses_faces |= spec.face;
+                if path.starts_with("motion.rendered_") && track.cadence != Cadence::EveryRenderedFrame {
+                    return Err("rendered model fields require every_rendered_frame cadence");
+                }
             }
             if track.faces.len() > MAX_FACES
                 || track.faces.iter().any(|face| *face >= 64)
@@ -581,10 +604,20 @@ impl Config {
                 }
                 rays += if probe.sweep_radius_mm == 0 { 1 } else { 5 };
             }
-            if rays > 10 || configured && track.cadence.interval_us()? < 200_000 {
-                return Err("configured probes permit at most 10 sampled rays per observation and 5 Hz");
+            if let Some(period) = track.cadence.period_us()? {
+                if rays > 10 || configured && period < 200_000 {
+                    return Err("configured probes permit at most 10 sampled rays per observation and 5 Hz");
+                }
+                rate += 1_000_000_u64.div_ceil(period);
+            } else {
+                if configured {
+                    return Err("configured probes require a periodic cadence");
+                }
+                event_tracks += 1;
             }
-            rate += 1_000_000_u64.div_ceil(track.cadence.interval_us()?);
+        }
+        if event_tracks > 4 {
+            return Err("at most four native event tracks per recording");
         }
         if rate > MAX_AGGREGATE_HZ {
             return Err("aggregate requested sample rate exceeds 80 Hz");
@@ -624,6 +657,8 @@ pub struct TrackStats {
     pub repeated_report_observations: u64,
     pub unavailable_report_observations: u64,
     pub received_reports_between_samples: u64,
+    pub event_lock_drops: u64,
+    pub event_missing_results: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,7 +671,7 @@ pub struct NetworkReportStamp {
 
 #[derive(Clone, Debug)]
 struct Clock {
-    period_us: u64,
+    period_us: Option<u64>,
     next_us: u64,
     stats: TrackStats,
     last_report: Option<NetworkReportStamp>,
@@ -650,6 +685,30 @@ pub struct Due {
     pub elapsed_us: u64,
     pub scheduled_us: u64,
     pub missed_intervals: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_event: Option<SourceEvent>,
+}
+
+/// Native event provenance. Receipt and application share recording time;
+/// receipt may precede the recording start if its application was queued.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceEvent {
+    ReceivedUpdate {
+        received_offset_us: i64,
+        applied_us: u64,
+        report_serial: u64,
+        full: bool,
+    },
+    RenderedFrame {
+        frame_index: u64,
+        submitted_us: u64,
+        acknowledged_us: u64,
+        received_us: u64,
+        presented: bool,
+        unshown: bool,
+        window_refused: bool,
+    },
 }
 
 /// A deterministic monotonic clock, with no I/O or sleep on the frame thread.
@@ -675,7 +734,7 @@ impl Timeline {
             .iter()
             .map(|track| {
                 Ok(Clock {
-                    period_us: track.cadence.interval_us()?,
+                    period_us: track.cadence.period_us()?,
                     next_us: 0,
                     stats: TrackStats::default(),
                     last_report: None,
@@ -742,14 +801,14 @@ impl Timeline {
         let mut next = self.config.clone();
         next.tracks[index].cadence = cadence;
         next.validate()?;
-        let period = cadence.interval_us()?;
+        let period = cadence.period_us()?;
         self.config = next;
         self.configuration_revision = self.configuration_revision.saturating_add(1);
         self.clocks[index].period_us = period;
         self.clocks[index].next_us = if self.phase == Phase::Scheduled {
             self.started_us.unwrap_or(now_us)
         } else {
-            now_us.saturating_add(period)
+            now_us.saturating_add(period.unwrap_or(0))
         };
         Ok(true)
     }
@@ -773,12 +832,15 @@ impl Timeline {
             let index = (self.round_robin + offset) % count;
             let track = &self.config.tracks[index];
             let clock = &mut self.clocks[index];
+            let Some(period) = clock.period_us else {
+                continue;
+            };
             if now_us < clock.next_us {
                 continue;
             }
-            let missed = (now_us - clock.next_us) / clock.period_us;
-            let scheduled = clock.next_us.saturating_add(missed.saturating_mul(clock.period_us));
-            clock.next_us = scheduled.saturating_add(clock.period_us);
+            let missed = (now_us - clock.next_us) / period;
+            let scheduled = clock.next_us.saturating_add(missed.saturating_mul(period));
+            clock.next_us = scheduled.saturating_add(period);
             clock.stats.due = clock.stats.due.saturating_add(1);
             clock.stats.missed = clock.stats.missed.saturating_add(missed);
             let lateness = now_us.saturating_sub(scheduled);
@@ -792,12 +854,65 @@ impl Timeline {
                 elapsed_us: now_us - start,
                 scheduled_us: scheduled - start,
                 missed_intervals: missed,
+                source_event: None,
             });
         }
         if !due.is_empty() {
             self.round_robin = (self.round_robin + 1) % count;
         }
         due
+    }
+
+    /// Admit each native report independently of periodic sampling. The
+    /// caller records the outcome even if the frame or writer budget sheds it.
+    pub fn received_due(&mut self, track_id: &str, applied: u64, received: u64, serial: u64, full: bool) -> Option<Due> {
+        let mut due = self.event_due(track_id, applied, Cadence::EveryReceivedUpdate)?;
+        let start = self.started_us?;
+        let received_offset_us = if received >= start {
+            i64::try_from(received - start).unwrap_or(i64::MAX)
+        } else {
+            -i64::try_from(start - received).unwrap_or(i64::MAX)
+        };
+        due.scheduled_us = received.saturating_sub(start);
+        due.source_event = Some(SourceEvent::ReceivedUpdate {
+            received_offset_us,
+            applied_us: due.elapsed_us,
+            report_serial: serial,
+            full,
+        });
+        Some(due)
+    }
+
+    pub fn rendered_due(&mut self, track_id: &str, submitted: u64) -> Option<Due> {
+        self.event_due(track_id, submitted, Cadence::EveryRenderedFrame)
+    }
+
+    fn event_due(&mut self, track_id: &str, event_us: u64, cadence: Cadence) -> Option<Due> {
+        let start = self.started_us?;
+        if self.phase == Phase::Scheduled && event_us >= start {
+            self.phase = Phase::Running;
+        }
+        if self.phase != Phase::Running || event_us < start || event_us - start >= self.config.duration_ms * 1000 {
+            return None;
+        }
+        let index = self
+            .config
+            .tracks
+            .iter()
+            .position(|track| track.track_id == track_id && track.cadence == cadence)?;
+        let clock = &mut self.clocks[index];
+        clock.stats.due = clock.stats.due.saturating_add(1);
+        self.sequence = self.sequence.saturating_add(1);
+        let elapsed_us = event_us - start;
+        Some(Due {
+            track_id: track_id.to_owned(),
+            configuration_revision: self.configuration_revision,
+            sequence: self.sequence,
+            elapsed_us,
+            scheduled_us: elapsed_us,
+            missed_intervals: 0,
+            source_event: None,
+        })
     }
 
     pub fn track(&self, id: &str) -> Option<&TrackConfig> {
@@ -811,6 +926,24 @@ impl Timeline {
             .zip(&self.clocks)
             .map(|(track, clock)| (track.track_id.clone(), clock.stats.clone()))
             .collect()
+    }
+
+    pub fn record_event_lock_drops(&mut self, track: &str, count: u64) {
+        if let Some(index) = self.config.tracks.iter().position(|entry| entry.track_id == track) {
+            let stats = &mut self.clocks[index].stats;
+            stats.event_lock_drops = stats.event_lock_drops.saturating_add(count);
+            self.sequence = self.sequence.saturating_add(count);
+            stats.due = stats.due.saturating_add(count);
+            stats.dropped = stats.dropped.saturating_add(count);
+        }
+    }
+
+    pub fn record_event_missing_result(&mut self, track: &str) {
+        if let Some(index) = self.config.tracks.iter().position(|entry| entry.track_id == track) {
+            let stats = &mut self.clocks[index].stats;
+            stats.event_missing_results = stats.event_missing_results.saturating_add(1);
+            stats.dropped = stats.dropped.saturating_add(1);
+        }
     }
 
     pub fn record_result(&mut self, track: &str, result: SampleResult) {
@@ -1006,6 +1139,98 @@ mod tests {
     }
 
     #[test]
+    fn rendered_frame_admission_is_independent_of_periodic_and_received_events() {
+        let mut config = Config {
+            tracks: vec![
+                track("native-frame", Cadence::EveryRenderedFrame),
+                track("native-report", Cadence::EveryReceivedUpdate),
+            ],
+            duration_ms: 1000,
+            start_delay_ms: 10,
+            capture_controls: false,
+            camera: None,
+            rolling_retention_ms: None,
+            script_diagnostics: vec![],
+        };
+        config.tracks[0].fields = vec!["motion.rendered_position".into()];
+        let mut timeline = Timeline::new(config.clone()).expect("mixed event capture");
+        timeline.start(100).expect("scheduled");
+        assert!(timeline.rendered_due("native-frame", 10000).is_none());
+        let first = timeline.rendered_due("native-frame", 10100).expect("first submission");
+        let second = timeline.rendered_due("native-frame", 10101).expect("second submission");
+        assert_eq!(first.elapsed_us, 0);
+        assert_eq!(second.elapsed_us, 1);
+        assert_eq!(first.sequence + 1, second.sequence);
+        assert!(timeline.due(20000).is_empty());
+        assert!(timeline.received_due("native-frame", 20100, 20000, 5, true).is_none());
+        let report = timeline
+            .received_due("native-report", 20100, 20000, 5, true)
+            .expect("separate native report");
+        assert_eq!(report.sequence, second.sequence + 1);
+        timeline.record_event_missing_result("native-frame");
+        assert_eq!(timeline.stats()["native-frame"].due, 2);
+        assert_eq!(timeline.stats()["native-frame"].event_missing_results, 1);
+        assert_eq!(timeline.stats()["native-frame"].dropped, 1);
+        assert!(timeline.update_cadence("native-frame", Cadence::Hz { hz: 5 }, 20200).is_err());
+        config.tracks[0].cadence = Cadence::EveryReceivedUpdate;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn received_updates_are_not_periodic_and_preserve_each_native_event() {
+        let config = Config {
+            tracks: vec![track("native", Cadence::EveryReceivedUpdate), track("slow", Cadence::Hz { hz: 1 })],
+            duration_ms: 2500,
+            start_delay_ms: 0,
+            capture_controls: false,
+            camera: None,
+            rolling_retention_ms: None,
+            script_diagnostics: vec![],
+        };
+        let mut timeline = Timeline::new(config).expect("mixed cadence");
+        timeline.start(1000).expect("start");
+        let initial = timeline.due(1000);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].track_id, "slow");
+        let first = timeline.received_due("native", 1010, 999, 4, true).expect("received full report");
+        let second = timeline
+            .received_due("native", 1011, 1005, 5, false)
+            .expect("received terse report");
+        assert_eq!(first.sequence + 1, second.sequence);
+        assert_eq!(
+            first.source_event,
+            Some(SourceEvent::ReceivedUpdate {
+                received_offset_us: -1,
+                applied_us: 10,
+                report_serial: 4,
+                full: true,
+            })
+        );
+        assert_eq!(
+            second.source_event,
+            Some(SourceEvent::ReceivedUpdate {
+                received_offset_us: 5,
+                applied_us: 11,
+                report_serial: 5,
+                full: false,
+            })
+        );
+        assert!(timeline.due(1100).is_empty(), "never infer a periodic event");
+        timeline.record_event_lock_drops("native", 2);
+        assert_eq!(timeline.stats()["native"].due, 4);
+        assert_eq!(timeline.stats()["native"].event_lock_drops, 2);
+        let last = timeline.received_due("native", 1140, 1130, 8, false).expect("next report");
+        assert_eq!(last.sequence, second.sequence + 3);
+        assert!(timeline.received_due("slow", 1150, 1145, 9, false).is_none());
+        timeline.update_cadence("native", Cadence::Hz { hz: 5 }, 1160).expect("rate update");
+        assert!(timeline.received_due("native", 1170, 1165, 10, false).is_none());
+        let periodic = timeline.due(201160);
+        assert_eq!(periodic.len(), 1);
+        assert!(periodic[0].source_event.is_none());
+        assert_eq!(periodic[0].configuration_revision, 2);
+    }
+
+    #[test]
     fn configured_probe_limits_require_explicit_tracked_targets_and_bounded_sampling() {
         let mut source = track("subject", Cadence::Hz { hz: 5 });
         let mut target = track("surface", Cadence::Hz { hz: 5 });
@@ -1027,6 +1252,7 @@ mod tests {
             start_delay_ms: 0,
             capture_controls: false,
             camera: None,
+            rolling_retention_ms: None,
             script_diagnostics: Vec::new(),
         };
         assert!(config.validate().is_ok());
@@ -1050,6 +1276,7 @@ mod tests {
             start_delay_ms: 500,
             capture_controls: false,
             camera: None,
+            rolling_retention_ms: None,
             script_diagnostics: Vec::new(),
         })
         .expect("config");
@@ -1077,6 +1304,7 @@ mod tests {
             start_delay_ms: 0,
             capture_controls: false,
             camera: None,
+            rolling_retention_ms: None,
             script_diagnostics: Vec::new(),
         })
         .expect("config");
@@ -1093,6 +1321,7 @@ mod tests {
             start_delay_ms: 0,
             capture_controls: false,
             camera: None,
+            rolling_retention_ms: None,
             script_diagnostics: Vec::new(),
         })
         .expect("config");
@@ -1177,6 +1406,7 @@ mod tests {
                 start_delay_ms: 0,
                 capture_controls: false,
                 camera: None,
+                rolling_retention_ms: None,
                 script_diagnostics: Vec::new(),
             })
             .is_err()
@@ -1190,6 +1420,7 @@ mod tests {
                 start_delay_ms: 0,
                 capture_controls: false,
                 camera: None,
+                rolling_retention_ms: None,
                 script_diagnostics: Vec::new(),
             })
             .is_err()

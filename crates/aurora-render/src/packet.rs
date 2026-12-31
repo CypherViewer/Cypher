@@ -124,6 +124,8 @@ pub(crate) struct FramePacket {
     pub output: Option<wgpu::Texture>,
     /// Frames handed over before this one.
     pub index: u64,
+    /// Opt-in observation of this native primary frame result.
+    pub track_primary: bool,
     pub writes: GpuWrites,
     pub uploads: FrameUploads,
     pub scene: SceneGpu,
@@ -182,6 +184,8 @@ pub(crate) struct FramePacket {
 
 pub(crate) struct FrameResult {
     pub index: u64,
+    /// Backend completion for a tracked native primary packet only.
+    pub primary_acknowledged_at: Option<Instant>,
     /// The renderer's side of the statistics (the scene's stores add theirs).
     pub stats: RenderStats,
     /// Last hover answer: world position under the requested pixel.

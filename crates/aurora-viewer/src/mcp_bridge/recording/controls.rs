@@ -7,20 +7,27 @@ const HEARTBEAT_US: u64 = 1_000_000;
 
 #[derive(Default)]
 pub(super) struct Trace {
-    events: Vec<ControlEvent>,
+    events: VecDeque<ControlEvent>,
+    accepted: u64,
     queue_drops: u64,
     capacity_drops: u64,
     coalesced_analog_observations: u64,
 }
 
 impl Trace {
+    pub(super) fn prune_before(&mut self, cutoff: u64) {
+        while self.events.front().is_some_and(|event| event.elapsed_us < cutoff) {
+            self.events.pop_front();
+        }
+    }
+
     pub(super) fn status(&self) -> Value {
-        json!({"accepted_events":self.events.len(),"queue_drops":self.queue_drops,
+        json!({"accepted_events":self.accepted,"retained_events":self.events.len(),"queue_drops":self.queue_drops,
             "capacity_drops":self.capacity_drops,"coalesced_analog_observations":self.coalesced_analog_observations})
     }
 
     fn observe(&mut self, state: ControlState, elapsed_us: u64, writer: &Writer) {
-        if let Some(previous) = self.events.last() {
+        if let Some(previous) = self.events.back() {
             let interval = elapsed_us.saturating_sub(previous.elapsed_us);
             if state == previous.state && interval < HEARTBEAT_US {
                 return;
@@ -35,12 +42,13 @@ impl Trace {
             return;
         }
         let event = ControlEvent {
-            sequence: self.events.len() as u64 + 1,
+            sequence: self.accepted.saturating_add(1),
             elapsed_us,
             state,
         };
         if writer.enqueue(JournalEvent::Control { event: event.clone() }) == Enqueue::Queued {
-            self.events.push(event);
+            self.accepted = event.sequence;
+            self.events.push_back(event);
         } else {
             self.queue_drops = self.queue_drops.saturating_add(1);
         }
@@ -133,7 +141,8 @@ mod replay_tests {
 
     #[test]
     fn replay_control_window_excludes_uncommitted_and_outside_samples() {
-        let trace = Trace {
+        let mut trace = Trace {
+            accepted: 4,
             events: (1..=4)
                 .map(|sequence| ControlEvent {
                     sequence,
@@ -150,5 +159,18 @@ mod replay_tests {
         assert_eq!(window.iter().map(|event| event.sequence).collect::<Vec<_>>(), vec![2, 3]);
         assert!(trace.committed_window(0, 500, 0).is_empty());
         assert!(trace.committed_window(500, 600, 4).is_empty());
+        trace.prune_before(250);
+        assert_eq!(trace.events.iter().map(|event| event.sequence).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(trace.status()["accepted_events"], 4);
+        assert_eq!(trace.status()["retained_events"], 2);
+        assert!(trace.anchor(2, 4).is_none());
+        assert_eq!(
+            trace
+                .committed_window(0, 500, 3)
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            vec![3]
+        );
     }
 }

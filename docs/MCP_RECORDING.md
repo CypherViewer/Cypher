@@ -43,7 +43,7 @@ The initial limits are four recordings per viewer session, eight tracks per reco
 
 Field permission checks run at each sample. A lost or refused object produces an availability record without protected values, clears the track's keyframe baseline, and the next authorized observation starts a fresh keyframe. Subsequent query/export must reauthorize old data as well. Only safe schema fields are persisted, never protected asset identities or credentials.
 
-The recorder supports object-property and camera tracks, latest received simulator statistics, typed diagnostic events, triggered rolling history references, and reauthorized committed queries. Distinct actual rendered-frame capture and full rolling retention remain open under #47. The scoped restart recovery described below is separate from active capture. Use `recording_stop` to cancel.
+The recorder supports object-property and camera tracks, latest received simulator statistics, typed diagnostic events, triggered rolling history references, and reauthorized committed queries. Optional rolling retention and native received-update and rendered-frame cadences are described below. The scoped restart recovery described below is separate from active capture. Use `recording_stop` to cancel.
 
 ## Motion observations for linked prims
 
@@ -106,8 +106,7 @@ remains available. Missing individual statistics are unknown. No
 simulator timestamp, individual script execution time, or packet loss
 is inferred from an object-update gap.
 
-Event-by-event capture, packet sequence, viewer CPU/GPU timing, multi-region
-statistics and transport measurements remain open in #58.
+Native accepted full/terse event capture is available separately from periodic tracks; packet sequence, viewer CPU/GPU timing, multi-region statistics and transport measurements remain open in #58.
 
 ## Query committed recording windows (recording capability v2)
 
@@ -655,3 +654,84 @@ changes with motion and probes:
 
 These fields preserve their source and availability through the existing
 keyframe, delta, query and replay paths. Location restrictions are respected.
+
+### Every received object update
+
+A track with `"cadence":{"mode":"every_received_update"}` is driven by the
+native application of network-stamped full and terse object reports rather
+than a periodic viewer timer. It can capture more than one update applied in
+the same native frame, and creates no synthetic samples when no report is
+received. Up to four native event tracks (received or rendered) can coexist with periodic tracks in a recording. Configured spatial rays and temporary rate bursts require periodic
+cadence.
+
+The event's `source_event` contains the real local receipt offset (signed
+microseconds from the recording start), application time, per-object report
+serial and full/terse classification. The observation time is the native
+application instant. A receipt may precede the recording start if its
+application was queued. Reported pose, velocity and acceleration use the
+decoded report before local optimistic edits or prediction can change it.
+Other requested fields retain their original source and freshness rules.
+
+The native and periodic tracks share the existing eight-sample, 2 ms soft
+frame budget and bounded writer queue. Event-specific due and drop counters
+include selected reports the recorder cannot admit, including a busy bridge.
+When the target is unresolved the recorder does not retain its report
+identity or raw metadata; a revoked permission terminates capture. The
+indexed journal and portable archive/JSONL retain the event's provenance;
+event pages exported to CSV include a source-event column. This is viewer
+receipt/application timing, without server timestamps or raw network packets.
+
+### Every acknowledged native primary frame
+
+Use `"cadence":{"mode":"every_rendered_frame"}` with object fields such as
+`motion.rendered_position`, `motion.rendered_rotation` and
+`motion.rendered_scale`. The recorder samples permitted object properties
+and the actual eligible rigid draw models immediately before the normal
+primary window render submission. It associates those models with the
+renderer packet index and commits them only after receiving that packet's
+native backend result. Multiple independently acknowledged packets are kept
+separately. Offscreen snapshot/film jobs and hardware-generated duplicate
+presents are not new primary frame observations.
+
+`source_event` carries each real submission, backend acknowledgment and
+main-thread receipt time in microseconds on the recording clock, the packet
+index and the native presented, unshown and window-refused flags. This
+measures local CPU handoff and acknowledgment, not GPU completion or display
+scanout. Model fields use the actual selected rigid face draw records and
+valid rigid mover placement, with translation in the object's region axes.
+They do not prove that pixels of the object were visible. Unsupported,
+unloaded, rigged, attached, flexible, hidden, inconsistent or unshown
+geometry has unknown rendered model values. Other captured fields retain
+their own source labels.
+
+Native rendered and received tracks share the periodic recorder's frame
+work budget, local writer queue and source authorization checks. Staging
+holds at most eight pending packet observations and rechecks the target
+before writing. Status exposes native submission/ack counts, staged sample
+counts, pending observations, queue notification losses and missing results.
+Stopping or replacing a renderer closes the pending samples explicitly.
+No additional GPU mapping, screenshots or render waits are required.
+
+### Physically bounded rolling retention
+
+Set `rolling_retention_ms` on the recording configuration to keep a rolling
+window of evidence. The value must be between 1,000 ms and `duration_ms`,
+inclusive. Omitting it retains the original bounded journal. The recording
+duration still limits capture.
+
+The writer partitions a rolling journal into independently reconstructible
+segments, promotes the first retained sample for each track to a keyframe
+when necessary, and removes complete expired segments. The exact logical
+cutoff is `retained_start_us`; physical segment deletion follows the same
+cutoff at segment boundaries. Concurrent readers can briefly defer physical
+rotation, and the hard journal byte ceiling remains enforced.
+
+Query, summary, event, camera and comparison responses expose the retained
+cutoff. Data before it is no longer available, and queries spanning that
+interval explicitly identify evicted history. Sequence identifiers and
+original observation timestamps remain unchanged. Storage status reports
+retained bytes and cumulative evicted events. A repeated request for an
+evicted marker returns its original sequence and an eviction indication.
+Trigger windows may reference prehistory that has since expired, so consult
+their retained coverage before treating a window as complete. Exports and
+restart recovery respect the cutoff and omit evicted evidence.

@@ -123,6 +123,7 @@ pub mod portals;
 pub mod probes;
 mod rain_ground;
 pub mod rain_sound;
+pub(crate) mod recorded_frames;
 pub mod render_types;
 mod rest;
 pub mod rez;

@@ -4254,7 +4254,14 @@ impl World {
                     }
                     self.on_camera_parent_change(handle, &u);
                     let foot_plane = u.foot_plane;
+                    let report = self
+                        .received
+                        .filter(|_| crate::mcp_bridge::received_target(avatar_id))
+                        .map(|_| crate::mcp_bridge::ReceivedMotion::full(&u));
                     self.objects.upsert_at(handle, u, self.received, Instant::now());
+                    if let Some(report) = report {
+                        crate::mcp_bridge::received_object(self, avatar_id, report);
+                    }
                     self.note_friend_join_object(handle, avatar_id, foot_plane);
                     if is_me {
                         let at = self.agent_report_time();
@@ -4283,6 +4290,9 @@ impl World {
                             mine = o.full_id == me;
                             seated = o.parent_id != 0;
                             let id = o.full_id;
+                            if self.received.is_some() && crate::mcp_bridge::received_target(id) {
+                                crate::mcp_bridge::received_object(self, id, crate::mcp_bridge::ReceivedMotion::terse(&t));
+                            }
                             self.note_friend_join_object(handle, id, t.foot_plane);
                         }
                         if mine {

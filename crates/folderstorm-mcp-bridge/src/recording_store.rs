@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::recording::{CameraFrame, Config, ControlEvent, Marker, Sample, ScriptDiagnosticEvent, VERSION};
 
+mod rolling;
+
 pub const QUEUE_CAPACITY: usize = 64;
 pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_EVENT_BYTES: usize = 256 * 1024;
@@ -64,7 +66,17 @@ pub struct WriterStatus {
     #[serde(default)]
     pub script_diagnostics_written: u64,
     pub samples_by_track: BTreeMap<String, u64>,
+    /// Total committed journal/index bytes across the recording's lifetime.
     pub bytes_written: u64,
+    /// Logical earliest retained recording time for optional rolling storage.
+    #[serde(default)]
+    pub retained_start_us: Option<u64>,
+    /// Physical retained journal/index bytes (excluding small manifest/locks).
+    #[serde(default)]
+    pub retained_bytes: u64,
+    /// Original indexed events physically evicted from completed segments.
+    #[serde(default)]
+    pub evicted_events: u64,
     pub queue_depth: usize,
     #[serde(default)]
     pub peak_queue_depth: usize,
@@ -246,6 +258,106 @@ fn write_journal(
         .open(folder.join("writer.lock"))?;
     lease.lock()?;
     json_file(&folder.join("manifest.json"), manifest)?;
+    if manifest.config.rolling_retention_ms.is_some() {
+        rolling::write(&folder, &manifest.config, receiver, shared, journal_budget)?;
+    } else {
+        write_linear(&folder, receiver, shared, journal_budget)?;
+    }
+    drop(lease);
+    if let Ok(mut state) = shared.status.lock() {
+        state.finalized = true;
+    }
+    Ok(())
+}
+
+fn event_index(event: &JournalEvent, offset: u64, length: u64) -> IndexEntry {
+    let (sequence, elapsed_us, track_id, keyframe) = match event {
+        JournalEvent::Start { .. } => (None, 0, None, false),
+        JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
+        JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
+        JournalEvent::Control { event } => (None, event.elapsed_us, None, false),
+        JournalEvent::Camera { frame } => (None, frame.requested_us, None, false),
+        JournalEvent::ScriptDiagnostic { event } => (None, event.elapsed_us, None, false),
+        JournalEvent::Sample { sample } => (
+            Some(sample.timing.sequence),
+            sample.timing.elapsed_us,
+            Some(sample.timing.track_id.clone()),
+            matches!(sample.payload, crate::recording::Payload::Keyframe { .. }),
+        ),
+    };
+    IndexEntry {
+        journal_offset: offset,
+        length,
+        sequence,
+        elapsed_us,
+        track_id,
+        keyframe,
+    }
+}
+
+struct EncodedEvent {
+    data: Vec<u8>,
+    indexed: Vec<u8>,
+    entry: IndexEntry,
+}
+
+impl EncodedEvent {
+    fn new(event: &JournalEvent, offset: u64) -> io::Result<Self> {
+        let mut data = serde_json::to_vec(event).map_err(io::Error::other)?;
+        data.push(b'\n');
+        if data.len() > MAX_EVENT_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "record event too large"));
+        }
+        let entry = event_index(event, offset, data.len() as u64);
+        let mut indexed = serde_json::to_vec(&entry).map_err(io::Error::other)?;
+        indexed.push(b'\n');
+        Ok(Self { data, indexed, entry })
+    }
+
+    fn bytes(&self) -> u64 {
+        (self.data.len() + self.indexed.len()) as u64
+    }
+}
+
+fn record_committed(
+    shared: &Shared,
+    event: &JournalEvent,
+    enqueued: Instant,
+    encoded: &EncodedEvent,
+    retained: u64,
+    cutoff: Option<u64>,
+    evicted: u64,
+) {
+    if let Ok(mut state) = shared.status.lock() {
+        state.events_written += 1;
+        let latency = u64::try_from(enqueued.elapsed().as_micros()).unwrap_or(u64::MAX);
+        state.total_enqueue_to_index_us = state.total_enqueue_to_index_us.saturating_add(latency);
+        state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
+        state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
+        state.control_events_written += u64::from(matches!(event, JournalEvent::Control { .. }));
+        state.camera_frames_written += u64::from(matches!(event, JournalEvent::Camera { .. }));
+        state.script_diagnostics_written += u64::from(matches!(event, JournalEvent::ScriptDiagnostic { .. }));
+        state.samples_written += u64::from(encoded.entry.sequence.is_some());
+        if let Some(track) = &encoded.entry.track_id {
+            *state.samples_by_track.entry(track.clone()).or_default() += 1;
+        }
+        state.bytes_written = state.bytes_written.saturating_add(encoded.bytes());
+        state.retained_bytes = retained;
+        state.retained_start_us = cutoff;
+        state.evicted_events = evicted;
+    }
+}
+
+fn write_terminal(folder: &Path, shared: &Shared) -> io::Result<Option<Terminal>> {
+    // Missing terminal marker is intentionally recoverable as interrupted.
+    let terminal = shared.terminal.lock().ok().and_then(|terminal| terminal.clone());
+    if let Some(terminal) = &terminal {
+        json_file(&folder.join("terminal.json"), terminal)?;
+    }
+    Ok(terminal)
+}
+
+fn write_linear(folder: &Path, receiver: mpsc::Receiver<QueuedEvent>, shared: &Shared, journal_budget: u64) -> io::Result<()> {
     let mut journal = new_file(&folder.join("journal.jsonl"))?;
     let mut index = new_file(&folder.join("index.jsonl"))?;
     if let Ok(mut state) = shared.status.lock() {
@@ -255,71 +367,19 @@ fn write_journal(
     let mut total = 0_u64;
     for QueuedEvent { event, enqueued } in receiver {
         decrement_queue(shared);
-        let mut data = serde_json::to_vec(&event).map_err(io::Error::other)?;
-        data.push(b'\n');
-        if data.len() > MAX_EVENT_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "record event too large"));
-        }
-        let (sequence, elapsed_us, track_id, keyframe) = match &event {
-            JournalEvent::Start { .. } => (None, 0, None, false),
-            JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
-            JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
-            JournalEvent::Control { event } => (None, event.elapsed_us, None, false),
-            JournalEvent::Camera { frame } => (None, frame.requested_us, None, false),
-            JournalEvent::ScriptDiagnostic { event } => (None, event.elapsed_us, None, false),
-            JournalEvent::Sample { sample } => (
-                Some(sample.timing.sequence),
-                sample.timing.elapsed_us,
-                Some(sample.timing.track_id.clone()),
-                matches!(sample.payload, crate::recording::Payload::Keyframe { .. }),
-            ),
-        };
-        let length = data.len() as u64;
-        let entry = IndexEntry {
-            journal_offset: offset,
-            length,
-            sequence,
-            elapsed_us,
-            track_id,
-            keyframe,
-        };
-        let mut indexed = serde_json::to_vec(&entry).map_err(io::Error::other)?;
-        indexed.push(b'\n');
-        total = total.saturating_add(length).saturating_add(indexed.len() as u64);
+        let encoded = EncodedEvent::new(&event, offset)?;
+        total = total.saturating_add(encoded.bytes());
         if total > journal_budget {
             return Err(io::Error::new(io::ErrorKind::StorageFull, BUDGET_ERROR));
         }
-        journal.write_all(&data)?;
-        index.write_all(&indexed)?;
-        offset = offset.saturating_add(length);
-        if let Ok(mut state) = shared.status.lock() {
-            state.events_written += 1;
-            let latency = u64::try_from(enqueued.elapsed().as_micros()).unwrap_or(u64::MAX);
-            state.total_enqueue_to_index_us = state.total_enqueue_to_index_us.saturating_add(latency);
-            state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
-            state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
-            state.control_events_written += u64::from(matches!(event, JournalEvent::Control { .. }));
-            state.camera_frames_written += u64::from(matches!(event, JournalEvent::Camera { .. }));
-            state.script_diagnostics_written += u64::from(matches!(event, JournalEvent::ScriptDiagnostic { .. }));
-            state.samples_written += u64::from(sequence.is_some());
-            if let Some(track) = entry.track_id {
-                *state.samples_by_track.entry(track).or_default() += 1;
-            }
-            state.bytes_written = total;
-        }
+        journal.write_all(&encoded.data)?;
+        index.write_all(&encoded.indexed)?;
+        offset = offset.saturating_add(encoded.entry.length);
+        record_committed(shared, &event, enqueued, &encoded, total, None, 0);
     }
     journal.sync_all()?;
     index.sync_all()?;
-    // Missing terminal marker is intentionally recoverable as interrupted.
-    if let Ok(reason) = shared.terminal.lock()
-        && let Some(terminal) = reason.as_ref()
-    {
-        json_file(&folder.join("terminal.json"), terminal)?;
-    }
-    drop(lease);
-    if let Ok(mut state) = shared.status.lock() {
-        state.finalized = true;
-    }
+    write_terminal(folder, shared)?;
     Ok(())
 }
 
@@ -500,6 +560,15 @@ pub struct ReconstructedSample {
 pub struct Window {
     pub samples: Vec<ReconstructedSample>,
     pub truncated: bool,
+    /// Logical earliest retained time in the same committed query snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_start_us: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowVisit {
+    pub truncated: bool,
+    pub retained_start_us: Option<u64>,
 }
 
 fn invalid_data() -> io::Error {
@@ -538,7 +607,7 @@ pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequ
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording page limit"));
     }
     let mut samples = Vec::new();
-    let truncated = visit_track_window(root, id, track, request, |timing, snapshot, unavailable| {
+    let result = visit_track_window_with_retention(root, id, track, request, |timing, snapshot, unavailable| {
         samples.push(ReconstructedSample {
             timing: timing.clone(),
             snapshot: snapshot.cloned(),
@@ -546,11 +615,49 @@ pub fn read_track_window(root: &Path, id: &str, track: &str, request: WindowRequ
         });
         Ok(())
     })?;
-    Ok(Window { samples, truncated })
+    Ok(Window {
+        samples,
+        truncated: result.truncated,
+        retained_start_us: result.retained_start_us,
+    })
 }
 
-/// Maximum observations of a single track at 20 Hz over the longest capture.
+/// Bound on a single summary traversal. Higher-rate event tracks may exceed
+/// this and explicitly report a truncated result.
 pub const MAX_SUMMARY_SAMPLES: usize = 36_001;
+
+fn recording_folder(root: &Path, id: &str) -> io::Result<PathBuf> {
+    if !recording_id(id) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording id"));
+    }
+    let root = root.canonicalize()?;
+    let folder = root.join(id);
+    if !fs::symlink_metadata(&folder)?.file_type().is_dir() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid recording directory"));
+    }
+    let folder = folder.canonicalize()?;
+    if folder.parent() != Some(root.as_path()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording outside session root"));
+    }
+    Ok(folder)
+}
+
+fn open_recording_file(folder: &Path, name: &str) -> io::Result<File> {
+    let path = folder.join(name);
+    if !fs::symlink_metadata(&path)?.file_type().is_file() || path.canonicalize()?.parent() != Some(folder) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "recording file outside its directory",
+        ));
+    }
+    File::open(path)
+}
+
+/// Latest logical rolling retention boundary, based on the committed index
+/// snapshot. This helper does local disk work and must run on a worker.
+pub fn retained_start_us(root: &Path, id: &str) -> io::Result<Option<u64>> {
+    Ok(rolling::ReadSet::open(&recording_folder(root, id)?)?.cutoff)
+}
 
 /// Visit reconstructed observations without accumulating full snapshots in memory.
 /// The callback receives only the committed index prefix visible at open time.
@@ -559,7 +666,58 @@ pub fn visit_track_window(
     id: &str,
     track: &str,
     request: WindowRequest,
+    visit: impl FnMut(
+        &crate::recording::Due,
+        Option<&crate::object_properties::Snapshot>,
+        Option<crate::object_properties::Availability>,
+    ) -> io::Result<()>,
+) -> io::Result<bool> {
+    Ok(visit_track_window_with_retention(root, id, track, request, visit)?.truncated)
+}
+
+/// Like `visit_track_window`, providing the retention boundary from the
+/// same committed index snapshot as the visited rows.
+pub fn visit_track_window_with_retention(
+    root: &Path,
+    id: &str,
+    track: &str,
+    mut request: WindowRequest,
     mut visit: impl FnMut(
+        &crate::recording::Due,
+        Option<&crate::object_properties::Snapshot>,
+        Option<crate::object_properties::Availability>,
+    ) -> io::Result<()>,
+) -> io::Result<WindowVisit> {
+    if track.is_empty() || request.start_us > request.end_us || !(1..=MAX_SUMMARY_SAMPLES).contains(&request.limit) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording window"));
+    }
+    let mut set = rolling::ReadSet::open(&recording_folder(root, id)?)?;
+    if let Some(cutoff) = set.cutoff {
+        request.start_us = request.start_us.max(cutoff);
+    }
+    let mut result = WindowVisit {
+        truncated: false,
+        retained_start_us: set.cutoff,
+    };
+    if request.start_us > request.end_us {
+        return Ok(result);
+    }
+    let mut visited = 0;
+    for segment in &mut set.segments {
+        if visit_segment(segment, track, request, &mut visited, &mut visit)? {
+            result.truncated = true;
+            break;
+        }
+    }
+    Ok(result)
+}
+
+fn visit_segment(
+    segment: &mut rolling::ReadSegment,
+    track: &str,
+    request: WindowRequest,
+    visited: &mut usize,
+    visit: &mut impl FnMut(
         &crate::recording::Due,
         Option<&crate::object_properties::Snapshot>,
         Option<crate::object_properties::Availability>,
@@ -571,46 +729,9 @@ pub fn visit_track_window(
         limit,
         after_sequence,
     } = request;
-    if !recording_id(id) || track.is_empty() || start_us > end_us || !(1..=MAX_SUMMARY_SAMPLES).contains(&limit) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording window"));
-    }
-    let root = root.canonicalize()?;
-    let folder = root.join(id);
-    if !fs::symlink_metadata(&folder)?.file_type().is_dir() {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid recording directory"));
-    }
-    let folder = folder.canonicalize()?;
-    if folder.parent() != Some(root.as_path()) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording outside session root"));
-    }
-    let open_recording_file = |name: &str| {
-        let path = folder.join(name);
-        if !fs::symlink_metadata(&path)?.file_type().is_file() || path.canonicalize()?.parent() != Some(folder.as_path()) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "recording file outside its directory",
-            ));
-        }
-        File::open(path)
-    };
-    let index_file = open_recording_file("index.jsonl")?;
-    let mut journal = open_recording_file("journal.jsonl")?;
-    // A live query reads only a prefix of the index that existed when
-    // the worker opened it. A concurrently appended partial row is ignored.
-    let index_end = index_file.metadata()?.len();
-    if index_end > MAX_JOURNAL_BYTES || journal.metadata()?.len() > MAX_JOURNAL_BYTES {
-        return Err(invalid_data());
-    }
-    let mut index = BufReader::new(index_file);
     let mut line = String::new();
     let mut keyframe_offset = 0;
-    loop {
-        line.clear();
-        let offset = index.stream_position()?;
-        if offset >= index_end || index.read_line(&mut line)? == 0 || index.stream_position()? > index_end || !line.ends_with('\n') {
-            break;
-        }
-        let entry: IndexEntry = serde_json::from_str(&line).map_err(|_| invalid_data())?;
+    while let Some((offset, entry)) = segment.next_entry(&mut line)? {
         if entry.track_id.as_deref() != Some(track) {
             continue;
         }
@@ -625,20 +746,9 @@ pub fn visit_track_window(
             keyframe_offset = offset;
         }
     }
-    index.seek(SeekFrom::Start(keyframe_offset))?;
+    segment.index.seek(SeekFrom::Start(keyframe_offset))?;
     let mut previous = None;
-    let mut visited = 0usize;
-    let mut truncated = false;
-    loop {
-        line.clear();
-        if index.stream_position()? >= index_end
-            || index.read_line(&mut line)? == 0
-            || index.stream_position()? > index_end
-            || !line.ends_with('\n')
-        {
-            break;
-        }
-        let entry: IndexEntry = serde_json::from_str(&line).map_err(|_| invalid_data())?;
+    while let Some((_, entry)) = segment.next_entry(&mut line)? {
         if entry.track_id.as_deref() != Some(track) {
             continue;
         }
@@ -649,9 +759,9 @@ pub fn visit_track_window(
             .ok()
             .filter(|n| (1..=MAX_EVENT_BYTES).contains(n))
             .ok_or_else(invalid_data)?;
-        journal.seek(SeekFrom::Start(entry.journal_offset))?;
+        segment.journal.seek(SeekFrom::Start(entry.journal_offset))?;
         let mut data = vec![0; length];
-        journal.read_exact(&mut data)?;
+        segment.journal.read_exact(&mut data)?;
         let JournalEvent::Sample { sample } = serde_json::from_slice(&data).map_err(|_| invalid_data())? else {
             return Err(invalid_data());
         };
@@ -669,15 +779,14 @@ pub fn visit_track_window(
             }
         };
         if entry.elapsed_us >= start_us && after_sequence.is_none_or(|after| sample.timing.sequence > after) {
-            if visited >= limit {
-                truncated = true;
-                break;
+            if *visited >= limit {
+                return Ok(true);
             }
             visit(&sample.timing, previous.as_ref(), unavailable)?;
-            visited += 1;
+            *visited += 1;
         }
     }
-    Ok(truncated)
+    Ok(false)
 }
 
 /// A caller must first establish that the recording is terminal and belongs
@@ -699,7 +808,21 @@ pub fn delete(root: &Path, id: &str) -> io::Result<()> {
     if folder.join("writer.lock").exists() && !writer_quiescent(&folder) {
         return Err(io::Error::new(io::ErrorKind::WouldBlock, "recording writer is still active"));
     }
-    fs::remove_dir_all(folder)
+    if let Some(lease) = rolling::delete_lease(&folder)? {
+        // Make the recording undiscoverable while holding its membership
+        // lease, then close the Windows file handle before removing the tree.
+        let deleted = root.join(format!(".deleting-{id}"));
+        match fs::symlink_metadata(&deleted) {
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "recording deletion pending")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::rename(&folder, &deleted)?;
+        drop(lease);
+        fs::remove_dir_all(deleted)
+    } else {
+        fs::remove_dir_all(folder)
+    }
 }
 
 #[cfg(test)]
@@ -729,6 +852,7 @@ mod tests {
                 start_delay_ms: 0,
                 capture_controls: false,
                 camera: None,
+                rolling_retention_ms: None,
                 script_diagnostics: Vec::new(),
             },
         }
@@ -814,7 +938,8 @@ mod tests {
                             sequence,
                             elapsed_us: sequence * 1000,
                             scheduled_us: sequence * 1000,
-                            missed_intervals: 0
+                            missed_intervals: 0,
+                            source_event: None
                         },
                         payload: Payload::Unavailable {
                             availability: Availability::Unknown
@@ -969,7 +1094,8 @@ mod tests {
                             sequence,
                             elapsed_us: sequence * 1000,
                             scheduled_us: sequence * 1000,
-                            missed_intervals: 0
+                            missed_intervals: 0,
+                            source_event: None
                         },
                         payload
                     }
@@ -1026,6 +1152,275 @@ mod tests {
         );
     }
 
+    fn rolling_manifest(id: &str) -> Manifest {
+        let mut setup = manifest(id);
+        setup.config.duration_ms = 10_000;
+        setup.config.rolling_retention_ms = Some(1000);
+        setup
+    }
+
+    fn rolling_sample(sequence: u64, payload: Payload) -> JournalEvent {
+        JournalEvent::Sample {
+            sample: Sample {
+                timing: Due {
+                    track_id: "track".into(),
+                    configuration_revision: 1,
+                    sequence,
+                    elapsed_us: sequence * 250_000,
+                    scheduled_us: sequence * 250_000,
+                    missed_intervals: 0,
+                    source_event: None,
+                },
+                payload,
+            },
+        }
+    }
+
+    fn wait_for(writer: &Writer, predicate: impl Fn(&WriterStatus) -> bool) -> WriterStatus {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = writer.status();
+            if predicate(&status) {
+                return status;
+            }
+            assert!(Instant::now() < until, "recording worker did not advance: {status:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn rolling_retention_evicts_segments_and_reconstructs_independent_delta_keyframes() {
+        use crate::object_properties::{Freshness, Observation, Snapshot, Source};
+        use crate::recording::Delta;
+        use serde_json::json;
+        let root = tempfile::tempdir().expect("root");
+        let id = "rec-a100";
+        let mut writer = Writer::open(root.path().into(), rolling_manifest(id)).expect("writer");
+        let mut prior = Snapshot {
+            schema_version: 1,
+            object_id: "object".into(),
+            region_handle: 1,
+            sampled_at_unix_ms: 0,
+            revision: "0".into(),
+            fields: BTreeMap::new(),
+            faces: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        };
+        let mut expected = Vec::new();
+        for sequence in 0..=16 {
+            let mut current = prior.clone();
+            current.revision = sequence.to_string();
+            current.sampled_at_unix_ms = sequence * 250;
+            current.faces.insert(
+                2,
+                BTreeMap::from([(
+                    "face.glow".into(),
+                    Observation::available(json!(sequence), Source::ViewerState, Freshness::Cached, None),
+                )]),
+            );
+            let payload = if sequence == 0 {
+                Payload::Keyframe { snapshot: current.clone() }
+            } else {
+                Payload::Delta {
+                    delta: Delta::between(&prior, &current).expect("delta"),
+                }
+            };
+            assert_eq!(writer.enqueue(rolling_sample(sequence, payload)), Enqueue::Queued);
+            expected.push(current.clone());
+            prior = current;
+        }
+        assert_eq!(
+            writer.enqueue(JournalEvent::Marker {
+                marker: Marker {
+                    sequence: 1,
+                    elapsed_us: 10,
+                    submitted_us: 4_000_000,
+                    origin: "mcp".into(),
+                    text: "late marker".into(),
+                    tags: Vec::new(),
+                    severity: crate::recording::Severity::Warning,
+                    exclusion_reason: None,
+                }
+            }),
+            Enqueue::Queued
+        );
+        assert_eq!(
+            writer.enqueue(JournalEvent::Camera {
+                frame: CameraFrame {
+                    sequence: 1,
+                    view_index: 1,
+                    scheduled_us: 20,
+                    requested_us: 20,
+                    readback_us: Some(4_000_000),
+                    completed_us: Some(4_000_000),
+                    pose: None,
+                    held_from_us: None,
+                    size: None,
+                    jpeg_base64: None,
+                    dropped_reason: Some("fixture".into()),
+                }
+            }),
+            Enqueue::Queued
+        );
+        writer.finish(Terminal {
+            end_us: 4_000_000,
+            reason: "manual".into(),
+        });
+        let status = wait_for(&writer, |s| s.finalized);
+        assert_eq!(status.error, None);
+        assert_eq!(status.retained_start_us, Some(3_000_000));
+        assert_eq!(status.events_written, 19);
+        assert_eq!(status.samples_written, 17);
+        assert_eq!(status.markers_written, 1);
+        assert_eq!(status.camera_frames_written, 1);
+        assert_eq!(status.evicted_events, 12);
+        assert!(status.retained_bytes < status.bytes_written);
+        let folder = root.path().join(id);
+        assert!(!folder.join("journal.jsonl").exists());
+        let segments = fs::read_dir(&folder)
+            .expect("segments")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("segment-"))
+            .collect::<Vec<_>>();
+        assert_eq!(segments.len(), 5);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| fs::metadata(segment.path().join("journal.jsonl")).expect("journal").len()
+                    + fs::metadata(segment.path().join("index.jsonl")).expect("index").len())
+                .sum::<u64>(),
+            status.retained_bytes
+        );
+        for segment in &segments {
+            let mut rows = BufReader::new(File::open(segment.path().join("index.jsonl")).expect("index"));
+            let mut first = String::new();
+            rows.read_line(&mut first).expect("first row");
+            let entry: IndexEntry = serde_json::from_str(&first).expect("segment start");
+            assert!(entry.keyframe);
+        }
+        let first = read_track_interval(root.path(), id, "track", 0, 4_000_000, 2).expect("first page");
+        assert_eq!(first.retained_start_us, Some(3_000_000));
+        assert!(first.truncated);
+        assert_eq!(first.samples.iter().map(|s| s.timing.sequence).collect::<Vec<_>>(), vec![12, 13]);
+        let second = read_track_window(
+            root.path(),
+            id,
+            "track",
+            WindowRequest {
+                start_us: 0,
+                end_us: 4_000_000,
+                limit: 10,
+                after_sequence: Some(13),
+            },
+        )
+        .expect("remaining page");
+        assert_eq!(second.retained_start_us, first.retained_start_us);
+        assert!(!second.truncated);
+        assert_eq!(
+            second.samples.into_iter().filter_map(|s| s.snapshot).collect::<Vec<_>>(),
+            expected[14..]
+        );
+        let expired = read_track_interval(root.path(), id, "track", 0, 2_000_000, 10).expect("expired");
+        assert!(expired.samples.is_empty());
+        assert_eq!(expired.retained_start_us, Some(3_000_000));
+        assert_eq!(retained_start_us(root.path(), id).expect("retention boundary"), Some(3_000_000));
+        // A crash while creating a segment or appending a row leaves a
+        // readable committed index prefix.
+        fs::create_dir(folder.join("segment-00000000000000ff")).expect("incomplete segment");
+        let last = segments.iter().max_by_key(|segment| segment.file_name()).expect("last segment");
+        let mut interrupted_index = OpenOptions::new()
+            .append(true)
+            .open(last.path().join("index.jsonl"))
+            .expect("index");
+        let dangling = IndexEntry {
+            journal_offset: fs::metadata(last.path().join("journal.jsonl")).expect("journal").len(),
+            length: 200,
+            sequence: Some(999),
+            elapsed_us: 9_000_000,
+            track_id: Some("track".into()),
+            keyframe: false,
+        };
+        serde_json::to_writer(&mut interrupted_index, &dangling).expect("dangling index row");
+        interrupted_index.write_all(b"\n{partial:").expect("partial row");
+        drop(interrupted_index);
+        let recovered = read_track_interval(root.path(), id, "track", 0, 4_000_000, 10).expect("recover complete prefix");
+        assert_eq!(recovered.samples.len(), 5);
+        assert_eq!(recovered.retained_start_us, Some(3_000_000));
+        assert_eq!(recover(root.path()).expect("manifest")[0].manifest.recording_id, id);
+        delete(root.path(), id).expect("delete rolling recording");
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn rolling_reader_holds_membership_without_blocking_appends_or_exceeding_budget() {
+        let root = tempfile::tempdir().expect("root");
+        let id = "rec-a101";
+        let mut writer = Writer::open(root.path().into(), rolling_manifest(id)).expect("writer");
+        let sample = |sequence| {
+            rolling_sample(
+                sequence,
+                Payload::Unavailable {
+                    availability: Availability::Unknown,
+                },
+            )
+        };
+        assert_eq!(writer.enqueue(sample(0)), Enqueue::Queued);
+        wait_for(&writer, |s| s.events_written == 1);
+        let folder = root.path().join(id).canonicalize().expect("folder");
+        let mut snapshot = rolling::ReadSet::open(&folder).expect("reader");
+        assert_eq!(snapshot.segments.len(), 1);
+        for sequence in 1..=8 {
+            assert_eq!(writer.enqueue(sample(sequence)), Enqueue::Queued);
+        }
+        let status = wait_for(&writer, |s| s.events_written == 9);
+        assert_eq!(status.retained_start_us, Some(1_000_000));
+        assert_eq!(status.evicted_events, 0);
+        let mut line = String::new();
+        let first = snapshot.segments[0].next_entry(&mut line).expect("prefix").expect("row");
+        assert_eq!(first.1.sequence, Some(0));
+        assert!(snapshot.segments[0].next_entry(&mut line).expect("prefix end").is_none());
+        drop(snapshot);
+        for sequence in 9..=16 {
+            assert_eq!(writer.enqueue(sample(sequence)), Enqueue::Queued);
+        }
+        writer.finish(Terminal {
+            end_us: 4_000_000,
+            reason: "manual".into(),
+        });
+        let status = wait_for(&writer, |s| s.finalized);
+        assert_eq!(status.error, None);
+        assert!(status.evicted_events >= 9);
+        let read = read_track_interval(root.path(), id, "track", 0, 4_000_000, 10).expect("retained");
+        assert_eq!(
+            read.samples.iter().map(|s| s.timing.sequence).collect::<Vec<_>>(),
+            vec![12, 13, 14, 15, 16]
+        );
+        let snapshot = rolling::ReadSet::open(&folder).expect("open reader");
+        assert_eq!(
+            delete(root.path(), id).expect_err("reader active").kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(snapshot);
+        delete(root.path(), id).expect("delete after reader");
+        let id = "rec-a102";
+        let first = sample(0);
+        let budget = EncodedEvent::new(&first, 0).expect("encoded").bytes();
+        let writer = Writer::open_bounded(root.path().into(), rolling_manifest(id), budget).expect("writer");
+        assert_eq!(writer.enqueue(first), Enqueue::Queued);
+        assert_eq!(writer.enqueue(sample(1)), Enqueue::Queued);
+        let status = wait_for(&writer, |s| s.finalized);
+        assert_eq!(status.error.as_deref(), Some("journal_budget_exceeded"));
+        assert_eq!(status.events_written, 1);
+        assert_eq!(status.retained_bytes, budget);
+        assert_eq!(
+            read_track_interval(root.path(), id, "track", 0, 1_000_000, 10)
+                .expect("committed prefix")
+                .samples
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn journal_budget_ends_capture_with_readable_partial_index() {
         let root = tempfile::tempdir().expect("root");
@@ -1038,6 +1433,7 @@ mod tests {
                     elapsed_us: 1000,
                     scheduled_us: 1000,
                     missed_intervals: 0,
+                    source_event: None,
                 },
                 payload: Payload::Unavailable {
                     availability: Availability::Unknown,
@@ -1096,6 +1492,7 @@ mod tests {
                     elapsed_us: sequence * 1000,
                     scheduled_us: sequence * 1000,
                     missed_intervals: 0,
+                    source_event: None,
                 },
                 payload: Payload::Unavailable {
                     availability: Availability::Unknown,
@@ -1141,6 +1538,7 @@ mod tests {
                         elapsed_us: 1000,
                         scheduled_us: 1000,
                         missed_intervals: 0,
+                        source_event: None,
                     },
                     payload: Payload::Unavailable {
                         availability: Availability::Unknown

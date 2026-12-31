@@ -71,6 +71,29 @@ fn csv_cell(value: &Value) -> String {
 }
 
 pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Result<Value> {
+    let retained_start = page["retained_start_us"].as_u64();
+    if let Some(cutoff) = retained_start {
+        // Context pages were assembled on the viewer thread, before the
+        // worker opened the committed index. Never export details from an
+        // elapsed interval the rolling store has since evicted.
+        let expired = [
+            (&context["markers"], "elapsed_us"),
+            (&context["events"]["controls"]["events"], "elapsed_us"),
+            (&context["events"]["script_diagnostics"]["events"], "elapsed_us"),
+            (&context["camera"]["frames"], "requested_us"),
+        ]
+        .into_iter()
+        .any(|(rows, time)| {
+            rows.as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row[time].as_u64().is_some_and(|value| value < cutoff)))
+        });
+        if expired {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "rolling cutoff advanced before export",
+            ));
+        }
+    }
     let samples = page["samples"]
         .as_array()
         .ok_or_else(|| std::io::Error::other("missing export samples"))?;
@@ -110,15 +133,22 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
             }
         }
         let unavailable = serde_json::from_value::<Option<Availability>>(sample["unavailable"].clone()).unwrap_or(None);
-        rows.push(
-            json!({"elapsed_us":elapsed,"sequence":sequence,"scheduled_us":timing["scheduled_us"].as_u64(),
+        let mut row = json!({"elapsed_us":elapsed,"sequence":sequence,"scheduled_us":timing["scheduled_us"].as_u64(),
             "configuration_revision":timing["configuration_revision"].as_u64(),"missed_intervals":timing["missed_intervals"].as_u64(),
-            "unavailable":unavailable,"fields":fields,"faces":faces}),
-        );
+            "unavailable":unavailable,"fields":fields,"faces":faces});
+        if let Ok(Some(event)) =
+            serde_json::from_value::<Option<folderstorm_mcp_bridge::recording::SourceEvent>>(timing["source_event"].clone())
+        {
+            row["source_event"] = json!(event);
+        }
+        rows.push(row);
     }
-    let manifest = json!({"schema_version":1,"format":"cypher_recording_page","context":context,
+    let mut manifest = json!({"schema_version":1,"format":"cypher_recording_page","context":context,
         "start_us":page["start_us"].as_u64(),"end_us":page["end_us"].as_u64(),"after_sequence":page["after_sequence"].as_u64(),
         "last_sequence":page["last_sequence"].as_u64(),"truncated":page["truncated"].as_bool(),"privacy":"typed_values_only"});
+    if let Some(cutoff) = retained_start {
+        manifest["retained_start_us"] = json!(cutoff);
+    }
     let payload = match format {
         Format::Archive => serde_json::to_string(&json!({"manifest":manifest,"samples":rows})).map_err(std::io::Error::other)?,
         Format::Jsonl => {
@@ -131,9 +161,14 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
             text
         }
         Format::Csv => {
+            let event_column = rows.iter().any(|row| row.get("source_event").is_some());
             let mut text = String::from(
-                "sequence,elapsed_us,face,field,availability,value,units,source,frame,configuration_revision,missed_intervals\n",
+                "sequence,elapsed_us,face,field,availability,value,units,source,frame,configuration_revision,missed_intervals",
             );
+            if event_column {
+                text.push_str(",source_event");
+            }
+            text.push('\n');
             for row in &rows {
                 let Some(fields) = row["fields"].as_object() else {
                     continue;
@@ -162,6 +197,10 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
                             row["missed_intervals"].clone(),
                         ];
                         text.push_str(&cells.iter().map(csv_cell).collect::<Vec<_>>().join(","));
+                        if event_column {
+                            text.push(',');
+                            text.push_str(&csv_cell(&row["source_event"]));
+                        }
                         text.push('\n');
                         count += 1;
                     }
@@ -181,6 +220,10 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
                         row["missed_intervals"].clone(),
                     ];
                     text.push_str(&cells.iter().map(csv_cell).collect::<Vec<_>>().join(","));
+                    if event_column {
+                        text.push(',');
+                        text.push_str(&csv_cell(&row["source_event"]));
+                    }
                     text.push('\n');
                 }
             }
