@@ -21,6 +21,8 @@ pub struct DemoSim {
     running: HashMap<(Uuid, Uuid), (bool, aurora_net::scripts::CompileTarget)>,
     pending_running: HashMap<(Uuid, Uuid), bool>,
     physics: HashMap<Uuid, PhysicsParams>,
+    /// Simulator-side removals awaiting the matching flexible-to-line shape update.
+    removed_flexible: HashSet<Uuid>,
     /// The reports of transform edits held for a round trip
     /// (`AURORA_DEMO_BUILD_ECHO`), with when they arrive.
     late_echoes: VecDeque<(Instant, NetEvent)>,
@@ -643,7 +645,14 @@ impl DemoSim {
                     ExtraParams::default()
                 };
                 match *param_type {
-                    PARAMS_FLEXIBLE => update.extra.flexible = parsed.flexible,
+                    PARAMS_FLEXIBLE => {
+                        update.extra.flexible = parsed.flexible;
+                        if !in_use && object.has_flexible_path() {
+                            self.removed_flexible.insert(object.full_id);
+                        } else {
+                            self.removed_flexible.remove(&object.full_id);
+                        }
+                    }
                     PARAMS_LIGHT => update.extra.light = parsed.light,
                     PARAMS_LIGHT_IMAGE => update.extra.light_image = parsed.light_image,
                     PARAMS_REFLECTION_PROBE => update.extra.reflection_probe = parsed.reflection_probe,
@@ -663,6 +672,12 @@ impl DemoSim {
                         let mut update = super::replace::demo_update(object);
                         update.volume = shape.to_params();
                         update.volume.sculpt = object.volume.sculpt;
+                        if update.volume.path.curve_type != aurora_prim::params::LL_PCODE_PATH_FLEXIBLE
+                            && self.removed_flexible.remove(&object.full_id)
+                        {
+                            // The viewer retains omitted flex parameters until the path changes.
+                            update.extra.flexible = None;
+                        }
                         update
                     })
                     .collect();
