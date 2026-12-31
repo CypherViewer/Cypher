@@ -34,6 +34,9 @@ use crate::build::contents_drop::{self, Target as DropTarget};
 use crate::ui::context::flags;
 use crate::world::World;
 use crate::world::inventory::actions;
+mod physics;
+pub(super) use physics::physics_cap_field;
+
 use aurora_net::build::{BuildCmd, ObjectProps, TaskItem, derez};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::objects::LIST_WAIT;
@@ -247,6 +250,7 @@ pub struct Objects {
     /// Only prims requested by a permission read or a write verification.
     permissions: HashMap<Uuid, Option<ObjectProps>>,
     permission_order: VecDeque<Uuid>,
+    physics: physics::Reads,
 }
 
 /// One prim the tools may act on.
@@ -860,6 +864,7 @@ impl Objects {
     pub fn observe(&mut self, event: &aurora_net::NetEvent, now: Instant) {
         use aurora_net::NetEvent;
         match event {
+            NetEvent::CapReply { tag, result } => self.physics.observe(*tag, result, now),
             NetEvent::ObjectProperties(list) => {
                 if self.owners.len() > 256 {
                     self.owners.clear();
@@ -1808,6 +1813,7 @@ impl Objects {
             call.answer(Err(refusal.clone()));
         }
         self.wants.clear();
+        self.physics = physics::Reads::default();
     }
 
     /// The changes sent still waiting answer that they may have landed.

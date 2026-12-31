@@ -1849,3 +1849,102 @@ fn primitive_shape_uses_native_packed_controls_and_requires_simulator_readback()
     assert_eq!(mesh_read["action_permissions"]["shape"]["eligible"], false);
     assert!(!mesh_read.to_string().contains(&Uuid::from_u128(0x123f).to_string()));
 }
+
+#[test]
+fn selective_physics_refresh_uses_one_cap_and_preserves_missing_child_materials() {
+    use aurora_llsd::{Llsd, llsd_map};
+    use folderstorm_mcp_bridge::protocol::building::LINK;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 2);
+    let args = link_request(&mut desk, &world, &ids, "physics-link", now);
+    let (link, answer) = call(LINK, args);
+    desk.take(link, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("linked")["done"], true);
+    let root = world.objects.index_of_uuid(&ids[0]).expect("root");
+    let child = world.objects.index_of_uuid(&ids[1]).expect("child");
+    world.objects.get_mut(root).expect("root").update_flags |= crate::build::edits::FLAGS_USE_PHYSICS;
+    world.objects.get_mut(child).expect("child").update_flags &= !crate::build::edits::FLAGS_USE_PHYSICS;
+    let fields = json!([
+        "physics.shape",
+        "physics.density",
+        "physics.friction",
+        "physics.restitution",
+        "physics.gravity_multiplier",
+        "physics.linkset_physical",
+        "physics.data_age",
+        "physics.mass_kg"
+    ]);
+    let args = json!({"targets":[{"object_id":ids[0]},{"object_id":ids[1]}],"fields":fields,"refresh":true});
+    let (inspect, answer) = call(OBJECT_INSPECT, args.clone());
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let requests = desk.objects().physics_wants();
+    let [
+        BuildCmd::Cap {
+            handle, cap, body, tag, ..
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("one batched capability")
+    };
+    assert_eq!(Some(*handle), world.main_region);
+    assert_eq!(cap, "GetObjectPhysicsData");
+    assert_eq!(body["object_ids"].as_array().iter().map(Llsd::as_uuid).collect::<Vec<_>>(), ids);
+    let mut report = Llsd::new_map();
+    report.insert(
+        ids[0].to_string(),
+        llsd_map! {
+            "PhysicsShapeType" => 2, "Density" => 1500.0, "Friction" => 0.25,
+            "Restitution" => 0.5, "GravityMultiplier" => 1.0,
+        },
+    );
+    report.insert(ids[1].to_string(), llsd_map! {"PhysicsShapeType" => 1});
+    desk.objects().observe(
+        &NetEvent::CapReply {
+            tag: *tag + 1,
+            result: Ok(report.clone()),
+        },
+        now,
+    );
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err());
+    desk.objects().observe(
+        &NetEvent::CapReply {
+            tag: *tag,
+            result: Ok(report),
+        },
+        now,
+    );
+    desk.tick_reads(&world, now);
+    let result = answered(&answer).expect("physics snapshot");
+    let root_fields = &result["targets"][0]["snapshot"]["fields"];
+    let child_fields = &result["targets"][1]["snapshot"]["fields"];
+    assert_eq!(root_fields["physics.shape"]["value"], "convex_hull");
+    assert_eq!(root_fields["physics.density"]["value"], 1500.0);
+    assert_eq!(root_fields["physics.friction"]["value"], 0.25);
+    assert_eq!(root_fields["physics.density"]["source"], "received");
+    assert_eq!(root_fields["physics.density"]["freshness"], "refreshed");
+    assert_eq!(child_fields["physics.shape"]["value"], "none");
+    assert_eq!(child_fields["physics.density"]["availability"], "unknown");
+    assert_eq!(child_fields["physics.friction"]["availability"], "unknown");
+    assert_eq!(child_fields["physics.linkset_physical"]["value"], true);
+    assert_eq!(child_fields["physics.mass_kg"]["availability"], "unsupported");
+    let mut cached_args = args;
+    cached_args["refresh"] = json!(false);
+    let (cached, answer) = call(OBJECT_INSPECT, cached_args);
+    desk.take(cached, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    assert_eq!(
+        answered(&answer).expect("cached")["targets"][0]["snapshot"]["fields"]["physics.shape"]["freshness"],
+        "cached"
+    );
+    assert!(desk.objects().physics_wants().is_empty());
+}

@@ -108,6 +108,7 @@ macro_rules! field {
             enum_values: match $path.as_bytes() {
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
                 b"geometry.kind" => &["parametric", "sculpt", "mesh"],
+                b"physics.shape" => &["prim", "none", "convex_hull"],
                 _ => &[],
             },
         }
@@ -508,6 +509,105 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Last stored simulator angular velocity."
+    ),
+    field!(
+        "physics.shape",
+        Enum,
+        "",
+        Received,
+        false,
+        None,
+        "Simulator-reported physics shape type for this exact prim."
+    ),
+    field!(
+        "physics.density",
+        Number,
+        "kg/m^3",
+        Received,
+        false,
+        None,
+        "Configured density; not measured mass."
+    ),
+    field!(
+        "physics.friction",
+        Number,
+        "ratio",
+        Received,
+        false,
+        None,
+        "Configured friction when present in the capability response."
+    ),
+    field!(
+        "physics.restitution",
+        Number,
+        "ratio",
+        Received,
+        false,
+        None,
+        "Configured restitution when present in the capability response."
+    ),
+    field!(
+        "physics.gravity_multiplier",
+        Number,
+        "ratio",
+        Received,
+        false,
+        None,
+        "Configured gravity multiplier when present in the capability response."
+    ),
+    field!(
+        "physics.data_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local elapsed time since the matching GetObjectPhysicsData reply."
+    ),
+    field!(
+        "physics.material_code",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Material preset from the object's native material update."
+    ),
+    field!(
+        "physics.linkset_physical",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Physical flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.linkset_phantom",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Phantom flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.linkset_temporary",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Temporary flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.mass_kg",
+        Number,
+        "kg",
+        Received,
+        false,
+        None,
+        "Unavailable from the current native capability; no geometry-derived mass."
     ),
     field!(
         "face.color",

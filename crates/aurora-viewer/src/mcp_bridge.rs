@@ -1018,6 +1018,10 @@ pub fn content_saving(item: Uuid) -> bool {
 
 /// Folderstorm: what the object tools need sent now: an object's
 /// properties or its contents (mcp-objects.md).
+pub fn physics_wants() -> Vec<aurora_net::build::BuildCmd> {
+    with(|rt| rt.desk.objects().physics_wants())
+}
+
 pub fn object_wants() -> Vec<objects::Want> {
     with(|rt| rt.desk.objects().wanted())
 }
@@ -1263,6 +1267,10 @@ pub fn observe(event: &aurora_net::NetEvent) {
             rt.desk.task_script_observe(event, Instant::now());
             rt.desk.objects().observe(event, Instant::now());
         });
+    }
+    if matches!(event, aurora_net::NetEvent::CapReply { .. }) {
+        with(|rt| rt.desk.objects().observe(event, Instant::now()));
+        return;
     }
     // Folderstorm: scripts inside objects: their source, association, save
     // and running state (mcp-task-scripts.md)

@@ -948,6 +948,7 @@ impl Building {
                 answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
             }
         }
+        answer["physics_fields"] = json!(objects.physics_fields(world, t, None, now));
         answer["revision"] = json!(id);
         answer["revision_seconds"] = json!(REVISION_SECONDS);
         Ok(answer)

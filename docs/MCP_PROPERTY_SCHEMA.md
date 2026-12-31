@@ -46,7 +46,7 @@ This initial matrix is based on the native Build modules and existing MCP action
 | Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
 | Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; `build_object_shape` edits existing standard parametric prims | Numeric UI controls and normalized inspection; type conversion, flex and unusual primitives remain #51 |
 | Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
-| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | No current MCP per-link physics read/edit | Mass, shape and density explicitly unsupported until sourced; #52. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
+| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | Selective per-link read from GetObjectPhysicsData | Explicit shape and material fields when returned, no mass estimate; #52 guarded writes and remaining diagnostics. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
 | Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
 | Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Texture selection via eligible inventory item; `build_object_material` applies a full-rights material and clears overrides | Safe texture classification and PBR presence only; #53 full face/material/override inspection and edit parity |
 | Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools | Contents are a separate snapshot with independent rights; #50 integrates selectors; no protected asset IDs |
@@ -118,3 +118,26 @@ or materials. Server face remapping is not inferred, and the offline
 simulator fixture verifies shape readback without emulating server texture
 remapping. Base-type conversion, flexible, sculpted, mesh and noncanonical
 shape editing remain outside this initial #51 delivery.
+
+## Per-link physics inspection
+
+Request `build_object_inspect` or `build_linkset_inspect` with
+`refresh=true` and selected fields such as `physics.shape`,
+`physics.density`, `physics.friction`, `physics.restitution`,
+`physics.gravity_multiplier` and `physics.data_age`. One native
+GetObjectPhysicsData capability request covers the permitted prims in a
+page. The reply is associated with exact object UUID, observed root,
+region and local ID, independent of the native Build selection. It is
+ignored when it no longer matches the target. Shape-only reports do
+not produce zero or assumed material values, and malformed numeric
+fields are unknown. Without a refresh, retained reports are labelled
+cached and values older than 120 seconds are stale.
+
+`physics.linkset_physical`, `physics.linkset_phantom` and
+`physics.linkset_temporary` read the root's current flags for a child.
+`physics.material_code` describes the prim's existing material preset.
+`physics.mass_kg` is explicitly unsupported because the capability does
+not report mass. Geometry-derived mass, inertia, collision contacts,
+per-link physics mutation and recording refresh cadence remain open in
+#52/#57. The native panel uses the same optional-field parser so a
+shape-only response preserves its existing material settings.

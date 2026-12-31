@@ -25,6 +25,7 @@ struct Request {
     region: u64,
     deadline: Instant,
     linkset: Option<LinksetRequest>,
+    physics_tag: Option<u64>,
 }
 
 struct LinksetRequest {
@@ -494,6 +495,8 @@ fn sample(
                 Some(_) if o.full_update_serial == 0 && (path.starts_with("geometry.") || path.starts_with("motion.")) => {
                     Observation::unavailable(Availability::Unknown)
                 }
+                Some(_) if path.starts_with("physics.") => serde_json::from_value(legacy["physics_fields"][path].clone())
+                    .unwrap_or_else(|_| Observation::unavailable(Availability::Unknown)),
                 Some(spec) if path.starts_with("geometry.") && path != "geometry.face_count" => shape_value(o, path).map_or_else(
                     || Observation::unavailable(Availability::Unsupported),
                     |value| Observation::available(value, spec.source, Freshness::Cached, Some(Frame::PrimLocal)),
@@ -627,6 +630,7 @@ impl Building {
             region,
             deadline: now + GET_WAIT,
             linkset,
+            physics_tag: None,
         });
         self.tick_inspection(objects, world, &cx.objects, now);
     }
@@ -715,6 +719,29 @@ impl Building {
                 self.inspection.pending.push(request);
                 continue;
             }
+            let refresh_physics = request.refresh && request.fields.iter().any(|path| super::super::objects::physics_cap_field(path));
+            if refresh_physics && now < request.deadline {
+                if request.physics_tag.is_none() {
+                    let targets: Vec<_> = states
+                        .iter()
+                        .filter_map(|state| match state {
+                            TargetState::Ready(target) => Some(target.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    if !targets.is_empty() {
+                        request.physics_tag = objects.request_physics(&targets, now);
+                        if request.physics_tag.is_none() {
+                            self.inspection.pending.push(request);
+                            continue;
+                        }
+                    }
+                }
+                if request.physics_tag.is_some_and(|tag| objects.physics_pending(tag, now)) {
+                    self.inspection.pending.push(request);
+                    continue;
+                }
+            }
             let sampled_at = sample_time();
             let mut rows = Vec::new();
             for (selection, state) in request.targets.into_iter().zip(states) {
@@ -735,17 +762,21 @@ impl Building {
                         continue;
                     }
                 };
-                let result = self.read(objects, scene, world, &target, now, request.refresh).and_then(|legacy| {
-                    sample(
-                        world,
-                        &target,
-                        &legacy,
-                        &request.fields,
-                        &selection.faces,
-                        request.refresh,
-                        sampled_at,
-                    )
-                });
+                let result = self
+                    .read(objects, scene, world, &target, now, request.refresh)
+                    .and_then(|mut legacy| {
+                        let physics_tag = refresh_physics.then_some(request.physics_tag.unwrap_or(u64::MAX));
+                        legacy["physics_fields"] = json!(objects.physics_fields(world, &target, physics_tag, now));
+                        sample(
+                            world,
+                            &target,
+                            &legacy,
+                            &request.fields,
+                            &selection.faces,
+                            request.refresh,
+                            sampled_at,
+                        )
+                    });
                 match result {
                     Err(e) => {
                         self.inspection.history.retain(|s| s.object != selection.object);
