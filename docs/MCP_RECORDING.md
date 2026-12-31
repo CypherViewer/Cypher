@@ -192,3 +192,23 @@ inside the summary to omit an explicitly identified interval. Raw samples and
 markers are unchanged and remain queryable. The summary supports at most 64
 buckets and 16 exclusion intervals per query; it streams the bounded journal
 on the asynchronous query worker rather than allocating full capture snapshots.
+
+Each trigger window retains separate pre/post coverage for every configured
+track, including first/last original sample times and sequence numbers,
+queued and available snapshot counts, and missed schedule intervals. An absent
+track has explicit zero coverage. `prehistory_complete` says that every track's
+reference ring reached the entire requested pre-window; per-track coverage
+still reports missing samples. `post_complete` marks the elapsed end boundary,
+while sample counters describe what actually entered the journal queue. Query
+committed rows for evidence. Overlapping windows share sample references and
+retain independent coverage, even after the rolling reference ring wraps.
+
+A rule may specify `burst: {"track_id":"root","cadence":{"mode":"hz","hz":20},"duration_us":500000}`
+within its post-window to temporarily increase a configured track's fixed rate.
+Admission validates the highest possible overlapping rates against the 80 Hz
+aggregate cap. Overlapping bursts use the fastest admitted cadence and restore
+the pre-burst cadence when the last window expires. The recorder journals each
+actual cadence transition with its original elapsed time and configuration
+revision. Existing burst windows finish when disarming; normal edits to an
+actively overridden track wait for automatic restoration. `recording_triggers`
+reports the active baseline rates and any refused or unqueued burst transition.

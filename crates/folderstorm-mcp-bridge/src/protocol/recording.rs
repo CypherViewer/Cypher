@@ -118,7 +118,7 @@ pub const TOOLS: &[ToolSpec] = &[
         ..spec(
             TRIGGERS,
             "Arm, disarm or inspect bounded compound predicates on recorded fields. Query the returned original journal time windows, including available pre/post history and gaps.",
-            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","action"],"properties":{"viewer_session":session(),"recording_id":id(),"action":{"enum":["arm","disarm","status"]},"rules":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","description":"Rule id, predicates, combine all/any, debounce_us, cooldown_us, max_age_us, pre_us, post_us, optional burst {track_id,cadence,duration_us}; predicates select track_id, field, optional face and condition above/below/change/missing."}}}}),
         )
     },
     spec(
