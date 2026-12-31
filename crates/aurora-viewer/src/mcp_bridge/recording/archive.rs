@@ -71,6 +71,8 @@ struct PortablePose {
     focus: [f32; 3],
     up: [f32; 3],
     fov_degrees: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held_from_us: Option<u64>,
 }
 fn default_view_index() -> u8 {
     1
@@ -99,7 +101,8 @@ impl PortableCameraPage {
             prior = frame.sequence;
             if let Some(pose) = &frame.pose
                 && (!pose.position.iter().chain(&pose.focus).chain(&pose.up).all(|v| v.is_finite())
-                    || !(5.0..=120.0).contains(&pose.fov_degrees))
+                    || !(5.0..=120.0).contains(&pose.fov_degrees)
+                    || pose.held_from_us.is_some_and(|time| time > frame.requested_us))
             {
                 return Err(invalid("invalid camera pose"));
             }
@@ -340,6 +343,15 @@ mod tests {
         let page: PortableCameraPage = serde_json::from_value(normalized.clone()).expect("second view");
         page.validate(0, 100).expect("valid second-view frame");
         assert_eq!(serde_json::to_value(&page).expect("second-view roundtrip"), normalized);
+        let mut held = normalized.clone();
+        held["frames"][0]["pose"]["held_from_us"] = json!(5);
+        let page: PortableCameraPage = serde_json::from_value(held.clone()).expect("held pose");
+        page.validate(0, 100).expect("valid historical pose time");
+        assert_eq!(serde_json::to_value(&page).expect("held pose roundtrip"), held);
+        held["frames"][0]["pose"]["held_from_us"] = json!(11);
+        let page: PortableCameraPage = serde_json::from_value(held).expect("typed future pose time");
+        assert!(page.validate(0, 100).is_err());
+
         let mut bad = normalized.clone();
         bad["frames"][0]["view_index"] = json!(3);
         let page: PortableCameraPage = serde_json::from_value(bad).expect("typed page");

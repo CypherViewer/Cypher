@@ -1,7 +1,7 @@
 //! Bounded secondary-view camera tracks on the recording's monotonic clock.
 use super::*;
 use base64::Engine as _;
-use folderstorm_mcp_bridge::recording::{CameraConfig, CameraFrame, CameraMode, CameraPose};
+use folderstorm_mcp_bridge::recording::{CameraConfig, CameraFrame, CameraMode, CameraPose, CameraTargetLoss};
 use glam::{Quat, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,6 +33,7 @@ pub(super) struct Track {
     queue_drops: u64,
     busy_drops: u64,
     fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
+    last_resolved: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
     frames: Vec<CameraFrame>,
     pending: Option<PendingFrame>,
 }
@@ -175,10 +176,49 @@ fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8
         fov_degrees: config.fov_degrees,
         target_object_id: target,
         target_full_update_serial: serial,
+        held_from_us: None,
     })
 }
 
 impl Track {
+    /// Reuse a pose only while the same view's target is currently authorized.
+    /// A denied or missing target invalidates the saved pose.
+    fn pose_at(
+        &mut self,
+        world: &World,
+        config: &CameraConfig,
+        elapsed: u64,
+        view_index: u8,
+        authorized: bool,
+    ) -> Result<CameraPose, &'static str> {
+        let view = config.view_at(view_index).ok_or("invalid_camera_view")?;
+        let last = &mut self.last_resolved[usize::from(view_index - 1)];
+        if !authorized {
+            *last = None;
+            return Err("target_unavailable_or_restricted");
+        }
+        if let Some(pose) = resolve(world, config, elapsed, view_index) {
+            if view.target_id().is_some() && matches!(config.target_loss, CameraTargetLoss::HoldLastPose { .. }) {
+                *last = Some((elapsed, pose.clone()));
+            }
+            return Ok(pose);
+        }
+        if let CameraTargetLoss::HoldLastPose { max_age_ms } = config.target_loss
+            && let Some((valid_at, pose)) = last
+            && elapsed.saturating_sub(*valid_at) <= max_age_ms * 1000
+            && Some(pose.region_handle) == world.main_region
+            && pose.target_object_id.as_deref() == view.target_id()
+            && Vec3::from_array(pose.position).distance(world.agent.position) <= 64.0
+            && Vec3::from_array(pose.focus).distance(world.agent.position) <= 64.0
+        {
+            let mut held = pose.clone();
+            held.held_from_us = Some(*valid_at);
+            return Ok(held);
+        }
+        *last = None;
+        Err("invalid_or_out_of_range_pose")
+    }
+
     fn commit(&mut self, frame: CameraFrame, writer: &Writer) {
         if writer.enqueue(JournalEvent::Camera { frame: frame.clone() }) == Enqueue::Queued {
             self.frames.push(frame);
@@ -339,10 +379,13 @@ impl Track {
                 .as_ref()
                 .filter(|image| include_images && bytes.saturating_add(image.len()) <= 256 * 1024);
             bytes += image.map_or(0, String::len);
-            let pose = frame
-                .pose
-                .as_ref()
-                .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees}));
+            let pose = frame.pose.as_ref().map(|p| {
+                let mut value = json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees});
+                if let Some(held_from) = p.held_from_us {
+                    value["held_from_us"] = json!(held_from);
+                }
+                value
+            });
             rows.push(json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason}));
         }
         let truncated = matches.next().is_some();
@@ -382,6 +425,9 @@ impl Recordings {
                     && config
                         .view_at(pending.frame.view_index)
                         .is_some_and(|view| target_access(objects, world, view, now).is_ok());
+                if !access {
+                    run.camera.last_resolved[usize::from(pending.frame.view_index - 1)] = None;
+                }
                 run.camera.poll(&run.writer, age, access);
             }
         }
@@ -392,6 +438,7 @@ impl Recordings {
                 continue;
             };
             if !permit {
+                run.camera.last_resolved.fill(None);
                 continue;
             }
             let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
@@ -407,10 +454,9 @@ impl Recordings {
                 Err("fixed_region_changed")
             } else if !renderer_available || busy {
                 Err("renderer_or_encoder_busy")
-            } else if target_access(objects, world, view, now).is_err() {
-                Err("target_unavailable_or_restricted")
             } else {
-                resolve(world, config, age, view_index).ok_or("invalid_or_out_of_range_pose")
+                let authorized = target_access(objects, world, view, now).is_ok();
+                run.camera.pose_at(world, config, age, view_index, authorized)
             };
             if let Some(job) = run.camera.begin(config, &run.writer, age, pose) {
                 busy = true;
@@ -542,6 +588,7 @@ mod tests {
                 horizon_lock: true,
             },
             secondary_view: None,
+            target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 1,
             width: 128,
@@ -556,6 +603,73 @@ mod tests {
             *object_id = Uuid::nil().to_string();
         }
         assert!(resolve(&world, &config, 0, 1).is_none());
+    }
+
+    #[test]
+    fn target_loss_holds_only_a_currently_authorized_in_range_pose_and_reacquires() {
+        let mut world = plaza();
+        let object_id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0076);
+        let idx = world.objects.index_of_uuid(&object_id).expect("fixture prim");
+        world.agent.position = Vec3::new(8.0, 8.0, 20.0);
+        let set_position = |world: &mut World, x| {
+            let object = world.objects.get_mut(idx).expect("loaded prim");
+            object.position = Vec3::new(x, 8.0, 20.0);
+            object.rotation = Quat::IDENTITY;
+        };
+        let mut config: CameraConfig = serde_json::from_value(json!({
+            "view":{"mode":"tracked","object_id":object_id,"camera_offset":[63.0,0.0,1.0],
+                "focus_offset":[0.0,0.0,0.0],"inherit_rotation":false,"horizon_lock":true},
+            "hz":2,"width":128,"height":128,"fov_degrees":45.0
+        }))
+        .expect("legacy config");
+        assert_eq!(config.target_loss, CameraTargetLoss::Gap);
+        let mut track = Track::default();
+        set_position(&mut world, 8.0);
+        track.pose_at(&world, &config, 0, 1, true).expect("initial camera");
+        set_position(&mut world, 10.0);
+        assert_eq!(
+            track.pose_at(&world, &config, 100_000, 1, true),
+            Err("invalid_or_out_of_range_pose")
+        );
+
+        config.target_loss = CameraTargetLoss::HoldLastPose { max_age_ms: 500 };
+        set_position(&mut world, 8.0);
+        let initial = track.pose_at(&world, &config, 200_000, 1, true).expect("resolved target");
+        assert_eq!(initial.held_from_us, None);
+        set_position(&mut world, 10.0);
+        assert!(resolve(&world, &config, 400_000, 1).is_none());
+        let held = track.pose_at(&world, &config, 400_000, 1, true).expect("bounded fallback");
+        assert_eq!(held.position, initial.position);
+        assert_eq!(held.focus, initial.focus);
+        assert_eq!(held.held_from_us, Some(200_000));
+        assert_eq!(held.target_full_update_serial, initial.target_full_update_serial);
+        assert_eq!(
+            track.pose_at(&world, &config, 700_001, 1, true),
+            Err("invalid_or_out_of_range_pose")
+        );
+
+        set_position(&mut world, 8.5);
+        let recovered = track.pose_at(&world, &config, 800_000, 1, true).expect("reacquired");
+        assert_eq!(recovered.held_from_us, None);
+        assert_ne!(recovered.position, initial.position);
+        set_position(&mut world, 10.0);
+        assert_eq!(
+            track.pose_at(&world, &config, 900_000, 1, false),
+            Err("target_unavailable_or_restricted")
+        );
+        assert_eq!(
+            track.pose_at(&world, &config, 950_000, 1, true),
+            Err("invalid_or_out_of_range_pose")
+        );
+
+        set_position(&mut world, 8.0);
+        track.pose_at(&world, &config, 1_000_000, 1, true).expect("fresh valid pose");
+        world.agent.position = Vec3::new(5.0, 8.0, 20.0);
+        set_position(&mut world, 10.0);
+        assert_eq!(
+            track.pose_at(&world, &config, 1_100_000, 1, true),
+            Err("invalid_or_out_of_range_pose")
+        );
     }
 
     #[test]
@@ -584,6 +698,7 @@ mod tests {
                 ],
             },
             secondary_view: None,
+            target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 2,
             width: 128,
@@ -635,6 +750,7 @@ mod tests {
                 focus: [8.0, 8.0, 20.0],
             },
             secondary_view: None,
+            target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 2,
             width: 128,
@@ -672,6 +788,7 @@ mod tests {
             fov_degrees: 45.0,
             target_object_id: None,
             target_full_update_serial: None,
+            held_from_us: None,
         };
         let mut track = Track::default();
         let initial = track.begin(&camera, &writer, 0, Ok(pose.clone())).expect("first frame");
