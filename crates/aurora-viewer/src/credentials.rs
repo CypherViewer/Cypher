@@ -88,7 +88,7 @@ fn service_entry(service: &str, grid: &str, username: &str) -> Option<keyring::E
 /// does not start): a read then says the store refused, not that nothing
 /// is kept.
 fn service_entry_or_refused(service: &str, grid: &str, username: &str) -> Result<Option<keyring::Entry>, ()> {
-    if aurora_updater::test_environment().is_some() || username.trim().is_empty() {
+    if aurora_updater::test_environment().is_some() || crate::test_root::get().is_some() || username.trim().is_empty() {
         return Ok(None);
     }
     keyring::Entry::new(service, &account(grid, username))
@@ -1844,7 +1844,7 @@ pub fn proxy_store_entry() -> (&'static str, &'static str) {
 }
 
 fn proxy_entry() -> Option<keyring::Entry> {
-    if aurora_updater::test_environment().is_some() {
+    if aurora_updater::test_environment().is_some() || crate::test_root::get().is_some() {
         return None;
     }
     keyring::Entry::new(PROXY_SERVICE, PROXY_ACCOUNT)

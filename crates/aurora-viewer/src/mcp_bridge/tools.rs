@@ -148,6 +148,7 @@ fn status(cx: &Ctx) -> Value {
         // the login the calls are bound to, and what this viewer implements
         // (folderstorm/plans/mcp-receipts.md, sections 2 and 3)
         "viewer_session": cx.viewer_session,
+        "isolated_demo": crate::test_root::get().is_some(),
         "capabilities": folderstorm_mcp_bridge::binding::capabilities(),
         // which character this is (folderstorm/plans/mcp-routing.md)
         "profile": cx.identity.profile.as_deref().unwrap_or("main"),

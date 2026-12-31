@@ -42,6 +42,9 @@ const BATCH_BYTES: usize = 64 * 1024;
 pub const DRAIN_WAIT: Duration = Duration::from_millis(500);
 
 pub fn logs_dir() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("logs");
+    }
     if let Some(test) = aurora_updater::test_environment() {
         return test.root.join("logs");
     }

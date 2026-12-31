@@ -19,6 +19,9 @@ pub(super) const LEN: usize = 64;
 /// The folder of the token files, the add-on's `token_path` in
 /// blender/aurora_live/client.py. The uninstall window lists it.
 pub(crate) fn folder() -> Option<PathBuf> {
+    if let Some(root) = crate::test_root::get() {
+        return Some(root.join("blender-live"));
+    }
     folderstorm_brand::project_dirs().map(|d| d.data_local_dir().join("blender-live"))
 }
 

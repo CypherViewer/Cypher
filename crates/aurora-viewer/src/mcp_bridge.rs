@@ -262,6 +262,9 @@ pub fn set_session(settings: Option<LocalAssistant>) {
 /// folderstorm/plans/mcp-routing.md, section 1). The pid in the file's name
 /// keeps them apart.
 pub fn discovery_dir() -> std::path::PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("discovery");
+    }
     folderstorm_mcp_bridge::discovery::default_dir().unwrap_or_else(crate::settings::config_dir)
 }
 
