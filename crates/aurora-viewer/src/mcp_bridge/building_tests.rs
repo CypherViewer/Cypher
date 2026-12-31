@@ -2021,7 +2021,11 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let exported = exported.expect("export worker completed");
     let payload = exported["payload"].as_str().expect("archive payload");
     use sha2::{Digest, Sha256};
-    assert_eq!(exported["sha256"], format!("{:x}", Sha256::digest(payload.as_bytes())));
+    let expected: String = Sha256::digest(payload.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(exported["sha256"], expected);
     assert!(!payload.contains(&the_box().to_string()));
     assert!(!payload.contains("Unmatched external collision"));
     assert!(!payload.contains("External impact"));
