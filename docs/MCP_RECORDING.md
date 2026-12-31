@@ -35,15 +35,15 @@ Example `recording_create` arguments, replacing the UUID and viewer session with
 
 ## Storage and limits
 
-The first implementation uses versioned JSONL journals and a companion offset index. SQLite was considered, but a line journal allows append-only writes without a new database dependency, simple bounds, and recovery up to the last complete indexed event. The local interval helper seeks to a preceding keyframe, applies deltas, and reconstructs bounded selected intervals. No storage-query/export MCP API is exposed until access filtering is implemented in #62 and #63.
+The first implementation uses versioned JSONL journals and a companion offset index. SQLite was considered, but a line journal allows append-only writes without a new database dependency, simple bounds, and recovery up to the last complete indexed event. The local interval helper seeks to a preceding keyframe, applies deltas, and reconstructs bounded selected intervals. Committed query and explicitly authorized portable export use the same indexed reconstruction path.
 
-Files are kept under the current profile's `mcp-recordings/<viewer_session>/<recording_id>/` directory. Each session has `manifest.json`, `journal.jsonl`, `index.jsonl` and a terminal marker when finalized. The manifest records the wall anchor; events carry monotonic elapsed microseconds, a sequence, configuration revision and actual viewer sample time. Missing terminal markers identify interrupted journals during exclusive local recovery. The writer never touches another viewer session. The frame thread does not perform journal writes, compression or deletion.
+Files are kept under the current locked profile, grid/account digest and viewer-session recording directory. Each session has `manifest.json`, `journal.jsonl`, `index.jsonl` and a terminal marker when finalized. The manifest records the wall anchor; events carry monotonic elapsed microseconds, a sequence, configuration revision and actual viewer sample time. Missing terminal markers identify interrupted journals during exclusive local recovery. The writer never touches another viewer session. The frame thread does not perform journal writes, compression or deletion.
 
 The initial limits are four recordings per viewer session, eight tracks per recording, 16 fields and eight explicitly selected faces per track, 1–20 Hz or intervals of 50–10,000 ms, aggregate 80 Hz per recording, a shared eight-sample frame budget, a 64-event writer queue, and 128 MiB of journal/index data per recording. Durations are bounded at 30 minutes, even for manually stopped sessions. Frame-budget and queue drops are explicit, with written counts and bytes exposed separately. A dropped delta does not advance the stored baseline.
 
 Field permission checks run at each sample. A lost or refused object produces an availability record without protected values, clears the track's keyframe baseline, and the next authorized observation starts a fresh keyframe. Subsequent query/export must reauthorize old data as well. Only safe schema fields are persisted, never protected asset identities or credentials.
 
-This is the initial object-property recording path. Camera and statistics tracks, distinct received/rendered timing sources, rolling retention, automatic cross-restart discovery and historical query permissions are subsequent integration work under #47 and #43. Capture cancellation is available through `recording_stop`; the viewport activity indicator integration is tracked by #39.
+The recorder supports object-property and camera tracks, latest received simulator statistics, typed diagnostic events, triggered rolling history references, and reauthorized committed queries. Distinct actual rendered-frame capture and full rolling retention remain open under #47. The scoped restart recovery described below is separate from active capture. Use `recording_stop` to cancel.
 
 ## Motion observations for linked prims
 
@@ -607,3 +607,29 @@ Local replay displays the recorded configured ray origins, ranges and available
 surface hit positions/normals on the historical pose. Unknown surfaces yield
 no hit marker. Current access to configured surface targets is checked during
 replay, including after loading; their loss closes the affected historical view.
+
+
+### Restart discovery and recovered property queries
+
+New recordings are stored below the current locked viewer profile and a
+one-way digest of the grid and account UUID, with a separate subdirectory
+for each viewer login session. Earlier unscoped recording directories are
+not automatically associated with a later login. `recording_list` launches
+a bounded background recovery scan for the current profile/grid/account
+and returns `recovery.pending`, `recovery.failed`, `recovery.truncated` and
+historical recording descriptors. No local paths, account hashes or raw
+manifest contents are returned. Current-session recordings remain in the
+existing `recordings` list. A writer's native file lock is held through
+terminal flush; still-draining prior writers are excluded from recovery.
+An interrupted but quiescent prior session is identifiable even when its
+terminal marker is missing.
+
+Use the recovered recording ID and one listed `track_id` with the current
+`viewer_session` and ordinary `recording_query`. Current object and field
+permissions are checked at submission and again at delivery. Recovered
+journals support the committed property interval and numeric summary, not
+new capture, or implicit camera or diagnostic event reopening. Status is
+historical, repeated stop is idempotent, and restart is refused. Explicit
+`recording_delete` is asynchronous and validated against the exact prior
+account/session directory and writer lease. Other accounts, profiles and
+active-session journals do not participate.

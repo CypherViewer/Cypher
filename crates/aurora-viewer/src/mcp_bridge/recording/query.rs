@@ -233,18 +233,30 @@ impl Recordings {
         {
             return Err(invalid("invalid recording query window or page limit"));
         }
-        let run = self
-            .runs
-            .get(&request.recording_id)
-            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
-        if run.deletion.is_some() || !run.writer.status().ready {
-            return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
+        let run = self.runs.get(&request.recording_id);
+        if run.is_none() && (exporting || request.include_events || request.include_camera.is_some()) {
+            return Err(err(
+                ErrorCode::NotAllowed,
+                "recovered recordings support authorized property and summary queries only",
+            ));
         }
-        let mut track = run
-            .timeline
-            .track(&request.track_id)
-            .cloned()
-            .ok_or_else(|| err(ErrorCode::NotFound, "recording track not found"))?;
+        let (root, mut track, finalized) = if let Some(run) = run {
+            if run.deletion.is_some() || !run.writer.status().ready {
+                return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
+            }
+            let track = run
+                .timeline
+                .track(&request.track_id)
+                .cloned()
+                .ok_or_else(|| err(ErrorCode::NotFound, "recording track not found"))?;
+            let root = self
+                .root
+                .clone()
+                .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
+            (root, track, run.writer.status().finalized)
+        } else {
+            self.recovery.query_source(&request.recording_id, &request.track_id)?
+        };
         if let Some(fields) = &request.fields {
             if fields.is_empty()
                 || fields.len() > recording::MAX_FIELDS
@@ -274,18 +286,16 @@ impl Recordings {
         }
         let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
         authorize(objects, world, &track, now)?;
-        let root = self
-            .root
-            .clone()
-            .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
-        let finalized = run.writer.status().finalized;
         let recording_id = request.recording_id.clone();
         let worker_track = track.clone();
         let format = request.format;
-        let committed_markers = run.writer.status().markers_written;
-        let mut context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
-            "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() }));
+        let mut context = run.filter(|_| exporting).map(|run| {
+            let committed_markers = run.writer.status().markers_written;
+            json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
+            "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() })
+        });
         let camera = if let Some(mode) = request.include_camera {
+            let run = run.ok_or_else(|| err(ErrorCode::NotAllowed, "recovered camera export is unavailable"))?;
             let camera = run
                 .timeline
                 .config
@@ -307,6 +317,7 @@ impl Recordings {
             None
         };
         let diagnostic_source = if request.include_events {
+            let run = run.ok_or_else(|| err(ErrorCode::NotAllowed, "recovered event export is unavailable"))?;
             let source = Uuid::parse_str(&track.object_id).map_err(|_| invalid("invalid recorded diagnostic source"))?;
             let diagnostic_source = run.diagnostics.selected(source).then_some(source);
             if let Some(source) = diagnostic_source {
