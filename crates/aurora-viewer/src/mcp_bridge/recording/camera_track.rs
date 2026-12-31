@@ -390,7 +390,7 @@ impl Track {
     }
     pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<Value> {
         let frame = self.nearest_image(time, gap, committed, view_index)?;
-        (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"view_index":frame.view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
+        (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"view_index":frame.view_index,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"held_from_us":frame.held_from_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
     }
 
     pub(super) fn portable_page(&self, start: u64, end: u64, after: u64, include_images: bool, committed: u64) -> Value {

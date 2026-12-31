@@ -1049,7 +1049,7 @@ mod tests {
         let mut page = json!({"manifest":{"start_us":0,"end_us":1_000_000,"context":{"fields":["transform.region_position","transform.region_rotation"],"cadence":{"mode":"hz","hz":2},"markers":[{"sequence":1,"elapsed_us":0}]}},"samples":[{"elapsed_us":0,"fields":pose(10.0)},{"elapsed_us":500_000,"fields":pose(12.0)},{"elapsed_us":1_000_000,"fields":{}}]});
         page["manifest"]["context"]["camera"]["frames"] = json!([
             {"sequence":1,"scheduled_us":0,"requested_us":10_000,"jpeg_base64":"first","size":[128,128]},
-            {"sequence":2,"view_index":2,"scheduled_us":100_000,"requested_us":110_000,"jpeg_base64":"second","size":[128,128]},
+            {"sequence":2,"view_index":2,"scheduled_us":100_000,"requested_us":110_000,"held_from_us":50_000,"jpeg_base64":"second","size":[128,128]},
             {"sequence":3,"view_index":1,"scheduled_us":200_000,"requested_us":210_000,"dropped_reason":"test_gap"}
         ]);
         let selector = ArchiveSelector {
@@ -1073,6 +1073,7 @@ mod tests {
         assert!(track.archived && track.track.object_id.is_empty());
         assert_eq!(track.archive_frame(110_000, 150_000, 1, true).unwrap().sequence, 1);
         assert_eq!(track.archive_frame(110_000, 150_000, 2, true).unwrap().sequence, 2);
+        assert_eq!(track.archive_frame(110_000, 150_000, 2, true).unwrap().held_from_us, Some(50_000));
         assert_eq!(track.archive_frame(210_000, 150_000, 1, false).unwrap().sequence, 3);
         assert!(track.archive_frame(210_000, 150_000, 1, true).is_none());
         assert_eq!(track.select(0, 200_000).expect("local anchor").position, [100.0, 100.0, 40.0]);
