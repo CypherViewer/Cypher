@@ -215,7 +215,7 @@ impl Plan {
                         let mut seen = std::collections::HashSet::new();
                         (100..=5000).contains(duration_ms)
                             && !keys.is_empty()
-                            && keys.len() <= 10
+                            && keys.len() <= 11
                             && keys.iter().all(|key| {
                                 [
                                     "forward",
@@ -228,6 +228,7 @@ impl Plan {
                                     "down",
                                     "brake",
                                     "mouse_left",
+                                    "mouse_right",
                                 ]
                                 .contains(&key.as_str())
                                     && seen.insert(key)

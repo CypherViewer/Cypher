@@ -55,6 +55,9 @@ impl App {
                         pixels: [self.cursor_pos.0.round() as i32, self.cursor_pos.1.round() as i32],
                         viewport: [width, height],
                         over_ui: self.ui_takes_pointer(),
+                        assistant_buttons: self.assistant_button_levels(),
+                        right_orbit: self.right_drag && self.right_gesture.orbit,
+                        mouselook_zoom: self.camera.mouselook_zoom_held(),
                     }
                 }),
             },
@@ -784,13 +787,18 @@ impl App {
                 {
                     return Err(denied());
                 }
+                if keys().any(|key| key == mcp_bridge::held_input::Key::MouseRight)
+                    && (!self.assistant_right_available() || !self.mcp_left_button_allowed())
+                {
+                    return Err(denied());
+                }
                 mcp_bridge::held_input_set(requests);
                 return Ok(());
             }
             Control::Pointer(x, y) => {
                 if !self.mcp_held_input_allowed()
                     || self.camera.mouselook()
-                    || self.cursor_hold.held()
+                    || (self.cursor_hold.held() && !self.assistant_mouse_held())
                     || mcp_bridge::camera::rlva_locked(&self.world.rlva)
                 {
                     return Err(denied());

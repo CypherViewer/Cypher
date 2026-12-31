@@ -67,6 +67,7 @@ pub(super) struct ScriptClicks {
     up: Option<u32>,
     assistant_release: Option<(uuid::Uuid, std::time::Instant)>,
     held_by_mcp: Option<uuid::Uuid>,
+    right_held_by_mcp: Option<uuid::Uuid>,
 }
 
 impl App {
@@ -97,17 +98,50 @@ impl App {
         }
     }
 
+    pub(super) fn assistant_right_available(&self) -> bool {
+        self.script_clicks.right_held_by_mcp.is_some()
+            || (!self.right_drag && !self.camera.mouselook_zoom_held() && self.hud_drag.is_none() && !self.clicks.waiting())
+    }
+
+    pub(super) fn assistant_held_right_mouse(&mut self, want: bool) {
+        if let Some(agent) = self.script_clicks.right_held_by_mcp {
+            if agent != self.world.agent_id || !self.in_world() {
+                self.script_clicks.right_held_by_mcp = None;
+            } else if !want {
+                self.script_clicks.right_held_by_mcp = None;
+                self.on_right_button(false, false);
+            }
+        } else if want && self.assistant_right_available() && self.mcp_left_button_allowed() {
+            self.on_right_button(true, false);
+            if self.right_drag || self.camera.mouselook_zoom_held() {
+                self.script_clicks.right_held_by_mcp = Some(self.world.agent_id);
+            }
+        }
+    }
+
     pub(super) fn assistant_cancel_mouse(&mut self) {
-        if self.assistant_mouse_held() && self.clicks.waiting() {
+        if self.script_clicks.held_by_mcp.is_some() && self.clicks.waiting() {
             // Only an assistant-owned press may be discarded here; physical
             // inputs arriving afterwards retain their normal click ordering.
             self.drop_clicks();
         }
         self.assistant_held_mouse(false);
+        if self.script_clicks.right_held_by_mcp.is_some() {
+            // Cancelling a context-menu press must not open its menu.
+            self.right_gesture.walked = true;
+            self.assistant_held_right_mouse(false);
+        }
+    }
+
+    pub(super) fn assistant_button_levels(&self) -> [bool; 2] {
+        [
+            self.script_clicks.held_by_mcp.is_some(),
+            self.script_clicks.right_held_by_mcp.is_some(),
+        ]
     }
 
     pub(super) fn assistant_mouse_held(&self) -> bool {
-        self.script_clicks.held_by_mcp.is_some()
+        self.script_clicks.held_by_mcp.is_some() || self.script_clicks.right_held_by_mcp.is_some()
     }
 
     pub(super) fn mcp_left_button_allowed(&self) -> bool {
