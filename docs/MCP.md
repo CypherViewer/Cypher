@@ -250,9 +250,9 @@ For asynchronous, session-bound recordings, see [MCP local recording sessions](M
 
 ### MCP activity and cancellation
 
-Accepted automation draws a green perimeter gradient and a top-centre **MCP automation active** banner. Idle connections, viewer status and routine diagnostic polls do not keep the indicator visible. Long-running calls and script tests remain visible, including after an early operation receipt.
+Accepted automation draws a green perimeter gradient and a top-centre **MCP automation active** banner. Idle connections, viewer status and routine diagnostic polls do not keep the indicator visible. Long-running calls, script tests, scheduled and active recording sessions and held controls remain visible, including after an early operation receipt. Prepared recordings that have not started leave the viewport clear.
 
-Select **Click here to cancel** to cancel the current automation generation. Queued requests from that generation are invalidated before they can reach the viewer. Assistant-owned movement and script runs stop, camera work and other waiting calls are refused, and the viewer attempts the native cancellation of an in-flight teleport. Previously committed grid changes may still settle and their receipts remain available. The MCP listener stays connected; a genuinely new operation can be submitted after cancellation. Manual camera, movement and other ordinary input remain available.
+Select **Click here to cancel** to cancel the current automation generation. Queued requests from that generation are invalidated before they can reach the viewer. Assistant-owned movement and script runs stop, active recordings finalize with their data preserved, camera work and other waiting calls (including recording queries) are refused, and the viewer attempts the native cancellation of an in-flight teleport. Previously committed grid changes may still settle and their receipts remain available. The MCP listener stays connected; a genuinely new operation can be submitted after cancellation. Manual camera, movement and other ordinary input remain available.
 
 
 ### Held movement and mouselook input

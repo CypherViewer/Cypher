@@ -2131,3 +2131,75 @@ fn recorded_timing_distinguishes_sparse_reports_queue_delay_and_region_stats() {
     assert_eq!(mismatch.fields["timing.sim_stats_age"].availability, Availability::Unknown);
     assert_eq!(mismatch.fields["timing.sim_fps"].availability, Availability::Unknown);
 }
+
+#[test]
+fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing_access() {
+    use folderstorm_mcp_bridge::protocol::recording;
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let create_args = json!({"viewer_session":session,"client_request_id":"cancel-recording",
+        "config":{"tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],
+            "cadence":{"mode":"hz","hz":20}}],"duration_ms":30000}});
+    let (create, answer) = call(recording::CREATE, create_args.clone());
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("create")["recording_id"].clone();
+    assert!(!desk.automation_in_progress());
+    let args = json!({"viewer_session":session,"recording_id":id});
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    assert!(desk.automation_in_progress());
+    desk.tick_reads(&world, now);
+    std::thread::sleep(Duration::from_millis(60));
+    desk.tick_reads(&world, Instant::now());
+
+    desk.cancel_activity();
+    assert!(!desk.automation_in_progress());
+    let mut status = json!(null);
+    for _ in 0..300 {
+        let (read, answer) = call(recording::STATUS, args.clone());
+        desk.take(read, &view, Instant::now());
+        status = answered(&answer).expect("same session can inspect cancelled recording");
+        if status["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status["phase"], "stopped");
+    assert_eq!(status["stop_reason"], "user_cancelled");
+    assert_eq!(status["storage"]["finalized"], true);
+    assert!(status["storage"]["samples_written"].as_u64().expect("sample count") > 0);
+
+    let (query, answer) = call(
+        recording::QUERY,
+        json!({"viewer_session":session,"recording_id":id,
+        "track_id":"root","start_us":0,"end_us":30_000_000,"limit":4}),
+    );
+    desk.take(query, &view, Instant::now());
+    assert!(desk.automation_in_progress());
+    desk.cancel_activity();
+    assert_eq!(code(answered(&answer)), ErrorCode::Cancelled);
+    assert!(!desk.automation_in_progress());
+
+    // Let the bounded cancelled worker finish, then verify the saved data
+    // remains available and deletion is possible in the same live session.
+    for _ in 0..300 {
+        desk.tick_reads(&world, Instant::now());
+        let (delete, answer) = call(recording::DELETE, args.clone());
+        desk.take(delete, &view, Instant::now());
+        match answered(&answer) {
+            Ok(result) if result["deleted"] == true => return,
+            Ok(_) => {}
+            Err(error) if error.code == ErrorCode::Busy => {}
+            Err(error) => panic!("delete failed: {error:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("cancelled recording deletion did not complete");
+}

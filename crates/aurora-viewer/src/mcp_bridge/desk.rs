@@ -1141,6 +1141,7 @@ impl Desk {
         self.objects.refuse_all(refusal); // Folderstorm: object listings
         self.task_scripts.refuse_all(refusal); // Folderstorm: task script reads
         self.building.refuse_all(refusal); // Folderstorm: building reads
+        self.recordings.refuse_query(refusal);
         self.gestures.refuse_all(refusal); // Folderstorm: gesture reads
         self.posing.refuse_all(refusal); // Folderstorm: pose reads
         self.uploads.refuse_all(refusal); // Folderstorm: upload previews
@@ -1160,7 +1161,10 @@ impl Desk {
     }
 
     pub fn automation_in_progress(&self) -> bool {
-        self.nav.automation_in_progress() || self.testing.automation_in_progress() || self.held_input.active(Instant::now())
+        self.nav.automation_in_progress()
+            || self.testing.automation_in_progress()
+            || self.held_input.active(Instant::now())
+            || self.recordings.automation_in_progress()
     }
 
     fn end_activity(&mut self, refusal: ToolError) {
@@ -1183,6 +1187,11 @@ impl Desk {
         self.receipts = old.receipts;
         self.late = old.late;
         self.login = old.login;
+        if refusal.code == ErrorCode::Cancelled {
+            self.permissions = old.permissions;
+            self.autonomous = old.autonomous;
+            self.session = old.session.take();
+        }
         // Folderstorm: the content saves' outcomes stay too, the snapshots go
         old.content.close(&refusal);
         self.content = old.content;
@@ -1198,7 +1207,11 @@ impl Desk {
         // Folderstorm: the building watches end, the revisions go
         old.building.close(&refusal);
         self.building = old.building;
-        old.recordings.stop_all(now, "access_off");
+        if refusal.code == ErrorCode::Cancelled {
+            old.recordings.cancel_activity(now);
+        } else {
+            old.recordings.stop_all(now, "access_off");
+        }
         self.recordings = old.recordings;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay

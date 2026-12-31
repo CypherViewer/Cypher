@@ -159,3 +159,14 @@ Completed recordings may be queried for markers but this initial command
 does not add new annotations after the writer finalized. Native UI marker
 entry, exclusion-aware summaries, control/script/camera events and rolling
 trigger capture remain in #62 and related deliverables.
+
+### Viewport activity and cancellation
+
+A scheduled or running recording keeps the native viewport's green MCP
+activity indicator visible while the viewer samples autonomously. A created
+recording that has not started remains idle. Click **Click here to cancel**
+to stop active and scheduled recordings with reason `user_cancelled` and
+refuse a pending recording query. Committed samples and marker annotations
+are retained and the writer finalizes in the background. The current login,
+MCP access settings, stopped recording IDs and retrieval/delete functions
+remain available through the same connection.

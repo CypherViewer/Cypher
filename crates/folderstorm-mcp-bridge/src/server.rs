@@ -616,7 +616,13 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
         automation: (spec.class.is_some()
             && !matches!(
                 call.tool.as_str(),
-                "viewer_status" | "navigation_status" | "script_test_status" | "script_debug_poll" | "recording_status" | "recording_list"
+                "viewer_status"
+                    | "navigation_status"
+                    | "script_test_status"
+                    | "script_debug_poll"
+                    | "recording_status"
+                    | "recording_list"
+                    | "recording_capabilities"
             ))
         .then(|| shared.automation.begin()),
         ..pending

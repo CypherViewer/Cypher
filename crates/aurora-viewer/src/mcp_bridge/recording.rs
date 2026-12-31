@@ -412,6 +412,31 @@ impl Recordings {
         }
     }
 
+    pub fn automation_in_progress(&self) -> bool {
+        self.runs
+            .values()
+            .any(|run| matches!(run.timeline.phase, Phase::Scheduled | Phase::Running))
+            || self.query.as_ref().is_some_and(|query| query.call.is_some())
+    }
+
+    pub fn refuse_query(&mut self, refusal: &ToolError) {
+        if let Some(query) = &mut self.query
+            && let Some(call) = query.call.take()
+        {
+            call.answer(Err(refusal.clone()));
+        }
+    }
+
+    pub fn cancel_activity(&mut self, now: Instant) {
+        let Some(clock) = &self.clock else { return };
+        let elapsed = clock.elapsed(now);
+        for run in self.runs.values_mut() {
+            if matches!(run.timeline.phase, Phase::Scheduled | Phase::Running) {
+                run.finish(elapsed, "user_cancelled");
+            }
+        }
+    }
+
     pub fn stop_all(&mut self, now: Instant, reason: &str) {
         let Some(clock) = &self.clock else { return };
         let elapsed = clock.elapsed(now);
