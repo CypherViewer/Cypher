@@ -224,6 +224,9 @@ impl ReceivedMotion {
             {
                 if let Some(raw) = raw {
                     field.value = Some(raw);
+                    if matches!(path, "motion.reported_position" | "motion.reported_rotation") {
+                        field.source = Some(folderstorm_mcp_bridge::object_properties::Source::Received);
+                    }
                 } else if let Some(spec) = field_spec(path) {
                     *field = Observation::unavailable(Availability::Unknown).with_spec(spec);
                 }

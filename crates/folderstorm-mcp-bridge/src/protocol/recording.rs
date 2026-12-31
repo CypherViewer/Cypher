@@ -67,7 +67,7 @@ fn replay_schema() -> Value {
         "tracks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["recording_id","track_id"],"properties":{"recording_id":id(),"track_id":{"type":"string"},"anchor_us":{"type":"integer","minimum":0},"marker_sequence":{"type":"integer","minimum":1}}}},
         "archives":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["archive_id"],"properties":{"archive_id":{"type":"string"},"anchor_us":{"type":"integer","minimum":0},"marker_sequence":{"type":"integer","minimum":1}}}},
         "local_origin":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Current region point at which anonymous archive poses are aligned; no original world identity is restored."},
-        "start_offset_us":{"type":"integer"},"duration_us":{"type":"integer","minimum":1,"maximum":120000000},"max_gap_us":{"type":"integer","minimum":50000,"maximum":5000000},"stream":{"enum":["stored","predicted"]},
+        "start_offset_us":{"type":"integer"},"duration_us":{"type":"integer","minimum":1,"maximum":120000000},"max_gap_us":{"type":"integer","minimum":50000,"maximum":5000000},"stream":{"enum":["stored","predicted","received","rendered"]},
         "offset_us":{"type":"integer","minimum":0},"reverse":{"type":"boolean"},"multiplier":{"type":"number","minimum":-4,"maximum":4},"enabled":{"type":"boolean"}
     }})
 }
@@ -216,7 +216,7 @@ pub const TOOLS: &[ToolSpec] = &[
     ),
     spec(
         REPLAY,
-        "Open up to four authorized finalized recording tracks as historical local-only pose overlays, aligned by elapsed time or marker. Play, pause, seek, step, set speed, reverse, loop and close. No simulator edits. Choose recorded stored or predicted region poses.",
+        "Open up to four authorized finalized recording tracks as historical local-only pose overlays, aligned by elapsed time or marker. Play, pause, seek, step, set speed, reverse, loop and close. No simulator edits. Choose stored, predicted, native received or acknowledged rendered region poses.",
         replay_schema,
     ),
     spec(
