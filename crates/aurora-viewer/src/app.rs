@@ -11465,7 +11465,7 @@ impl App {
         let left = held.contains(&Key::MouseLeft);
         let right = held.contains(&Key::MouseRight);
         if (left && !self.mcp_held_left_button_allowed())
-            || (right && !self.mcp_left_button_allowed())
+            || (right && !self.mcp_held_right_button_allowed())
             || (held.contains(&Key::Brake) && self.world.agent.is_sitting())
         {
             crate::mcp_bridge::held_input_cancel("pointer_or_seat_restricted");
