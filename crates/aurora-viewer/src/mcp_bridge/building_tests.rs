@@ -1883,6 +1883,27 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
         }
         panic!("query worker did not complete");
     };
+    let mut summary_args = json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":0,"end_us":30_000_000,"summary":{"field":"motion.speed","buckets":8,"exclude":[{"start_us":7_500_000,"end_us":7_500_000,"reason":"Unmatched external collision"}]}});
+    let summarized = request_page(&mut desk, summary_args.clone());
+    let summary = &summarized["summary"];
+    let excluded = window.samples.iter().filter(|sample| sample.timing.elapsed_us == 7_500_000).count();
+    assert_eq!(excluded, 1);
+    assert_eq!(summary["coverage"]["excluded"], excluded);
+    assert_eq!(summary["count"], window.samples.len() - excluded);
+    assert_eq!(summary["percentiles"]["p50"], json!(5.0));
+    assert_eq!(summary["minimum"]["value"], json!(5.0));
+    assert_eq!(summary["maximum"]["value"], json!(5.0));
+    assert_eq!(summary["raw_evidence_retained"], true);
+    let raw = request_page(
+        &mut desk,
+        json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":7_500_000,"end_us":7_500_000,"fields":["motion.speed"]}),
+    );
+    assert_eq!(raw["samples"][0]["snapshot"]["fields"]["motion.speed"]["value"], json!(5.0));
+    summary_args["summary"]["source"] = json!("script_reported");
+    let filtered = request_page(&mut desk, summary_args);
+    assert_eq!(filtered["summary"]["count"], 0);
+    assert_eq!(filtered["summary"]["coverage"]["filtered"], window.samples.len() - excluded);
+
     let first = request_page(&mut desk, query_args.clone());
     assert_eq!(first["truncated"], true);
     assert_eq!(first["samples"].as_array().expect("page").len(), 2);

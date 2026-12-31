@@ -24,6 +24,7 @@ struct QueryArgs {
     #[serde(default = "default_limit")]
     limit: usize,
     fields: Option<Vec<String>>,
+    summary: Option<super::summary::Request>,
 }
 
 fn default_limit() -> usize {
@@ -87,6 +88,17 @@ fn authorize(objects: &mut Objects, world: &World, track: &TrackConfig, now: Ins
 }
 
 fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: bool) -> io::Result<Value> {
+    if let Some(summary) = &request.summary {
+        return super::summary::read(
+            &root,
+            &request.recording_id,
+            &track,
+            request.start_us,
+            request.end_us,
+            summary,
+            finalized,
+        );
+    }
     let window = recording_store::read_track_window(
         &root,
         &request.recording_id,
@@ -193,6 +205,16 @@ impl Recordings {
                 return Err(invalid("query fields must be a unique subset of recorded fields"));
             }
             track.fields.clone_from(fields);
+        }
+        if let Some(summary) = &request.summary {
+            if request.fields.is_some() || request.after_sequence.is_some() {
+                return Err(invalid("summary cannot be combined with raw page field or cursor selections"));
+            }
+            summary.validate(&track, request.start_us, request.end_us)?;
+            track.fields = vec![summary.field.clone()];
+            if let Some(face) = summary.face {
+                track.faces = vec![face];
+            }
         }
         let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
         authorize(objects, world, &track, now)?;

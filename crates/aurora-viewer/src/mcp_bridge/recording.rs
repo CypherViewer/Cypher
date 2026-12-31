@@ -2,6 +2,7 @@
 //! bounded number of tracks, while storage runs on separate bounded workers.
 mod markers;
 mod query;
+mod summary;
 
 use super::{
     building::Building,
