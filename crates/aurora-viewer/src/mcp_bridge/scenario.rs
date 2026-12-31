@@ -201,7 +201,14 @@ impl Runner {
             );
             let isolated = match plan.mode {
                 Mode::Demo => crate::test_root::get().is_some() || cfg!(test),
-                Mode::Live => cx.identity.managed && cx.identity.profile.is_some(),
+                Mode::Live => {
+                    crate::test_root::live_account().is_some_and(|account| {
+                        cx.identity
+                            .character
+                            .as_deref()
+                            .is_some_and(|character| character.eq_ignore_ascii_case(account))
+                    }) && cx.identity.profile.is_some()
+                }
             };
             let pose = target_pose(objects, cx, &plan, target);
             let ready = mode_matches && isolated && pose.is_ok() && may_control && idle && !self.active();
