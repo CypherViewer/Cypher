@@ -2026,6 +2026,8 @@ fn per_link_physics_edit_uses_complete_revision_and_preserves_root_flags_and_mat
         );
         desk.take(inspect, &ctx(root), at);
         serve(desk, root, DEMO_AGENT, at);
+        // A cached owner can defer the explicit refresh until the first tick.
+        serve(desk, root, DEMO_AGENT, at);
         let wants = desk.objects().physics_wants();
         let [BuildCmd::Cap { tag, .. }] = wants.as_slice() else {
             panic!("physics readback request")
