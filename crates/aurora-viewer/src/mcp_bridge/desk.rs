@@ -1807,10 +1807,18 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn held_input_cancel(&mut self, reason: &'static str, now: Instant) {
+        let active = self.held_input.active(now);
+        self.held_input.cancel(reason);
+        if active {
+            self.scenario.cancel(reason, &mut self.held_input);
+        }
+    }
+
     pub fn held_input_frame(&mut self, allowed: bool, now: Instant) -> Vec<super::held_input::Key> {
         let allowed = allowed && self.session.is_some() && decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse;
         if !allowed && self.held_input.active(now) {
-            self.scenario.cancel("manual_input_or_focus_loss", &mut self.held_input);
+            self.held_input_cancel("manual_input_or_focus_loss", now);
         }
         self.held_input.frame(allowed, now)
     }

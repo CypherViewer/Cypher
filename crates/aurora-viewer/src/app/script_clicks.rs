@@ -67,6 +67,7 @@ pub(super) struct ScriptClicks {
     up: Option<u32>,
     assistant_release: Option<(uuid::Uuid, std::time::Instant)>,
     held_by_mcp: Option<uuid::Uuid>,
+    direct_capture_by_mcp: bool,
     right_held_by_mcp: Option<uuid::Uuid>,
 }
 
@@ -81,15 +82,13 @@ impl App {
                 self.script_clicks.held_by_mcp = None;
                 self.on_left_release();
             }
-        } else if want && self.assistant_mouse_available() && self.mcp_left_button_allowed() {
+        } else if want && self.assistant_mouse_available() && self.mcp_held_left_button_allowed() {
             if self.camera.mouselook() {
                 self.mouselook_press();
-            } else if self.world.script_controls.is_grabbed(control::LBUTTON_DOWN)
-                && !self.build.open
-                && self.scene.hud_click_pick(&self.world, self.cursor_pos).is_none()
-            {
+            } else if self.ordinary_script_capture() {
                 // An exclusive ordinary script capture consumes the button.
                 self.script_click_down((control::LBUTTON_DOWN, control::LBUTTON_UP));
+                self.script_clicks.direct_capture_by_mcp = true;
             } else {
                 // Otherwise respect the normal HUD, world pick, and pass-through path.
                 self.assistant_pointer_press();
@@ -142,6 +141,24 @@ impl App {
 
     pub(super) fn assistant_mouse_held(&self) -> bool {
         self.script_clicks.held_by_mcp.is_some() || self.script_clicks.right_held_by_mcp.is_some()
+    }
+
+    fn ordinary_script_capture(&self) -> bool {
+        !self.camera.mouselook()
+            && self.world.script_controls.is_grabbed(control::LBUTTON_DOWN)
+            && !self.build.open
+            && self.scene.hud_click_pick(&self.world, self.cursor_pos).is_none()
+    }
+
+    // An admitted exclusive script control is an AgentUpdate button level,
+    // not another screen hit test. Drawing a notification or the MCP banner
+    // after admission must not interrupt its press. Physical mouse input,
+    // focus loss, revoked permissions and camera restrictions still cancel.
+    pub(super) fn mcp_held_left_button_allowed(&self) -> bool {
+        if crate::mcp_bridge::camera::rlva_locked(&self.world.rlva) || self.alt_cursor.free() {
+            return false;
+        }
+        self.script_clicks.direct_capture_by_mcp || self.ordinary_script_capture() || self.mcp_left_button_allowed()
     }
 
     pub(super) fn mcp_left_button_allowed(&self) -> bool {
@@ -217,6 +234,7 @@ impl App {
     pub(super) fn script_click_up(&mut self) {
         self.script_clicks.assistant_release = None;
         self.script_clicks.held_by_mcp = None;
+        self.script_clicks.direct_capture_by_mcp = false;
         if let Some(up) = self.script_clicks.up.take() {
             self.send(NetCommand::OneShotControl(up));
         }

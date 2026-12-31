@@ -3192,6 +3192,29 @@ fn scenario_repeats_matched_passive_trials_and_releases_controls_on_cancel() {
     assert_eq!(report["phase"], "partial");
     assert_eq!(report["reports"][0]["outcome"], "inconclusive");
     assert_eq!(report["controls_released"], true);
+
+    let start_at = cancel_at + Duration::from_secs(1);
+    let (start, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":held_plan}));
+    desk.take(start, &view, start_at);
+    assert_eq!(answered(&answer).expect("held scenario restart")["phase"], "settling");
+    for tick in 1..6 {
+        let t = start_at + Duration::from_millis(tick * 50);
+        desk.tick_reads(&world, t);
+        desk.tick_scenario(&view, t);
+    }
+    let cancel_at = start_at + Duration::from_millis(300);
+    assert!(!desk.held_input_frame(true, cancel_at).is_empty());
+    desk.held_input_cancel("focus_lost", cancel_at);
+    assert!(desk.held_input_frame(false, cancel_at).is_empty());
+    assert_eq!(desk.held_input.status(cancel_at)["last_release_reason"], "focus_lost");
+    desk.tick_scenario(&view, cancel_at);
+    let (report, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
+    desk.take(report, &view, cancel_at);
+    let report = answered(&answer).expect("focus loss report");
+    assert_eq!(report["phase"], "partial");
+    assert_eq!(report["error"], "focus_lost");
+    assert_eq!(report["reports"][0]["outcome"], "inconclusive");
+    assert_eq!(report["controls_released"], true);
     desk.close();
 }
 
