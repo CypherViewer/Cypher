@@ -522,3 +522,28 @@ sequence, elapsed time and requested/prepared/captured flags. The overlay
 identifies these as local controls at their original observation time.
 An older or unavailable observation is omitted. Archive replay does not infer
 control data from motion, and replay never emits inputs or simulator commands.
+
+### Restart discovery and recovered property queries
+
+New recordings are stored below the current locked viewer profile and a
+one-way digest of the grid and account UUID, with a separate subdirectory
+for each viewer login session. Earlier unscoped recording directories are
+not automatically associated with a later login. `recording_list` launches
+a bounded background recovery scan for the current profile/grid/account
+and returns `recovery.pending`, `recovery.failed`, `recovery.truncated` and
+historical recording descriptors. No local paths, account hashes or raw
+manifest contents are returned. Current-session recordings remain in the
+existing `recordings` list. A writer's native file lock is held through
+terminal flush; still-draining prior writers are excluded from recovery.
+An interrupted but quiescent prior session is identifiable even when its
+terminal marker is missing.
+
+Use the recovered recording ID and one listed `track_id` with the current
+`viewer_session` and ordinary `recording_query`. Current object and field
+permissions are checked at submission and again at delivery. Recovered
+journals support the committed property interval and numeric summary, not
+new capture, or implicit camera or diagnostic event reopening. Status is
+historical, repeated stop is idempotent, and restart is refused. Explicit
+`recording_delete` is asynchronous and validated against the exact prior
+account/session directory and writer lease. Other accounts, profiles and
+active-session journals do not participate.

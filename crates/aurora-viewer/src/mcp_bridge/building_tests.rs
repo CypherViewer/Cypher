@@ -1950,7 +1950,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
         last["storage"]["samples_written"],
         last["tracks"]["fast"]["queued"].as_u64().expect("queued") + last["tracks"]["slow"]["queued"].as_u64().expect("queued")
     );
-    let root = crate::settings::config_dir().join("mcp-recordings").join(&session);
+    let root = super::recording::session_root(&world, &session);
     let window = folderstorm_mcp_bridge::recording_store::read_track_interval(
         &root,
         recording_id.as_str().expect("recording id"),
@@ -2259,7 +2259,7 @@ fn native_trigger_burst_journals_faster_rate_and_restores_base_cadence() {
     let window = &trigger["windows"][0]["window"];
     assert_eq!(window["tracks"]["root"]["post"]["available_snapshots"], 5);
     assert_eq!(window["tracks"]["root"]["post"]["last_us"], 500000);
-    let root = crate::settings::config_dir().join("mcp-recordings").join(&session);
+    let root = super::recording::session_root(&world, &session);
     let raw =
         folderstorm_mcp_bridge::recording_store::read_track_interval(&root, id.as_str().expect("recording id"), "root", 0, 2_000_000, 32)
             .expect("original timestamps");
@@ -2918,4 +2918,130 @@ fn terrain_probes_record_only_received_heightmap_and_preserve_rotated_origins() 
     let below = sample(&mut desk, &world);
     assert_eq!(below["probes"][4]["classification"], "below_observed_surface");
     near(&below["probes"][4]["signed_clearance_m"], -2.4);
+}
+
+#[test]
+fn recovered_recording_can_be_queried_after_login_replaced_and_deleted_without_touching_active_session() {
+    use folderstorm_mcp_bridge::protocol::recording;
+    let now = Instant::now();
+    let world = plaza();
+    let old = format!("vs-{}", Uuid::new_v4().simple());
+    let current = format!("vs-{}", Uuid::new_v4().simple());
+    let config = json!({"duration_ms":1000,"tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":10}}]});
+    let mut original = desk_with(allow_all());
+    original.set_login(1, Some(old.clone()));
+    read(&mut original, &world, now).expect("original permitted target properties");
+    let mut original_view = ctx(&world);
+    original_view.viewer_session = Some(old.clone());
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({"viewer_session":old,"client_request_id":"recover-fixture","config":config}),
+    );
+    original.take(create, &original_view, now);
+    let created = answered(&answer).expect("original recording");
+    let id = created["recording_id"].as_str().expect("id").to_owned();
+    let original_args = json!({"viewer_session":old,"recording_id":id});
+    let (start, answer) = call(recording::START, original_args.clone());
+    original.take(start, &original_view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    for step in 0..=10 {
+        original.tick_reads(&world, now + Duration::from_millis(step * 100));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let end = now + Duration::from_secs(1);
+    let mut finalized = false;
+    for _ in 0..300 {
+        let (status, answer) = call(recording::STATUS, original_args.clone());
+        original.take(status, &original_view, end);
+        if answered(&answer).expect("status")["storage"]["finalized"] == true {
+            finalized = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(finalized);
+    drop(original);
+    let previous_folder = super::recording::session_root(&world, &old).join(&id);
+    assert!(previous_folder.is_dir());
+    let mut desk = desk_with(allow_all());
+    desk.set_login(2, Some(current.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(current.clone());
+    let mut discovered = None;
+    for _ in 0..300 {
+        let (list, answer) = call(recording::LIST, json!({"viewer_session":current}));
+        desk.take(list, &view, end);
+        let result = answered(&answer).expect("list recovered");
+        if result["recovery"]["pending"] == false {
+            discovered = Some(result);
+            break;
+        }
+        desk.tick_reads(&world, end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let discovered = discovered.expect("recovery worker");
+    assert_eq!(discovered["recovery"]["failed"], false);
+    let prior = discovered["recovery"]["recordings"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .find(|record| record["recording_id"] == id)
+        .expect("prior session descriptor");
+    assert_eq!(prior["recovered"], true);
+    assert_eq!(prior["phase"], "stopped");
+    assert!(prior.get("config").is_none());
+    read(&mut desk, &world, end).expect("fresh current-login target properties");
+    let (query, answer) = call(
+        recording::QUERY,
+        json!({"viewer_session":current,"recording_id":id,"track_id":"root","start_us":0,"end_us":1000000,"limit":8}),
+    );
+    desk.take(query, &view, end);
+    let mut queried = None;
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        if let Ok(result) = answer.try_recv() {
+            queried = Some(result);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let page = queried.expect("query worker").expect("authorized recovered query");
+    assert!(page["samples"].as_array().expect("samples").len() >= 3);
+    let (start, answer) = call(recording::START, json!({"viewer_session":current,"recording_id":id}));
+    desk.take(start, &view, end);
+    assert_eq!(code(answered(&answer)), ErrorCode::NotAllowed);
+    let (create, answer) = call(
+        recording::CREATE,
+        json!({"viewer_session":current,"client_request_id":"active-fixture","config":{"duration_ms":1000,"tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":1}}]}}),
+    );
+    desk.take(create, &view, end);
+    let active = answered(&answer).expect("distinct recording")["recording_id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let current_folder = super::recording::session_root(&world, &current).join(&active);
+    for _ in 0..300 {
+        if current_folder.is_dir() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(current_folder.is_dir());
+    let mut deleted = false;
+    for _ in 0..300 {
+        let (delete, answer) = call(recording::DELETE, json!({"viewer_session":current,"recording_id":id}));
+        desk.take(delete, &view, end);
+        if answered(&answer).expect("delete")["deleted"] == true {
+            deleted = true;
+            break;
+        }
+        desk.tick_reads(&world, end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(deleted);
+    assert!(!previous_folder.exists());
+    assert!(current_folder.exists());
+    let (stop, answer) = call(recording::STOP, json!({"viewer_session":current,"recording_id":active}));
+    desk.take(stop, &view, end);
+    assert_eq!(answered(&answer).expect("stop current")["phase"], "stopped");
 }
