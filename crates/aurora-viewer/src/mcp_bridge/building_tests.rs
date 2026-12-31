@@ -1984,6 +1984,52 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert!(next["samples"][0]["timing"]["sequence"].as_u64().expect("sequence") > first["last_sequence"].as_u64().expect("cursor"));
     assert_eq!(next["storage_finalized_at_request"], true);
 
+    let compare_args = json!({"viewer_session":session,"field":"motion.speed",
+        "baseline":{"recording_id":recording_id,"track_id":"fast","anchor":{"kind":"marker","sequence":1}},
+        "candidate":{"recording_id":recording_id,"track_id":"fast","anchor":{"kind":"control","sequence":1}},
+        "start_offset_us":0,"step_us":500000,"points":3,"max_distance_us":100000,"tolerance":0.0,"minimum_coverage":1.0});
+    let (comparison, answer) = call(recording::COMPARE, compare_args);
+    desk.take(comparison, &view, end);
+    let mut compared = None;
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        if let Ok(result) = answer.try_recv() {
+            compared = Some(result.expect("comparison"));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let compared = compared.expect("comparison worker completed");
+    assert_eq!(compared["status"], "pass");
+    assert_eq!(compared["matched_points"], 3);
+    assert_eq!(compared["baseline_context"]["anchor_us"], 7_500_000);
+    assert_eq!(compared["candidate_context"]["anchor_us"], 1_000_000);
+    assert_eq!(compared["rows"][1]["delta"], 0.0);
+
+    let export_args = json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","fields":["motion.speed"],"start_us":7_000_000,"end_us":8_000_000,"limit":3,"format":"archive"});
+    let (export, answer) = call(recording::EXPORT, export_args);
+    desk.take(export, &view, end);
+    let mut exported = None;
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        if let Ok(result) = answer.try_recv() {
+            exported = Some(result.expect("export"));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let exported = exported.expect("export worker completed");
+    let payload = exported["payload"].as_str().expect("archive payload");
+    use sha2::{Digest, Sha256};
+    assert_eq!(exported["sha256"], format!("{:x}", Sha256::digest(payload.as_bytes())));
+    assert!(!payload.contains(&the_box().to_string()));
+    assert!(!payload.contains("Unmatched external collision"));
+    assert!(!payload.contains("External impact"));
+    let reopened: Value = serde_json::from_str(payload).expect("portable archive");
+    assert_eq!(reopened["manifest"]["context"]["markers"][0]["elapsed_us"], 7_500_000);
+    assert_eq!(reopened["samples"][0]["fields"]["motion.speed"]["value"], 5.0);
+    assert!(reopened["samples"][0].get("snapshot").is_none());
+
     let (revoked, answer) = call(recording::QUERY, query_args);
     desk.take(revoked, &view, end);
     let mut denied = plaza();

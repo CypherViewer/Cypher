@@ -1,0 +1,290 @@
+//! Bounded scalar trial alignment using observed samples without extrapolation.
+use crate::object_properties::{Availability, Frame, Observation, Source};
+use crate::recording_store::{ReconstructedSample, Window};
+use serde_json::{Value, json};
+
+pub const MAX_POINTS: usize = 128;
+pub const MAX_WINDOW_SAMPLES: usize = 256;
+
+struct Point<'a> {
+    time: u64,
+    sequence: u64,
+    distance: u64,
+    value: f64,
+    observation: &'a Observation,
+    region: u64,
+}
+
+fn nearest<'a>(samples: &'a [ReconstructedSample], field: &str, target: u64, max_distance: u64, object: &str) -> Option<Point<'a>> {
+    let sample = samples.iter().min_by_key(|sample| {
+        (
+            sample.timing.elapsed_us.abs_diff(target),
+            sample.timing.elapsed_us,
+            sample.timing.sequence,
+        )
+    })?;
+    let distance = sample.timing.elapsed_us.abs_diff(target);
+    if distance > max_distance {
+        return None;
+    }
+    let snapshot = sample.snapshot.as_ref()?;
+    if snapshot.object_id != object {
+        return None;
+    }
+    let observation = snapshot.fields.get(field)?;
+    if observation.availability != Availability::Available {
+        return None;
+    }
+    let value = observation.value.as_ref()?.as_f64().filter(|value| value.is_finite())?;
+    Some(Point {
+        time: sample.timing.elapsed_us,
+        sequence: sample.timing.sequence,
+        distance,
+        value,
+        observation,
+        region: snapshot.region_handle,
+    })
+}
+
+fn compatible(a: &Point<'_>, b: &Point<'_>) -> bool {
+    a.observation.units == b.observation.units
+        && a.observation.source == b.observation.source
+        && a.observation.source.is_some()
+        && a.observation.frame == b.observation.frame
+        && (!matches!(a.observation.frame, Some(Frame::Region | Frame::Parent)) || a.region == b.region)
+}
+
+fn point_value(point: &Point<'_>) -> Value {
+    json!({"elapsed_us":point.time,"sequence":point.sequence,"alignment_error_us":point.distance,
+        "value":point.value,"units":point.observation.units,"source":point.observation.source,"freshness":point.observation.freshness,"frame":point.observation.frame})
+}
+
+#[derive(Clone, Copy)]
+pub struct Trial<'a> {
+    pub window: &'a Window,
+    pub object_id: &'a str,
+    pub anchor_us: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Alignment {
+    pub start_offset_us: i64,
+    pub step_us: u64,
+    pub points: usize,
+    pub max_distance_us: u64,
+    pub tolerance: f64,
+    pub minimum_coverage: f64,
+}
+
+impl Alignment {
+    pub fn validate(&self) -> bool {
+        (1..=MAX_POINTS).contains(&self.points)
+            && (50_000..=10_000_000).contains(&self.step_us)
+            && self.max_distance_us <= self.step_us
+            && self.tolerance.is_finite()
+            && self.tolerance >= 0.0
+            && self.minimum_coverage.is_finite()
+            && (0.0..=1.0).contains(&self.minimum_coverage)
+            && self.minimum_coverage > 0.0
+    }
+
+    pub fn window(&self, anchor: u64) -> Option<(u64, u64)> {
+        if !self.validate() {
+            return None;
+        }
+        let start = anchor.checked_add_signed(self.start_offset_us)?;
+        let end = start.checked_add(self.step_us.checked_mul((self.points - 1) as u64)?)?;
+        Some((start.saturating_sub(self.max_distance_us), end.checked_add(self.max_distance_us)?))
+    }
+}
+
+/// Delta is candidate minus baseline. All row samples retain their original
+/// elapsed time, source, frame and sequence; the common grid is only alignment.
+pub fn compare(baseline: Trial<'_>, candidate: Trial<'_>, field: &str, alignment: Alignment) -> Option<Value> {
+    alignment.window(baseline.anchor_us)?;
+    alignment.window(candidate.anchor_us)?;
+    let mut rows = Vec::with_capacity(alignment.points);
+    let mut differences = Vec::new();
+    let mut sources = Vec::<Source>::new();
+    let mut baseline_sequences = std::collections::BTreeSet::new();
+    let mut candidate_sequences = std::collections::BTreeSet::new();
+    for index in 0..alignment.points {
+        let offset = alignment
+            .start_offset_us
+            .checked_add(i64::try_from(alignment.step_us.checked_mul(index as u64)?).ok()?)?;
+        let a = nearest(
+            &baseline.window.samples,
+            field,
+            baseline.anchor_us.checked_add_signed(offset)?,
+            alignment.max_distance_us,
+            baseline.object_id,
+        );
+        let b = nearest(
+            &candidate.window.samples,
+            field,
+            candidate.anchor_us.checked_add_signed(offset)?,
+            alignment.max_distance_us,
+            candidate.object_id,
+        );
+        let mut row = json!({"offset_us":offset,"baseline":a.as_ref().map(point_value),"candidate":b.as_ref().map(point_value),"delta":null,"status":"missing"});
+        if let (Some(a), Some(b)) = (&a, &b) {
+            if compatible(a, b) && (b.value - a.value).is_finite() {
+                let delta = b.value - a.value;
+                differences.push(delta);
+                baseline_sequences.insert(a.sequence);
+                candidate_sequences.insert(b.sequence);
+                if let Some(source) = a.observation.source
+                    && !sources.contains(&source)
+                {
+                    sources.push(source);
+                }
+                row["delta"] = json!(delta);
+                row["status"] = json!(if delta.abs() <= alignment.tolerance {
+                    "within_tolerance"
+                } else {
+                    "outside_tolerance"
+                });
+            } else {
+                row["status"] = json!("incompatible_provenance");
+            }
+        }
+        rows.push(row);
+    }
+    let coverage = differences.len() as f64 / alignment.points as f64;
+    let enough = coverage >= alignment.minimum_coverage && !baseline.window.truncated && !candidate.window.truncated;
+    let violations = differences.iter().filter(|delta| delta.abs() > alignment.tolerance).count();
+    let status = if !enough {
+        "inconclusive"
+    } else if violations > 0 {
+        "fail"
+    } else {
+        "pass"
+    };
+    let mean = (!differences.is_empty())
+        .then(|| differences.iter().sum::<f64>() / differences.len() as f64)
+        .filter(|value| value.is_finite());
+    let mean_absolute = (!differences.is_empty())
+        .then(|| differences.iter().map(|delta| delta.abs()).sum::<f64>() / differences.len() as f64)
+        .filter(|value| value.is_finite());
+    Some(
+        json!({"schema_version":1,"field":field,"method":"nearest_observed_sample","delta_direction":"candidate_minus_baseline",
+        "status":status,"coverage":coverage,"minimum_coverage":alignment.minimum_coverage,"tolerance":alignment.tolerance,
+        "matched_points":differences.len(),"outside_tolerance":violations,"sources":sources,
+        "baseline_distinct_samples":baseline_sequences.len(),"candidate_distinct_samples":candidate_sequences.len(),
+        "baseline_truncated":baseline.window.truncated,"candidate_truncated":candidate.window.truncated,
+        "mean_delta":mean,"mean_absolute_delta":mean_absolute,
+        "min_delta":differences.iter().copied().reduce(f64::min),"max_delta":differences.iter().copied().reduce(f64::max),
+        "max_absolute_delta":differences.iter().map(|delta| delta.abs()).reduce(f64::max),"rows":rows}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object_properties::{Freshness, Snapshot};
+    use crate::recording::Due;
+    use std::collections::BTreeMap;
+
+    fn point(time: u64, sequence: u64, value: Option<f64>) -> ReconstructedSample {
+        ReconstructedSample {
+            timing: Due {
+                track_id: "track".into(),
+                configuration_revision: 1,
+                sequence,
+                elapsed_us: time,
+                scheduled_us: time,
+                missed_intervals: 0,
+            },
+            snapshot: value.map(|value| Snapshot {
+                schema_version: 1,
+                object_id: "object".into(),
+                region_handle: 1,
+                sampled_at_unix_ms: time / 1000,
+                revision: "rev".into(),
+                fields: BTreeMap::from([(
+                    "motion.speed".into(),
+                    Observation::available(json!(value), Source::Received, Freshness::Cached, None),
+                )]),
+                faces: BTreeMap::new(),
+                extra: BTreeMap::new(),
+            }),
+            unavailable: value.is_none().then_some(Availability::Unknown),
+        }
+    }
+    #[test]
+    fn different_start_times_and_rates_align_actual_samples_and_flag_missing_coverage() {
+        let baseline = Window {
+            samples: vec![
+                point(100_000, 1, Some(1.0)),
+                point(200_000, 2, Some(2.0)),
+                point(300_000, 3, Some(3.0)),
+            ],
+            truncated: false,
+        };
+        let mut candidate = Window {
+            samples: vec![
+                point(500_000, 1, Some(1.5)),
+                point(550_000, 2, Some(2.0)),
+                point(600_000, 3, Some(2.5)),
+                point(650_000, 4, Some(3.0)),
+                point(700_000, 5, Some(3.5)),
+            ],
+            truncated: false,
+        };
+        let alignment = Alignment {
+            start_offset_us: 0,
+            step_us: 100_000,
+            points: 3,
+            max_distance_us: 10_000,
+            tolerance: 0.4,
+            minimum_coverage: 1.0,
+        };
+        let run = |right: &Window, settings| {
+            compare(
+                Trial {
+                    window: &baseline,
+                    object_id: "object",
+                    anchor_us: 100_000,
+                },
+                Trial {
+                    window: right,
+                    object_id: "object",
+                    anchor_us: 500_000,
+                },
+                "motion.speed",
+                settings,
+            )
+            .expect("aligned")
+        };
+        let result = run(&candidate, alignment);
+        assert_eq!(result["status"], "fail");
+        assert_eq!(result["max_absolute_delta"], 0.5);
+        assert_eq!(result["coverage"], 1.0);
+        assert_eq!(result["rows"][1]["candidate"]["sequence"], 3);
+        assert_eq!(
+            run(
+                &candidate,
+                Alignment {
+                    tolerance: 0.5,
+                    ..alignment
+                }
+            )["status"],
+            "pass"
+        );
+        candidate.samples[2] = point(600_000, 3, None);
+        let result = run(&candidate, alignment);
+        assert_eq!(result["status"], "inconclusive");
+        assert_eq!(result["rows"][1]["status"], "missing");
+        assert!(result["rows"][1]["delta"].is_null());
+        candidate.samples[2] = point(600_000, 3, Some(2.5));
+        candidate.samples[2]
+            .snapshot
+            .as_mut()
+            .expect("present")
+            .fields
+            .get_mut("motion.speed")
+            .expect("speed")
+            .source = Some(Source::Predicted);
+        assert_eq!(run(&candidate, alignment)["rows"][1]["status"], "incompatible_provenance");
+    }
+}

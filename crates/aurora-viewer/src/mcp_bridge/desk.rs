@@ -598,8 +598,15 @@ impl Desk {
             let result = self.testing.stop(&call.arguments, now);
             return call.answer(result);
         }
-        if call.tool == folderstorm_mcp_bridge::protocol::recording::QUERY {
+        if matches!(
+            call.tool.as_str(),
+            folderstorm_mcp_bridge::protocol::recording::QUERY | folderstorm_mcp_bridge::protocol::recording::EXPORT
+        ) {
             self.recordings.start_query(call, &mut self.objects, cx, now);
+            return;
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::COMPARE {
+            self.recordings.start_comparison(call, &mut self.objects, cx, now);
             return;
         }
         if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {

@@ -46,6 +46,13 @@ impl Trace {
         }
     }
 
+    pub(super) fn anchor(&self, sequence: u64, committed: u64) -> Option<u64> {
+        self.events
+            .iter()
+            .find(|event| event.sequence == sequence && sequence <= committed)
+            .map(|event| event.elapsed_us)
+    }
+
     pub(super) fn page(&self, start: u64, end: u64, after: u64, limit: usize, committed: u64) -> Value {
         let mut matches = self
             .events

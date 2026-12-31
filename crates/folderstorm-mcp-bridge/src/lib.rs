@@ -30,6 +30,7 @@ pub mod recording_store;
 pub mod server;
 pub mod tailslide;
 pub mod token;
+pub mod trial_comparison;
 
 pub use policy::{Class, Decision, Level, LocalAssistant, Permissions, Preset};
 pub use protocol::{ErrorCode, ToolError};

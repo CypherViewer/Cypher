@@ -52,6 +52,17 @@ pub(super) struct SavedMarker {
     marker: Marker,
 }
 
+impl SavedMarker {
+    pub(super) fn export_metadata(&self, start: u64, end: u64, committed: u64) -> Option<Value> {
+        let marker = &self.marker;
+        (marker.sequence<=committed && (start..=end).contains(&marker.elapsed_us)).then(||json!({"sequence":marker.sequence,"elapsed_us":marker.elapsed_us,"submitted_us":marker.submitted_us,"severity":marker.severity,"has_exclusion":marker.exclusion_reason.is_some()}))
+    }
+
+    pub(super) fn anchor(&self, sequence: u64, committed: u64) -> Option<u64> {
+        (self.marker.sequence == sequence && sequence <= committed).then_some(self.marker.elapsed_us)
+    }
+}
+
 fn valid_text(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }

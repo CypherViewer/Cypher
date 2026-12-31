@@ -236,3 +236,34 @@ running a helper script.
 Actual packet transmission, per-script execution reports, script source
 clock alignment and native trace-off versus trace-on benchmarks remain
 open in #60.
+
+### Compare finalized trials
+
+`recording_compare` accepts two explicit recording/track selectors, each with an
+anchor of kind `elapsed` (`elapsed_us`), `marker` or `control` (committed event
+`sequence`). Choose a scalar non-face `field` captured in both tracks, signed
+`start_offset_us`, `step_us`, `points` (up to 128), `max_distance_us`, nonnegative
+`tolerance` and required `minimum_coverage` from 0 to 1 (exclusive zero).
+
+The worker seeks both finalized, currently authorized journals. For each point it
+reports the nearest original sample's elapsed time, sequence, provenance, frame,
+units, and alignment error. No extrapolation or unavailable-to-zero coercion is
+used. Candidate minus baseline deltas are compared only with compatible source,
+units and coordinate frame. Coverage, distinct samples, requested cadence,
+configuration revision, missing points, truncation and tolerance violations are
+included. A truncated or under-covered comparison returns `inconclusive`.
+Manual marker exclusions preserve original data and are not automatically removed
+from comparisons. Choose the desired interval explicitly when excluding data.
+
+### Portable export
+
+`recording_export` accepts the same window, track, explicit field subset and page
+cursor as `recording_query`, with `format` set to `archive`, `jsonl` or `csv`.
+Only typed numeric, vector and boolean values are eligible. The result contains
+a versioned manifest, selected fields and cadence, marker sequence/timing and
+severity metadata, sample rows and a SHA-256 of the exact UTF-8 payload. Object
+and session identities, text, nested metadata, asset IDs and marker text are not
+included. JSONL has a manifest line followed by samples; CSV uses one row per
+field and face. Request further pages with `next_after_sequence`. Archive JSON
+can be reopened locally without the original viewer session or grid connection.
+Camera frames and portable multi-track manifests are tracked under #59/#63.

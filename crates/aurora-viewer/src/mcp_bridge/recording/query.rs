@@ -24,6 +24,7 @@ struct QueryArgs {
     #[serde(default = "default_limit")]
     limit: usize,
     fields: Option<Vec<String>>,
+    format: Option<super::export::Format>,
 }
 
 fn default_limit() -> usize {
@@ -31,14 +32,14 @@ fn default_limit() -> usize {
 }
 
 pub(super) struct QueryWait {
-    pub(super) recording_id: String,
+    pub(super) recording_ids: Vec<String>,
     pub(super) call: Option<Pending>,
-    track: TrackConfig,
-    receiver: mpsc::Receiver<io::Result<Value>>,
-    deadline: Instant,
+    pub(super) tracks: Vec<TrackConfig>,
+    pub(super) receiver: mpsc::Receiver<io::Result<Value>>,
+    pub(super) deadline: Instant,
 }
 
-fn authorize(objects: &mut Objects, world: &World, track: &TrackConfig, now: Instant) -> Result<(), ToolError> {
+pub(super) fn authorize(objects: &mut Objects, world: &World, track: &TrackConfig, now: Instant) -> Result<(), ToolError> {
     if world.rlva.has("showloc") {
         return Err(err(
             ErrorCode::PermissionDenied,
@@ -149,7 +150,7 @@ fn read_page(root: PathBuf, request: QueryArgs, track: TrackConfig, finalized: b
 
 impl Recordings {
     pub(crate) fn start_query(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
-        match self.prepare_query(&call.arguments, objects, cx, now) {
+        match self.prepare_query(&call.arguments, call.tool == tool::EXPORT, objects, cx, now) {
             Ok(mut query) => {
                 query.call = Some(call);
                 self.query = Some(query);
@@ -158,9 +159,12 @@ impl Recordings {
         }
     }
 
-    fn prepare_query(&self, args: &Value, objects: &mut Objects, cx: &Ctx, now: Instant) -> Result<QueryWait, ToolError> {
+    fn prepare_query(&self, args: &Value, exporting: bool, objects: &mut Objects, cx: &Ctx, now: Instant) -> Result<QueryWait, ToolError> {
         let request: QueryArgs = decode(args)?;
         session(cx, &request.viewer_session)?;
+        if exporting != request.format.is_some() {
+            return Err(invalid("choose an export format only for recording_export"));
+        }
         if self.query.is_some() {
             return Err(err(ErrorCode::Busy, "only one recording query can run per viewer session"));
         }
@@ -194,6 +198,9 @@ impl Recordings {
             }
             track.fields.clone_from(fields);
         }
+        if exporting && (track.fields.iter().any(|field| !super::export::safe_field(field)) || request.fields.is_none()) {
+            return Err(invalid("export requires an explicit numeric, vector or boolean field subset"));
+        }
         let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
         authorize(objects, world, &track, now)?;
         let root = self
@@ -203,17 +210,25 @@ impl Recordings {
         let finalized = run.writer.status().finalized;
         let recording_id = request.recording_id.clone();
         let worker_track = track.clone();
+        let format = request.format;
+        let committed_markers = run.writer.status().markers_written;
+        let context = exporting.then(|| json!({"viewer_version":aurora_version::version(),"fields":track.fields,"faces":track.faces,"cadence":track.cadence,
+            "markers":run.markers.iter().filter_map(|marker| marker.export_metadata(request.start_us,request.end_us,committed_markers)).collect::<Vec<_>>() }));
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("cypher-recording-query".into())
             .spawn(move || {
-                let _ = sender.send(read_page(root, request, worker_track, finalized));
+                let result = read_page(root, request, worker_track, finalized).and_then(|page| match (format, context) {
+                    (Some(format), Some(context)) => super::export::encode(page, format, context),
+                    _ => Ok(page),
+                });
+                let _ = sender.send(result);
             })
             .map_err(|_| err(ErrorCode::Internal, "could not start recording query worker"))?;
         Ok(QueryWait {
-            recording_id,
+            recording_ids: vec![recording_id],
             call: None,
-            track,
+            tracks: vec![track],
             receiver,
             deadline: now + WAIT,
         })
@@ -234,7 +249,10 @@ impl Recordings {
         match query.receiver.try_recv() {
             Ok(result) => {
                 if let Some(call) = query.call.take() {
-                    let result = authorize(objects, world, &query.track, now)
+                    let result = query
+                        .tracks
+                        .iter()
+                        .try_for_each(|track| authorize(objects, world, track, now))
                         .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
                     call.answer(result);
                 }

@@ -14,6 +14,8 @@ pub const STOP: &str = "recording_stop";
 pub const LIST: &str = "recording_list";
 pub const DELETE: &str = "recording_delete";
 pub const QUERY: &str = "recording_query";
+pub const COMPARE: &str = "recording_compare";
+pub const EXPORT: &str = "recording_export";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -82,6 +84,38 @@ fn query_schema() -> Value {
     }})
 }
 
+fn export_schema() -> Value {
+    let mut schema = query_schema();
+    schema["properties"]["format"] = json!({"enum":["archive","jsonl","csv"]});
+    schema["required"] = json!([
+        "viewer_session",
+        "recording_id",
+        "track_id",
+        "start_us",
+        "end_us",
+        "fields",
+        "format"
+    ]);
+    schema
+}
+
+fn compare_schema() -> Value {
+    let side = json!({"type":"object","additionalProperties":false,"required":["recording_id","track_id","anchor"],"properties":{
+        "recording_id":id(),"track_id":{"type":"string","maxLength":64},
+        "anchor":{"oneOf":[
+            {"type":"object","additionalProperties":false,"required":["kind","elapsed_us"],"properties":{"kind":{"const":"elapsed"},"elapsed_us":{"type":"integer","minimum":0}}},
+            {"type":"object","additionalProperties":false,"required":["kind","sequence"],"properties":{"kind":{"enum":["marker","control"]},"sequence":{"type":"integer","minimum":1}}}
+        ]}
+    }});
+    json!({"type":"object","additionalProperties":false,"required":["viewer_session","baseline","candidate","field","start_offset_us","step_us","points","max_distance_us","tolerance","minimum_coverage"],"properties":{
+        "viewer_session":session(),"baseline":side,"candidate":side,"field":{"type":"string"},
+        "start_offset_us":{"type":"integer"},"step_us":{"type":"integer","minimum":50000,"maximum":10000000},
+        "points":{"type":"integer","minimum":1,"maximum":crate::trial_comparison::MAX_POINTS},
+        "max_distance_us":{"type":"integer","minimum":0,"maximum":10000000},
+        "tolerance":{"type":"number","minimum":0},"minimum_coverage":{"type":"number","exclusiveMinimum":0,"maximum":1}
+    }})
+}
+
 fn mark_schema() -> Value {
     json!({"type":"object","additionalProperties":false,
     "required":["viewer_session","recording_id","client_request_id","text"],
@@ -112,6 +146,22 @@ fn events_schema() -> Value {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        wait: Duration::from_secs(30),
+        ..spec(
+            EXPORT,
+            "Export a bounded currently authorized page of selected numeric, vector or boolean fields as archive JSON, JSONL or CSV. Includes SHA-256 integrity, anonymous marker timing metadata and continuation cursor. No raw identities, free text, protected assets or paths are exported.",
+            export_schema,
+        )
+    },
+    ToolSpec {
+        wait: Duration::from_secs(30),
+        ..spec(
+            COMPARE,
+            "Compare one recorded scalar field in two finalized current-session tracks, aligned by elapsed time, a committed marker or control event. Returns nearest observed sample references, provenance, deltas, coverage and tolerance results. Both tracks require current retrieval permission.",
+            compare_schema,
+        )
+    },
     spec(
         MARK,
         "Add an idempotent local marker to a running recording, optionally referring to an earlier elapsed time. Exclusion notes preserve all raw samples.",
