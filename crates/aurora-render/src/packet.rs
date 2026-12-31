@@ -126,6 +126,8 @@ pub(crate) struct FramePacket {
     pub index: u64,
     /// Opt-in observation of this native primary frame result.
     pub track_primary: bool,
+    /// This packet is the native primary view, independent of MCP recording.
+    pub native_primary: bool,
     pub writes: GpuWrites,
     pub uploads: FrameUploads,
     pub scene: SceneGpu,

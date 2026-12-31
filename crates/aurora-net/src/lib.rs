@@ -104,15 +104,62 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+/// Native object packet provenance; contains no payload, circuit address or
+/// private traffic. Cached updates identify the cache notice, not the age of
+/// the cached object geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectPacketKind {
+    Full,
+    Compressed,
+    Terse,
+    Cached,
+}
+
+impl ObjectPacketKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Compressed => "compressed",
+            Self::Terse => "terse",
+            Self::Cached => "cached",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectPacketReceipt {
+    pub sequence: u32,
+    pub kind: ObjectPacketKind,
+    pub received_at: std::time::Instant,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EventReceipt {
+    pub sent_at: std::time::Instant,
+    pub object_packet: Option<ObjectPacketReceipt>,
+}
+
 /// The session's side of the event channel: every event leaves with the
 /// time it was sent, so the viewer can tell how long it waited.
 #[derive(Clone)]
-pub(crate) struct EventSender(crossbeam_channel::Sender<(std::time::Instant, NetEvent)>);
+pub(crate) struct EventSender(crossbeam_channel::Sender<(EventReceipt, NetEvent)>);
 
 impl EventSender {
     /// False once the viewer is gone.
     pub(crate) fn send(&self, ev: NetEvent) -> bool {
-        self.0.send((std::time::Instant::now(), ev)).is_ok()
+        self.send_with_packet(ev, None)
+    }
+
+    pub(crate) fn send_with_packet(&self, ev: NetEvent, object_packet: Option<ObjectPacketReceipt>) -> bool {
+        self.0
+            .send((
+                EventReceipt {
+                    sent_at: std::time::Instant::now(),
+                    object_packet,
+                },
+                ev,
+            ))
+            .is_ok()
     }
 
     /// Events the viewer has not taken yet.
@@ -126,7 +173,7 @@ pub struct NetClient {
     rt: tokio::runtime::Runtime,
     cmd_tx: mpsc::UnboundedSender<NetCommand>,
     /// Events of the session, each with the time the network side sent it.
-    pub events: crossbeam_channel::Receiver<(std::time::Instant, NetEvent)>,
+    pub events: crossbeam_channel::Receiver<(EventReceipt, NetEvent)>,
     pub controls: Arc<Mutex<AgentControls>>,
     /// The controls last handed to the session as a command.
     pushed_controls: Mutex<AgentControls>,

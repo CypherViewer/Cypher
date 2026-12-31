@@ -8803,7 +8803,8 @@ impl App {
 
     fn pump_network_events(&mut self, t_ev: Instant) {
         let covered = matches!(self.screen, Screen::Loading { .. }) || self.tp_overlay.as_ref().is_some_and(|o| o.end.is_none());
-        while let Ok((sent, ev)) = self.net.events.try_recv() {
+        while let Ok((receipt, ev)) = self.net.events.try_recv() {
+            let sent = receipt.sent_at;
             // Observe the same event before the world takes ownership. A second
             // reader on the receiver would steal updates from the desktop scene.
             #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -8868,7 +8869,7 @@ impl App {
             );
             // (`sent`: when the session read the datagram, the time its
             // motion starts from)
-            self.receive_event(ev, self.director_render_stamp(sent));
+            self.receive_event_with_packet(ev, self.director_render_stamp(sent), receipt.object_packet);
             if folder_reply {
                 let items = self.world.inventory.take_accepted_snapshot_items();
                 if !items.is_empty() {
@@ -17144,6 +17145,22 @@ impl App {
         let paced = self.frame_start.elapsed();
         self.frame_start = Instant::now();
         self.frame_count += 1;
+        use crate::world::mcp_timing::{FrameTiming, TransportTiming, ms};
+        self.world.mcp_timing.frame(FrameTiming {
+            at: self.frame_start,
+            serial: self.frame_count,
+            period_ms: ms(paced),
+            wall_work_ms: work.map(ms),
+            cpu_encode_ms: (self.last_render.presented && self.last_render.cpu_encode_ms.is_finite())
+                .then_some(self.last_render.cpu_encode_ms),
+            gpu_latest: self.last_render.primary_gpu_time.filter(|value| value.milliseconds.is_finite()),
+            transport: (!self.demo && self.world.login.is_some()).then(|| TransportTiming {
+                counters: self.net.stats.snapshot(),
+                pending_events: self.net.events.len(),
+                main_ping: *self.net.stats.main_ping.lock(),
+                rates: None,
+            }),
+        });
         self.note_viewer_stats(paced, &gfx.renderer.info);
         if self.demo
             && self.frame_count == 1500

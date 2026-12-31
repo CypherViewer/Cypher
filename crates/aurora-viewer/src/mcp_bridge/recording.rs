@@ -698,12 +698,15 @@ impl Recordings {
                 .cloned()
                 .collect();
             for track in tracks {
-                let Some(timing) = run
+                let Some(mut timing) = run
                     .timeline
                     .received_due(&track.track_id, applied, received, stamp.serial, stamp.full)
                 else {
                     continue;
                 };
+                if let Some(recording::SourceEvent::ReceivedUpdate { packet_sequence, .. }) = &mut timing.source_event {
+                    *packet_sequence = stamp.packet.map(|packet| packet.sequence);
+                }
                 if let Err(result) = event_budget.claim(*event_work) {
                     run.timeline.record_result(&timing.track_id, result);
                     continue;

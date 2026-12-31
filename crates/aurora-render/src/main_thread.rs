@@ -2381,11 +2381,13 @@ impl Renderer {
         let memory_free = (capture.is_some() || params.photo_job.is_some())
             .then(|| self.video_memory.free())
             .flatten();
-        let track_primary = self.primary_frames.enabled() && is_primary(self.native_window, output.is_some(), capture);
+        let native_primary = is_primary(self.native_window, output.is_some(), capture);
+        let track_primary = self.primary_frames.enabled() && native_primary;
         let packet = FramePacket {
             output,
             index,
             track_primary,
+            native_primary,
             writes: spent.writes,
             uploads,
             scene: self.scene_gpu(),
@@ -2521,6 +2523,7 @@ impl Renderer {
                 video_memory_full: self.last_stats.video_memory_full,
                 window_refused: self.last_stats.window_refused,
                 gpu_ms: self.last_stats.gpu_ms,
+                primary_gpu_time: self.last_stats.primary_gpu_time,
                 gpu_pixels: self.last_stats.gpu_pixels,
                 gpu_photo_ms: self.last_stats.gpu_photo_ms,
                 gpu_snapshot: self.last_stats.gpu_snapshot,

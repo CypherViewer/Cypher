@@ -888,6 +888,294 @@ pub const FIELDS: &[FieldSpec] = &[
         "Local time between the last two network-stamped reports; not simulator tick time."
     ),
     field!(
+        "motion.correction_position",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Decoded report position minus the previous predicted pose at application, in their common local frame. Unknown for first reports and coordinate frame changes."
+    ),
+    field!(
+        "motion.correction_rotation",
+        Number,
+        "rad",
+        Calculated,
+        false,
+        None,
+        "Angular distance between the previous predicted rotation and decoded rotation at application."
+    ),
+    field!(
+        "motion.correction_smoothed",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Whether the actual motion correction path activated smoothing for the report."
+    ),
+    field!(
+        "timing.packet_sequence",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Actual UDP sequence of the incoming object packet, scoped to its simulator circuit. Gaps between object packet sequences do not imply object loss."
+    ),
+    field!(
+        "timing.packet_kind",
+        Text,
+        "",
+        Received,
+        false,
+        None,
+        "Native object datagram form: full, compressed, terse or cached notice. Unknown for synthetic events."
+    ),
+    field!(
+        "timing.viewer_frame_serial",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Serial of the last completed main-view frame; native event provenance supplies independent primary render packet indices."
+    ),
+    field!(
+        "timing.viewer_frame_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local age of the latest completed main-view frame measurement."
+    ),
+    field!(
+        "timing.viewer_frame_time",
+        Number,
+        "ms",
+        ViewerState,
+        false,
+        None,
+        "Actual paced interval between native frames, including limiter and stalls."
+    ),
+    field!(
+        "timing.viewer_fps",
+        Number,
+        "frames/s",
+        Calculated,
+        false,
+        None,
+        "Reciprocal of the actual paced interval; not an averaged display FPS."
+    ),
+    field!(
+        "timing.viewer_work_time",
+        Number,
+        "ms",
+        ViewerState,
+        false,
+        None,
+        "Main loop wall time excluding the frame limiter, including existing GPU pacing waits where applicable."
+    ),
+    field!(
+        "timing.viewer_cpu_encode_time",
+        Number,
+        "ms",
+        ViewerState,
+        false,
+        None,
+        "Latest native rendering CPU encoding or frame packet preparation duration."
+    ),
+    field!(
+        "timing.viewer_gpu_latest_time",
+        Number,
+        "ms",
+        Rendered,
+        false,
+        None,
+        "Latest asynchronous GPU timestamp duration for an actual native primary render packet."
+    ),
+    field!(
+        "timing.viewer_gpu_frame_index",
+        Integer,
+        "",
+        Rendered,
+        false,
+        None,
+        "Exact primary render packet index of the latest GPU timestamp result."
+    ),
+    field!(
+        "timing.viewer_gpu_result_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Time since the GPU timestamp result was harvested by the renderer."
+    ),
+    field!(
+        "timing.main_region_handoff_serial",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Count of observed changes of the agent main simulator, including the initial region."
+    ),
+    field!(
+        "timing.main_region_handoff_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local age of the last observed agent main-region handoff."
+    ),
+    field!(
+        "timing.session_packets_in",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Cumulative incoming datagrams since the active login's first measured frame."
+    ),
+    field!(
+        "timing.session_packets_out",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Cumulative outgoing datagrams since the active login's first measured frame."
+    ),
+    field!(
+        "timing.session_bytes_in",
+        Integer,
+        "B",
+        ViewerState,
+        false,
+        None,
+        "Cumulative incoming datagram bytes since the active login's first measured frame."
+    ),
+    field!(
+        "timing.session_bytes_out",
+        Integer,
+        "B",
+        ViewerState,
+        false,
+        None,
+        "Cumulative outgoing datagram bytes since the active login's first measured frame."
+    ),
+    field!(
+        "timing.session_confirmed_lost",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Cumulative confirmed sequence losses across the network session, after the circuit loss deadline."
+    ),
+    field!(
+        "timing.session_sequence_gaps",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Cumulative provisional sequence holes across the network session."
+    ),
+    field!(
+        "timing.session_sequence_late",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Cumulative sequence holes filled before their deadline."
+    ),
+    field!(
+        "timing.session_unacked",
+        Integer,
+        "packets",
+        ViewerState,
+        false,
+        None,
+        "Reliable packets currently awaiting acknowledgments."
+    ),
+    field!(
+        "timing.session_http_queued",
+        Integer,
+        "requests",
+        ViewerState,
+        false,
+        None,
+        "Current number of queued HTTP requests."
+    ),
+    field!(
+        "timing.session_events_queued",
+        Integer,
+        "events",
+        ViewerState,
+        false,
+        None,
+        "Native session events waiting for the viewer when the frame measurement was published."
+    ),
+    field!(
+        "timing.session_rate_interval",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Duration of the actual consecutive-frame counter measurement interval."
+    ),
+    field!(
+        "timing.session_in_kbps",
+        Number,
+        "kb/s",
+        Calculated,
+        false,
+        None,
+        "Incoming session datagram throughput calculated from actual counter differences."
+    ),
+    field!(
+        "timing.session_out_kbps",
+        Number,
+        "kb/s",
+        Calculated,
+        false,
+        None,
+        "Outgoing session datagram throughput calculated from actual counter differences."
+    ),
+    field!(
+        "timing.session_confirmed_loss_percent",
+        Number,
+        "%",
+        Calculated,
+        false,
+        None,
+        "Ratio of newly confirmed losses to received plus newly confirmed lost datagrams during the counter measurement. Loss confirmations may refer to earlier packets."
+    ),
+    field!(
+        "timing.main_ping",
+        Number,
+        "ms",
+        Received,
+        false,
+        None,
+        "Last actual main-circuit RTT for the matching target region; stale if older than ten seconds."
+    ),
+    field!(
+        "timing.main_ping_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local age of the last main-circuit RTT for the matching target region."
+    ),
+    field!(
         "timing.sim_stats_age",
         Number,
         "s",

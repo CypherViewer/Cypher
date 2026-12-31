@@ -41,6 +41,14 @@ impl SimulatorMotion {
     }
 }
 
+/// Last successful main-circuit round trip and its local observation time.
+#[derive(Clone, Copy, Debug)]
+pub struct MainPing {
+    pub region: crate::RegionHandle,
+    pub received_at: Instant,
+    pub milliseconds: f64,
+}
+
 #[derive(Default, Debug)]
 pub struct NetStats {
     pub connectivity: crate::connectivity::Connectivity,
@@ -61,6 +69,7 @@ pub struct NetStats {
     pub ping_ms: AtomicU32,
     /// Smoothed round trip of the main circuit (what the resend delay uses).
     pub ping_avg_ms: AtomicU32,
+    pub main_ping: Mutex<Option<MainPing>>,
     pub unacked: AtomicU32,
     pub http_in_flight: AtomicU32,
     pub http_queued: AtomicU32,

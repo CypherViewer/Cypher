@@ -690,7 +690,10 @@ pub struct SkyBodies {
     pub moon_brightness: f32,
 }
 
+pub(crate) mod mcp_timing;
+
 pub struct World {
+    pub(crate) mcp_timing: mcp_timing::Timing,
     /// Received legacy materials; IDs are internal and face access is checked by Build.
     pub(crate) legacy_materials: crate::scene::legacy_mat::ReadyMaterials,
     /// mScreen's Y scale (LLVOAvatarSelf::updateCharacter).
@@ -1036,6 +1039,7 @@ pub struct World {
     own_drawn: Option<Vec<PlayingAnimation>>,
     /// When the network read the event being applied (`apply_received`).
     received: Option<Instant>,
+    received_object_packet: Option<aurora_net::ObjectPacketReceipt>,
     /// The animations played locally, oldest first: each runs until its own
     /// stop, like the motions LLVOAvatar::startMotion starts.
     local_previews: Vec<LocalPreview>,
@@ -1523,7 +1527,9 @@ impl World {
             ao_pose: None,
             own_locomotion: Default::default(),
             own_drawn: None,
+            mcp_timing: Default::default(),
             received: None,
+            received_object_packet: None,
             local_previews: Vec::new(),
             animation_preview_clock: None,
             animation_sources: HashMap::new(),
@@ -2012,6 +2018,7 @@ impl World {
             return false;
         }
         self.region_left = old;
+        self.mcp_timing.handoff(handle, Instant::now());
         // LLEnvironment::onRegionChange: experience environments do not
         // survive a teleport or a region crossing
         if old.is_some() {
@@ -3819,6 +3826,7 @@ impl World {
     /// Apply one network event. Returns events the app layer must handle.
     pub fn apply(&mut self, ev: NetEvent) -> Option<NetEvent> {
         self.received = None;
+        self.received_object_packet = None;
         self.apply_event(ev)
     }
 
@@ -3827,8 +3835,19 @@ impl World {
     /// not from the frame that got to it (item 6 of the network audit;
     /// Firestorm takes the frame time, `mLastInterpUpdateSecs`).
     pub fn apply_received(&mut self, ev: NetEvent, received: Instant) -> Option<NetEvent> {
+        self.apply_received_with_packet(ev, received, None)
+    }
+
+    pub fn apply_received_with_packet(
+        &mut self,
+        ev: NetEvent,
+        received: Instant,
+        packet: Option<aurora_net::ObjectPacketReceipt>,
+    ) -> Option<NetEvent> {
         self.received = Some(received);
+        self.received_object_packet = packet;
         let out = self.apply_event(ev);
+        self.received_object_packet = None;
         self.received = None;
         out
     }
@@ -4258,7 +4277,8 @@ impl World {
                         .received
                         .filter(|_| crate::mcp_bridge::received_target(avatar_id))
                         .map(|_| crate::mcp_bridge::ReceivedMotion::full(&u));
-                    self.objects.upsert_at(handle, u, self.received, Instant::now());
+                    self.objects
+                        .upsert_at_with_packet(handle, u, self.received, Instant::now(), self.received_object_packet);
                     if let Some(report) = report {
                         crate::mcp_bridge::received_object(self, avatar_id, report);
                     }
@@ -4285,7 +4305,8 @@ impl World {
                     if let Some(idx) = self.objects.index_of(&key) {
                         let mut mine = false;
                         let mut seated = false;
-                        self.objects.apply_terse_at(idx, &t, self.received, Instant::now());
+                        self.objects
+                            .apply_terse_at_with_packet(idx, &t, self.received, Instant::now(), self.received_object_packet);
                         if let Some(o) = self.objects.get(idx) {
                             mine = o.full_id == me;
                             seated = o.parent_id != 0;
