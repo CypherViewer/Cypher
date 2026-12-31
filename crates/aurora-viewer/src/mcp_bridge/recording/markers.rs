@@ -133,7 +133,7 @@ impl Recordings {
         Ok(reply)
     }
 
-    pub(super) fn events(&self, args: &Value, cx: &Ctx) -> Result<Value, ToolError> {
+    pub(super) fn events(&self, args: &Value, cx: &Ctx, objects: &Objects) -> Result<Value, ToolError> {
         let request: EventArgs = decode(args)?;
         session(cx, &request.viewer_session)?;
         let end_us = request.end_us.unwrap_or(recording::MAX_DURATION_MS * 1000);
@@ -170,7 +170,7 @@ impl Recordings {
             if request.tag.is_some() || request.severity.is_some() {
                 return Err(invalid("tag and severity filters only apply to markers"));
             }
-            run.diagnostics.authorize(cx)?;
+            run.diagnostics.authorize(cx, objects)?;
             let mut page = run.diagnostics.page(
                 request.start_us,
                 end_us,

@@ -2346,11 +2346,13 @@ fn recording_script_diagnostics_capture_only_selected_owned_typed_events() {
     use folderstorm_mcp_bridge::protocol::recording;
     use folderstorm_mcp_bridge::recording::ControlState;
     let mut world = plaza();
-    object_mut(&mut world).owner_id = DEMO_AGENT;
+    // A received simulator prim can omit owner UUID until ObjectProperties.
+    object_mut(&mut world).owner_id = Uuid::nil();
     let now = Instant::now();
     let mut desk = desk_with(allow_all());
     let session = format!("vs-{}", Uuid::new_v4().simple());
     desk.set_login(1, Some(session.clone()));
+    revision(&mut desk, &world, now);
     super::script_feed::set_capturing(true);
     let mut view = ctx(&world);
     view.viewer_session = Some(session.clone());
@@ -2464,6 +2466,21 @@ fn recording_script_diagnostics_capture_only_selected_owned_typed_events() {
     assert_eq!(last["events"][0]["script_diagnostic"]["sequence_nonmonotonic"], true);
     assert_eq!(last["events"][0]["script_diagnostic"]["source_clock_regressed"], true);
     assert_eq!(last["events"][0]["script_diagnostic"]["missing_source_sequences"], Value::Null);
+    // Current native properties override an earlier confirmed owner cache
+    // even if the simulator update still omits the owner UUID.
+    let foreign_props = HashMap::from([(
+        the_box(),
+        ObjectProps {
+            object_id: the_box(),
+            owner_id: STRANGER,
+            ..Default::default()
+        },
+    )]);
+    let prop_maps = [&foreign_props];
+    view.objects.props = &prop_maps;
+    let (query, denied) = call(recording::EVENTS, page_args.clone());
+    desk.take(query, &view, Instant::now());
+    assert_eq!(code(answered(&denied)), ErrorCode::NotAllowed);
     let (request, answer) = call(recording::DELETE, args.clone());
     object_mut(&mut world).owner_id = STRANGER;
     let mut changed = ctx(&world);
