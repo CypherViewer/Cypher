@@ -556,6 +556,29 @@ impl ControlsUi {
         }
     }
 
+    #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+    pub(crate) fn hosted_camera_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Palette,
+        view: &View,
+        classic: bool,
+        compact: bool,
+        out: &mut Output,
+    ) {
+        match (view.free, classic, compact) {
+            (Some(free), _, true) => free_compact(ui, p, view, free, out),
+            (Some(free), _, false) => free_tab(ui, p, view, free, out),
+            (None, true, true) => small_camera(ui, p, view, out),
+            (None, true, false) => classic_camera(ui, p, view, &mut self.naming, out),
+            (None, false, true) => {
+                sticks(ui, p, view, out, COMPACT_WIDTH);
+                roll_controls(ui, p, view, out);
+            }
+            (None, false, false) => self.camera_tab(ui, p, view, out),
+        }
+    }
+
     fn camera_tab(&mut self, ui: &mut egui::Ui, p: &Palette, view: &View, out: &mut Output) {
         let width = ui.available_width();
         sticks(ui, p, view, out, width);
@@ -3577,7 +3600,7 @@ mod tests {
                 // floater gives it: the body takes the room it has (#4840)
                 let body = Rect::from_min_size(origin, Vec2::new(SMALL_BODY, SMALL_ROW + SMALL_STICK));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                small_camera(&mut child, p, &view, &mut out);
+                ControlsUi::default().hosted_camera_body(&mut child, p, &view, true, true, &mut out);
             },
         );
         output.textures_delta.clear();

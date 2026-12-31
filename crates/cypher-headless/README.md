@@ -617,10 +617,43 @@ the window. Partial coverage is described explicitly.
    holdings and tracking before adding edits. Preserve anonymity and
    inventory permissions.
 3. Reconcile [hosted bodies](../aurora-viewer/src/app/host_panels.rs)
-   with [browser panels](admin/panels.js). Three additional native bodies
-   have no direct MCP opener. `follow` needs an active target and lease,
+   with [browser panels](admin/panels.js). Four additional native bodies
+   have no direct MCP opener. `cameraControls` shares the viewer camera,
+   `follow` needs an active target and lease,
    `hoverHeight` depends on avatar support, and `weather` opens through
    Environment. Keep their prerequisites when adding named requests.
+
+### Camera parity checks (#15)
+
+On a disposable desktop demo, open Camera Controls from the viewer menu
+or choose Native in the Camera title bar. Web returns to the browser tools.
+Run `deploy/browser_smoke.py` and `deploy/panel_smoke.py` for browser input
+and panel handoff. With the demo peer, include both `cameraControls` and
+`cameraPosition` in the panel smoke run. Compare these steps on the desktop
+and on the hosted viewport with matching camera preferences.
+
+- Hover a touchable prim and a nameplate. Move over a window, switch focus,
+  and return to the same pixel. Only fresh feedback should appear. Alt,
+  Ctrl and Shift drags should show the camera tool cursor.
+- Drag your avatar and your own nameplate with keep-camera on and off.
+  Hold both buttons to walk. Release either first, then repeat with blur.
+  Walking should stop on release. Test while seated with and without a
+  scripted sit camera and confirm the seat retains its native controls.
+- Use Object view to focus a surface, then focus and zoom a selection.
+  Delete the target before acting and check the stale pick is refused.
+- Compare wheel, Ctrl+wheel, Shift+wheel, touch pinch and held mouselook
+  zoom. Release or cancel the touch, then check that motion stops.
+- Try the orbit and pan sticks, roll and zoom in full and compact layouts,
+  including classic and free-camera modes when available. Close the panel
+  during a hold. Input expires after 250 ms without renewal.
+- Open Position from the full camera body. Change offsets, save a view and
+  recall it. Narrow, widen and reset the field of view, then reset camera
+  angles and check the rear offsets in Position. Check a locked preset
+  on desktop. RLVa-enabled hosts reject remote control and capture.
+
+Browser mouselook entered from a translated panel starts without pointer
+lock because the reply arrives after the original gesture. Use the viewport
+mouselook button to request continuous pointer lock.
 
 ## SSH and MCP
 

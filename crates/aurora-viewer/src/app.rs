@@ -6804,6 +6804,28 @@ impl App {
         }
     }
 
+    fn zoom_camera_lens(&mut self, action: Action) {
+        // LLZoomer (indra/newview/llviewermenu.cpp): no RLVa check,
+        // the lens bounded by the fov limits only; it zooms from the
+        // lens shown, a forced one included, which it replaces
+        let aspect = self.view_aspect();
+        let factor = match action {
+            Action::LensZoomIn => Some(1.0 / 1.2),
+            Action::LensZoomOut => Some(1.2),
+            _ => None,
+        };
+        let shown = self.world.rlva.camera_settings(&self.settings.camera, aspect).fov;
+        let current = self.camera.flycam.as_ref().map_or(shown, |flight| flight.fov);
+        self.settings.camera.fov = crate::camera::zoom_lens(current, factor, aspect, self.world.rlva.camera_fov_limits(aspect));
+        self.world.rlva.user_chose_fov();
+        if let Some(flight) = &mut self.camera.flycam {
+            flight.set_fov(self.settings.camera.fov);
+        }
+        if !self.demo {
+            self.settings.save();
+        }
+    }
+
     /// A key or a bindable mouse button changed state.
     fn on_input(&mut self, input: Input, pressed: bool) {
         // a studio light's handle let go: it goes back where it was
@@ -6876,25 +6898,7 @@ impl App {
             Action::Mouselook => self.toggle_mouselook(),
             Action::CameraControls => self.request_controls(false, true),
             Action::LensZoomIn | Action::LensZoomOut | Action::LensZoomDefault => {
-                // LLZoomer (indra/newview/llviewermenu.cpp): no RLVa check,
-                // the lens bounded by the fov limits only; it zooms from the
-                // lens shown, a forced one included, which it replaces
-                let aspect = self.view_aspect();
-                let factor = match action {
-                    Action::LensZoomIn => Some(1.0 / 1.2),
-                    Action::LensZoomOut => Some(1.2),
-                    _ => None,
-                };
-                let shown = self.world.rlva.camera_settings(&self.settings.camera, aspect).fov;
-                let current = self.camera.flycam.as_ref().map_or(shown, |flight| flight.fov);
-                self.settings.camera.fov = crate::camera::zoom_lens(current, factor, aspect, self.world.rlva.camera_fov_limits(aspect));
-                self.world.rlva.user_chose_fov();
-                if let Some(flight) = &mut self.camera.flycam {
-                    flight.set_fov(self.settings.camera.fov);
-                }
-                if !self.demo {
-                    self.settings.save();
-                }
+                self.zoom_camera_lens(action);
             }
             Action::ResetCamera => {
                 if !self.photo_escape() {
@@ -11330,6 +11334,10 @@ impl App {
         if blocked {
             self.input = MoveInput::default();
             return;
+        }
+        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        if self.hosted.is_some() {
+            self.read_hosted_camera_pad();
         }
         self.poll_joystick(dt);
         self.game_control_frame(dt);

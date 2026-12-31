@@ -80,7 +80,13 @@ impl App {
     fn hosted_cursor(&self) -> Option<&'static str> {
         use crate::interaction::Action;
         self.host_hover?;
-        if self.settings.rlva_enabled || self.camera.mouselook() || self.host_gesture.is_some() || self.build.open {
+        if self.settings.rlva_enabled
+            || self.world.teleporting
+            || !self.in_world()
+            || self.camera.mouselook()
+            || self.host_gesture.is_some()
+            || self.build.open
+        {
             return None;
         }
         if self.plate_cursor() || self.beacon_hover() {
@@ -136,6 +142,8 @@ impl App {
                 // gaze system. No browser drag is an OS input event.
                 "hover" if op["away"] == true => {
                     self.host_hover = None;
+                    self.look_hover = None;
+                    self.plate_hover = None;
                     self.cursor_pos = (-1., -1.);
                 }
                 "hover" if !self.camera.mouselook() && self.host_gesture.is_none() => {

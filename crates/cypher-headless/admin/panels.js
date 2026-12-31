@@ -322,6 +322,7 @@ function createNativePanels(command, open, close) {
     move: [280, 32],
     nativeInventory: [340, 280],
     nativePreferences: [720, 460],
+    cameraControls: [320, 360],
     cameraPosition: [330, 216],
     ownedLand: [460, 240],
     groupTitles: [520, 320],
@@ -377,6 +378,8 @@ function createNativePanels(command, open, close) {
         );
       }
       clearTimeout(timer);
+      window.removeEventListener("blur", releasePanel);
+      document.removeEventListener("visibilitychange", visibilityChanged);
       observer.disconnect();
       painter?.destroy();
       painter = null;
@@ -439,6 +442,10 @@ function createNativePanels(command, open, close) {
             height,
             events: batch,
             mods,
+            ...(name === "cameraControls" && {
+              held: pressed.size > 0,
+              objectView: document.getElementById("camObjectView").getAttribute("aria-pressed") === "true",
+            }),
             ...(lease ? { lease } : {}),
           },
         });
@@ -473,11 +480,16 @@ function createNativePanels(command, open, close) {
             NotAllowed: "not-allowed",
           }[frame.cursor] || "default";
         canvas.dataset.keyboard = frame.keyboard ? "true" : "false";
+        if (name === "cameraControls" && document.activeElement === canvas && document.hasFocus()) {
+          if (frame.launch === "objectView" || frame.launch === "mouselook")
+            document.dispatchEvent(new CustomEvent("cypher-camera-mode", { detail: frame.launch }));
+        }
         if (Object.hasOwn(controls, frame.launch) || frame.launch === "blocked")
           open(frame.launch);
         if (
           frame.adjusted &&
-          (name === "cameraPosition" ||
+          (name === "cameraControls" ||
+            name === "cameraPosition" ||
             name === "hoverHeight" ||
             name === "nativePreferences")
         ) {
@@ -540,7 +552,7 @@ function createNativePanels(command, open, close) {
         schedule(
           events.length
             ? 0
-            : performance.now() - last < 500
+            : pressed.size || performance.now() - last < 500
               ? 45
               : document.activeElement === canvas
                 ? 300
@@ -566,6 +578,11 @@ function createNativePanels(command, open, close) {
     }
     canvas.oncontextmenu = (e) => e.preventDefault();
     canvas.onpointermove = (e) => {
+      const down = pressed.get(e.pointerId);
+      if (down && !(e.buttons & [1, 4, 2][down.button])) {
+        canvas.onpointercancel(e);
+        return;
+      }
       if (e.isPrimary) queue({ t: "move", ...point(e) });
     };
     canvas.onpointerdown = (e) => {
@@ -642,7 +659,15 @@ function createNativePanels(command, open, close) {
       if (new TextEncoder().encode(value).length <= 2048)
         queue({ t: "paste", value });
     };
-    canvas.onblur = () => {
+    function visibilityChanged() {
+      if (document.hidden) releasePanel();
+    }
+    document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("blur", releasePanel);
+    canvas.onblur = releasePanel;
+    function releasePanel() {
+      if (document.activeElement !== canvas && !pressed.size && !keys.size && !mods)
+        return;
       for (const key of keys.values()) queue({ ...key, m: 0, down: false });
       for (const event of pressed.values())
         queue({ ...event, x: -1, y: -1, down: false, m: 0 });
@@ -650,7 +675,7 @@ function createNativePanels(command, open, close) {
       pressed.clear();
       mods = 0;
       queue({ t: "leave" });
-    };
+    }
     canvas.addEventListener("webglcontextlost", () => {
       if (!disposed) problem("Graphics context lost.");
     });
