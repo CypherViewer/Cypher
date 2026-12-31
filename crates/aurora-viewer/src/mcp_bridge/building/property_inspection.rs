@@ -304,6 +304,7 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
     let key = match spec.path {
         "object.name" => "name",
         "object.description" => "description",
+        "object.click_action" => "click_action",
         "object.root_id" => "root_id",
         "object.creator_id" => "creator_id",
         "object.owner_id" => "owner_id",

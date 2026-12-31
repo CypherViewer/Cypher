@@ -1906,3 +1906,35 @@ fn native_feature_patch_preserves_unselected_channels_and_waits_for_full_readbac
     denied["client_request_id"] = json!("feature-invalid");
     assert_eq!(code(plan(&mut desk, &world, FEATURE, denied, now)), ErrorCode::InvalidArguments);
 }
+
+#[test]
+fn native_click_action_requires_modify_and_full_simulator_readback() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let mut args = link_read(&mut desk, &world, the_box(), now);
+    args["action"] = json!("click_action");
+    args["value"] = json!("buy");
+    args["client_request_id"] = json!("click-action-buy");
+    assert_eq!(code(plan(&mut desk, &world, EDIT, args.clone(), now)), ErrorCode::NotAllowed);
+    args["value"] = json!("sit");
+    args["client_request_id"] = json!("click-action-sit");
+    let (change, answer) = call(EDIT, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    assert!(matches!(command, BuildCmd::SetClickAction { action: 1, .. }));
+    object_mut(&mut world).click_action = 1;
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err(), "local values alone are not readback");
+    object_mut(&mut world).full_update_serial += 1;
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("full readback")["done"], true);
+    assert_eq!(read(&mut desk, &world, now).expect("updated click action")["click_action"], 1);
+    let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["action"] = json!("click_action");
+    denied["value"] = json!("touch");
+    denied["client_request_id"] = json!("click-action-denied");
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
+    assert!(plan(&mut desk, &world, EDIT, denied, now).is_err());
+}

@@ -137,6 +137,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Refreshed only with object properties."
     ),
     field!(
+        "object.click_action",
+        Integer,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Native CLICK_ACTION code from a full object update."
+    ),
+    field!(
         "object.root_id",
         Uuid,
         "",

@@ -284,6 +284,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         o.volume.to_raw().hash(&mut h);
         o.volume.sculpt.map(|s| (s.sculpt_type, s.texture)).hash(&mut h);
         o.update_flags.hash(&mut h);
+        o.click_action.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
         // or recycling its local number must invalidate that revision too.
@@ -425,6 +426,7 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
         "linked_prims": linked(world, idx),
         "face_count": face_count(world, idx),
         "geometry_controls": shape::supported(o).then(|| crate::build::shape_edit::geometry(&o.volume)),
+        "click_action": (o.full_update_serial != 0).then_some(o.click_action),
         "faces": faces,
         "note": DATA_NOTE,
     })
@@ -466,6 +468,7 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "material":edit(modify),
         "name":edit(modify),
         "description":edit(modify),
+        "click_action":edit(modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME)),
         "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
         "delete":owner_edit,
@@ -542,6 +545,10 @@ enum Expect {
         description: bool,
         value: String,
         permission_stamp: PermissionStamp,
+    },
+    ClickAction {
+        action: u8,
+        previous_serial: u64,
     },
     Linkset(linksets::Topology),
     Removed(u64),
@@ -1116,16 +1123,16 @@ impl Building {
                 (args, text(args, "action")?)
             }
         };
-        if args.contains_key("value") != matches!(action, "name" | "description")
+        if args.contains_key("value") != matches!(action, "name" | "description" | "click_action")
             || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
             || (args.contains_key("all") && (action != "unlink" || !boolean(args, "all")? || args.contains_key("children")))
         {
             return Err(invalid(
-                "use value for text edits, children for selected links, or all=true to unlink an entire linkset",
+                "use value for text or click action edits, children for selected links, or all=true to unlink an entire linkset",
             ));
         }
         let authority = match action {
-            "name" | "description" => EditAuthority::Modify,
+            "name" | "description" | "click_action" => EditAuthority::Modify,
             "link" | "unlink" => EditAuthority::Link,
             "delete" | "return" => EditAuthority::Owner,
             _ => return Err(invalid("unknown edit action")),
@@ -1185,6 +1192,42 @@ impl Building {
                         description,
                         value: value.into(),
                         permission_stamp: PermissionStamp::from_props(props),
+                    },
+                )
+            }
+            "click_action" => {
+                let value = text(args, "value")?;
+                let click = match value {
+                    "touch" => 0,
+                    "sit" => 1,
+                    "buy" => 2,
+                    "pay" => 3,
+                    "open" => 4,
+                    "zoom" => 7,
+                    "none" => 8,
+                    "ignore" => 9,
+                    _ => return Err(invalid("unknown native click action")),
+                };
+                let o = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                if o.full_update_serial == 0 || o.pcode != aurora_prim::params::LL_PCODE_VOLUME {
+                    return Err(not_allowed("click action requires a received volume prim"));
+                }
+                if click == crate::build::edits::CLICK_ACTION_BUY && props.sale_type == 0 {
+                    return Err(not_allowed("Buy requires an object already for sale"));
+                }
+                let command = BuildCmd::SetClickAction {
+                    handle,
+                    local_ids,
+                    action: click,
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses click action edit"));
+                }
+                (
+                    command,
+                    Expect::ClickAction {
+                        action: click,
+                        previous_serial: o.full_update_serial,
                     },
                 )
             }
@@ -1822,6 +1865,7 @@ impl Building {
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
+            Expect::ClickAction { action, previous_serial } => o.full_update_serial != *previous_serial && o.click_action == *action,
             Expect::Feature {
                 param_type,
                 expected,

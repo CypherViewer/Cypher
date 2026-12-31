@@ -138,3 +138,12 @@ The shared catalogue exposes typed `feature.*` observations with unavailable
 fields when the simulator has not reported the relevant parameter. A mutation
 uses the native packed extra-parameter block and requires a subsequent full
 object report matching the expected block. No other feature is altered.
+
+### Native general click action
+
+`build_object_edit` with `action: "click_action"` and a `value` of `touch`,
+`sit`, `buy`, `pay`, `open`, `zoom`, `none`, or `ignore` applies the native
+per-prim click action. The target must be a received volume with a fresh
+permission revision and effective Modify rights. Buy requires an existing sale.
+The result waits for a subsequent full simulator update. Read the numeric
+native action code via `object.click_action` or `build_object_get.click_action`.
