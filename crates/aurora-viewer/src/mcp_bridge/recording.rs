@@ -2,6 +2,8 @@
 //! bounded number of tracks, while storage runs on separate bounded workers.
 mod markers;
 mod query;
+mod recovery;
+pub(super) use recovery::session_root;
 mod summary;
 
 use super::{
@@ -169,6 +171,7 @@ pub(crate) struct Recordings {
     deleted: VecDeque<(String, String)>,
     round_robin: usize,
     query: Option<query::QueryWait>,
+    recovery: recovery::Recovery,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -183,6 +186,14 @@ fn session(cx: &Ctx, id: &str) -> Result<(), ToolError> {
     }
     Ok(())
 }
+fn recording_world<'a>(cx: &Ctx<'a>) -> Result<&'a World, ToolError> {
+    let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
+    if world.agent_id.is_nil() || cx.session != Session::Demo && world.social_grid.is_empty() {
+        return Err(err(ErrorCode::NotReady, "recording account and grid identity are not ready"));
+    }
+    Ok(world)
+}
+
 fn invalid(reason: impl Into<String>) -> ToolError {
     err(ErrorCode::InvalidArguments, reason)
 }
@@ -197,7 +208,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","restart_recovery":{"profile_and_grid_account_scoped":true,"list_discovers_prior_sessions":true,"property_query":true,"old_unscoped_sessions":false},"rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true},"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
                 )
             }
             tool::CREATE => {
@@ -229,9 +240,10 @@ impl Recordings {
                 let recording_id = receipts::new_operation_id()
                     .map_err(|_| err(ErrorCode::Internal, "could not allocate recording id"))?
                     .replacen("op-", "rec-", 1);
+                let world = recording_world(cx)?;
                 let root = self
                     .root
-                    .get_or_insert_with(|| crate::settings::config_dir().join("mcp-recordings").join(&request.viewer_session))
+                    .get_or_insert_with(|| session_root(world, &request.viewer_session))
                     .clone();
                 let manifest = Manifest {
                     schema_version: recording::VERSION,
@@ -264,7 +276,11 @@ impl Recordings {
             tool::LIST => {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
-                Ok(json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>() }))
+                self.recovery.start(recording_world(cx)?, &request.viewer_session)?;
+                self.recovery.poll();
+                Ok(
+                    json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>(),"recovery":self.recovery.list(&request.viewer_session)}),
+                )
             }
             tool::TRIGGERS => self.trigger_call(args, cx, elapsed),
             tool::MARK => self.mark(args, cx, elapsed),
@@ -301,6 +317,13 @@ impl Recordings {
             tool::START | tool::STATUS | tool::STOP | tool::DELETE => {
                 let request: RecordingArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
+                self.recovery.poll();
+                let query_busy = self.query.as_ref().is_some_and(|query| query.recording_id == request.recording_id);
+                if !self.runs.contains_key(&request.recording_id)
+                    && let Some(result) = self.recovery.call(name, &request.recording_id, &request.viewer_session, query_busy)
+                {
+                    return result;
+                }
                 if name == tool::DELETE && self.deleted.iter().any(|(id, _)| id == &request.recording_id) {
                     return Ok(json!({"recording_id":request.recording_id,"deleted":true}));
                 }
@@ -365,6 +388,7 @@ impl Recordings {
     }
 
     pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
+        self.recovery.poll();
         self.poll_query(objects, world, allow_read, now);
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {
