@@ -16338,6 +16338,8 @@ impl App {
             self.studio_overlay(ui.ctx());
             if let Some(replay) = crate::mcp_bridge::recording_replay_display() {
                 ui::mcp_replay::show(ui.ctx(), &self.palette, &self.build.cam, &self.world, &replay);
+            } else {
+                ui::mcp_replay::clear(ui.ctx());
             }
             if ui::mcp_activity::show(ui.ctx(), &self.palette, crate::mcp_bridge::automation_active()) {
                 crate::mcp_bridge::cancel_activity();

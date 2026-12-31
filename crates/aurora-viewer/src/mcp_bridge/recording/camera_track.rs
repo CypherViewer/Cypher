@@ -257,13 +257,16 @@ impl Track {
         self.commit(pending.frame, writer);
     }
 
-    pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64) -> Option<Value> {
-        let frame = self
-            .frames
+    pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64) -> Option<&CameraFrame> {
+        self.frames
             .iter()
             .take(committed as usize)
             .filter(|frame| frame.jpeg_base64.is_some())
-            .min_by_key(|frame| frame.requested_us.abs_diff(time))?;
+            .min_by_key(|frame| frame.requested_us.abs_diff(time))
+            .filter(|frame| frame.requested_us.abs_diff(time) <= gap)
+    }
+    pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64) -> Option<Value> {
+        let frame = self.nearest_image(time, gap, committed)?;
         (frame.requested_us.abs_diff(time)<=gap).then(||json!({"sequence":frame.sequence,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"size":frame.size,"alignment_error_us":frame.requested_us.abs_diff(time)}))
     }
 

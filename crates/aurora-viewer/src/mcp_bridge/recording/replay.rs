@@ -1,9 +1,11 @@
 //! Local historical replay. It never creates or changes a simulator object.
 use super::*;
+use base64::Engine as _;
 use folderstorm_mcp_bridge::object_properties::{Frame, Observation, Source};
 use folderstorm_mcp_bridge::recording::TrackConfig;
 use folderstorm_mcp_bridge::recording_store::{ReconstructedSample, Window};
 use glam::Quat;
+use std::sync::Arc;
 
 const MAX_GHOSTS: usize = 4;
 const MAX_SAMPLES: usize = 512;
@@ -94,6 +96,21 @@ struct Load {
 pub struct DisplayTrack {
     pub ghost: Option<Ghost>,
     pub path: Vec<[f32; 3]>,
+    pub image: Option<DisplayImage>,
+}
+#[derive(Clone)]
+pub struct DisplayImage {
+    pub recording_id: String,
+    pub sequence: u64,
+    pub requested_us: u64,
+    pub pixels: Arc<egui::ColorImage>,
+}
+struct ImageJob {
+    index: usize,
+    recording_id: String,
+    sequence: u64,
+    requested_us: u64,
+    receiver: mpsc::Receiver<Option<egui::ColorImage>>,
 }
 pub struct Display {
     pub offset_us: u64,
@@ -104,6 +121,8 @@ pub struct Display {
 
 pub(super) struct Replay {
     load: Option<Load>,
+    images: BTreeMap<usize, DisplayImage>,
+    image_job: Option<ImageJob>,
     tracks: Vec<LoadedTrack>,
     start_offset_us: i64,
     duration_us: u64,
@@ -248,14 +267,19 @@ impl Replay {
         let tracks = self
             .tracks
             .iter()
-            .map(|track| {
+            .enumerate()
+            .map(|(index, track)| {
                 let time = self.time(track);
                 let ghost = time.and_then(|time| track.select(time, self.max_gap_us)).cloned();
                 let path = ghost
                     .as_ref()
                     .zip(time)
                     .map_or_else(Vec::new, |(ghost, time)| track.trail(time, self.max_gap_us, ghost));
-                DisplayTrack { ghost, path }
+                DisplayTrack {
+                    ghost,
+                    path,
+                    image: self.images.get(&index).cloned(),
+                }
             })
             .collect();
         Some(Display {
@@ -309,6 +333,102 @@ impl Replay {
             }
         }
     }
+    pub(super) fn update_images(
+        &mut self,
+        runs: &BTreeMap<String, Run>,
+        objects: &mut Objects,
+        world: &World,
+        allowed: bool,
+        now: Instant,
+    ) {
+        if !allowed || self.error.is_some() || self.load.is_some() {
+            self.images.clear();
+            self.image_job = None;
+            return;
+        }
+        let desired = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, track)| {
+                let run = runs.get(&track.recording_id)?;
+                let camera = run.timeline.config.camera.as_ref()?;
+                super::camera_track::target_access(objects, world, &camera.view, now).ok()?;
+                let frame = run
+                    .camera
+                    .nearest_image(self.time(track)?, self.max_gap_us, run.writer.status().camera_frames_written)?;
+                Some((index, track.recording_id.as_str(), frame))
+            })
+            .collect::<Vec<_>>();
+        self.images.retain(|index, image| {
+            desired
+                .iter()
+                .any(|(i, id, frame)| i == index && *id == image.recording_id && frame.sequence == image.sequence)
+        });
+        if let Some(job) = self.image_job.take() {
+            match job.receiver.try_recv() {
+                Ok(Some(pixels))
+                    if desired
+                        .iter()
+                        .any(|(i, id, frame)| *i == job.index && *id == job.recording_id && frame.sequence == job.sequence) =>
+                {
+                    self.images.insert(
+                        job.index,
+                        DisplayImage {
+                            recording_id: job.recording_id,
+                            sequence: job.sequence,
+                            requested_us: job.requested_us,
+                            pixels: Arc::new(pixels),
+                        },
+                    );
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.image_job = Some(job);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let Some((index, recording_id, frame)) = desired.into_iter().find(|(index, _, _)| !self.images.contains_key(index)) else {
+            return;
+        };
+        let Some(encoded) = frame.jpeg_base64.clone() else {
+            return;
+        };
+        let Some([width, height]) = frame.size else {
+            return;
+        };
+        let (sender, receiver) = mpsc::sync_channel(1);
+        if std::thread::Builder::new()
+            .name("cypher-replay-image".into())
+            .spawn(move || {
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .ok()
+                    .and_then(|bytes| image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok())
+                    .and_then(|image| {
+                        if image.width() != width || image.height() != height {
+                            return None;
+                        }
+                        Some(egui::ColorImage::from_rgba_unmultiplied(
+                            [width as usize, height as usize],
+                            image.to_rgba8().as_raw(),
+                        ))
+                    });
+                let _ = sender.send(decoded);
+            })
+            .is_ok()
+        {
+            self.image_job = Some(ImageJob {
+                index,
+                recording_id: recording_id.into(),
+                sequence: frame.sequence,
+                requested_us: frame.requested_us,
+                receiver,
+            });
+        }
+    }
+
     pub(super) fn poll(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
         if !allow_read || world.rlva.has("showloc") {
             self.error = Some("replay_permission_revoked");
@@ -487,6 +607,8 @@ impl Recordings {
                         deadline: now + Duration::from_secs(25),
                     }),
                     tracks: Vec::new(),
+                    images: BTreeMap::new(),
+                    image_job: None,
                     start_offset_us,
                     duration_us,
                     max_gap_us,

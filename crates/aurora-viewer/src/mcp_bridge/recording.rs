@@ -415,6 +415,7 @@ impl Recordings {
         self.poll_query(objects, world, allow_read, allow_camera, now);
         if let Some(replay) = &mut self.replay {
             replay.poll(objects, world, allow_read, now);
+            replay.update_images(&self.runs, objects, world, allow_read && allow_camera, now);
         }
         let Some(clock) = &self.clock else { return };
         if self.runs.is_empty() {

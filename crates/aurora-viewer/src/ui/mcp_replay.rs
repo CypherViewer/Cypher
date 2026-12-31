@@ -6,6 +6,21 @@ use crate::world::World;
 use egui::{Align2, FontId, Id, LayerId, Order, Stroke, Vec2};
 use glam::{Quat, Vec3};
 
+#[derive(Clone)]
+struct ImageTexture {
+    recording_id: String,
+    sequence: u64,
+    texture: egui::TextureHandle,
+}
+fn image_cache_id(index: usize) -> Id {
+    Id::unique(("mcp-recording-replay-image", index))
+}
+pub fn clear(ctx: &egui::Context) {
+    for index in 0..4 {
+        ctx.data_mut(|data| data.remove::<ImageTexture>(image_cache_id(index)));
+    }
+}
+
 pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: &RecordingReplayDisplay) {
     let colors = [p.violet_light, p.teal, p.amber, p.axis_z];
     let painter = ctx
@@ -86,6 +101,44 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
                     count = visible.to_string(),
                     total = replay.tracks.len().to_string()
                 ));
+                for index in 0..4 {
+                    let id = image_cache_id(index);
+                    let Some(image) = replay.tracks.get(index).and_then(|track| track.image.as_ref()) else {
+                        ctx.data_mut(|data| data.remove::<ImageTexture>(id));
+                        continue;
+                    };
+                    let cached = ctx.data(|data| data.get_temp::<ImageTexture>(id));
+                    let texture = if let Some(cached) =
+                        cached.filter(|cached| cached.recording_id == image.recording_id && cached.sequence == image.sequence)
+                    {
+                        cached.texture
+                    } else {
+                        let texture = ctx.load_texture(
+                            format!("historical-camera-{index}"),
+                            (*image.pixels).clone(),
+                            egui::TextureOptions::LINEAR,
+                        );
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                id,
+                                ImageTexture {
+                                    recording_id: image.recording_id.clone(),
+                                    sequence: image.sequence,
+                                    texture: texture.clone(),
+                                },
+                            )
+                        });
+                        texture
+                    };
+                    ui.label(aurora_i18n::tr!(
+                        "fs-mcp-replay-camera-frame",
+                        track = (index + 1).to_string(),
+                        seconds = format!("{:.2}", image.requested_us as f64 / 1e6)
+                    ));
+                    let size = texture.size_vec2();
+                    let factor = (144.0 / size.x.max(size.y)).min(1.0);
+                    ui.add(egui::Image::from_texture((texture.id(), size * factor)));
+                }
             });
         });
     if replay.playing {
