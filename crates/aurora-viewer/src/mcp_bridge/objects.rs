@@ -860,6 +860,44 @@ impl Objects {
         Ok(snapshot)
     }
 
+    /// Record only aggregate metadata from an existing owner-authorized contents
+    /// listing. No additional request, item text, permissions mask or asset ID.
+    pub(super) fn recording_contents_metadata(
+        &self,
+        scene: &Scene,
+        world: &World,
+        object: Uuid,
+        now: Instant,
+    ) -> Result<(usize, usize, f64, Option<i16>), folderstorm_mcp_bridge::object_properties::Availability> {
+        use folderstorm_mcp_bridge::object_properties::Availability;
+        let target = self.owned(scene, world, object, None).map_err(|error| match error.code {
+            ErrorCode::NotAllowed | ErrorCode::PermissionDenied => Availability::PermissionDenied,
+            _ => Availability::Unknown,
+        })?;
+        let snapshot = self
+            .snapshots
+            .iter()
+            .rev()
+            .find(|snapshot| snapshot.object == object && snapshot.root == target.root)
+            .ok_or(Availability::Unknown)?;
+        let snapshot = self
+            .check_snapshot(&snapshot.id, object, now, true)
+            .map_err(|_| Availability::Stale)?;
+        let age = now
+            .checked_duration_since(snapshot.taken)
+            .ok_or(Availability::Unknown)?
+            .as_secs_f64();
+        let mut count = 0;
+        let mut scripts = 0;
+        for item in &snapshot.items {
+            if !item.is_folder {
+                count += 1;
+                scripts += usize::from(item.asset_type == 10);
+            }
+        }
+        Ok((count, scripts, age, snapshot.serial))
+    }
+
     /// Every object answer of the server passes here first.
     pub fn observe(&mut self, event: &aurora_net::NetEvent, now: Instant) {
         use aurora_net::NetEvent;

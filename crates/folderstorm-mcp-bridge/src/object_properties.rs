@@ -708,6 +708,267 @@ pub const FIELDS: &[FieldSpec] = &[
         "Received animated mesh flag on this prim."
     ),
     field!(
+        "object.seated_avatar_count",
+        Integer,
+        "",
+        Calculated,
+        false,
+        None,
+        "Direct seated avatars currently loaded under this prim; no resident identities or authoritative server occupancy."
+    ),
+    field!(
+        "geometry.bound_lod",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "LOD of the currently bound native geometry, when the renderer has bound a supported geometry record."
+    ),
+    field!(
+        "geometry.pending_lod",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "LOD requested for native geometry that is not ready yet, if known."
+    ),
+    field!(
+        "geometry.render_placeholder",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Whether the bound geometry is the native missing-sculpt placeholder; unknown until geometry is bound."
+    ),
+    field!(
+        "feature.texture_animation.enabled",
+        Bool,
+        "",
+        Received,
+        false,
+        None,
+        "Whether the last stored TextureAnim mode requests animation."
+    ),
+    field!(
+        "feature.texture_animation.mode",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim mode bits, without an asset identifier."
+    ),
+    field!(
+        "feature.texture_animation.face",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim target face, -1 for all faces."
+    ),
+    field!(
+        "feature.texture_animation.grid",
+        Vec2,
+        "",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim frame grid."
+    ),
+    field!(
+        "feature.texture_animation.start",
+        Number,
+        "native mode units",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim start parameter."
+    ),
+    field!(
+        "feature.texture_animation.length",
+        Number,
+        "native mode units",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim length parameter."
+    ),
+    field!(
+        "feature.texture_animation.rate",
+        Number,
+        "native mode units/s",
+        Received,
+        false,
+        None,
+        "Last stored TextureAnim rate parameter; rotate/scale modes interpret it in their native units."
+    ),
+    field!(
+        "feature.particles.present",
+        Bool,
+        "",
+        Received,
+        false,
+        None,
+        "Whether the object has a stored particle source block; this does not establish current visible particles."
+    ),
+    field!(
+        "feature.particles.pattern",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Decoded emitter pattern from the stored particle source block."
+    ),
+    field!(
+        "feature.particles.burst_interval",
+        Number,
+        "s",
+        Received,
+        false,
+        None,
+        "Decoded emitter burst interval."
+    ),
+    field!(
+        "feature.particles.burst_count",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Decoded particles per burst."
+    ),
+    field!(
+        "feature.particles.source_lifetime",
+        Number,
+        "s",
+        Received,
+        false,
+        None,
+        "Decoded source lifetime, zero means indefinite."
+    ),
+    field!(
+        "feature.particles.particle_lifetime",
+        Number,
+        "s",
+        Received,
+        false,
+        None,
+        "Decoded particle template lifetime."
+    ),
+    field!(
+        "feature.particles.acceleration",
+        Vec3,
+        "m/s2",
+        Received,
+        false,
+        None,
+        "Decoded particle acceleration; texture and target identities are never disclosed."
+    ),
+    field!(
+        "feature.sound.requested",
+        Bool,
+        "",
+        Received,
+        false,
+        None,
+        "The latest attached-sound state requests a non-nil sound, without disclosing its identity; does not establish audible playback."
+    ),
+    field!(
+        "feature.sound.gain",
+        Number,
+        "ratio",
+        Received,
+        false,
+        None,
+        "Latest attached-sound requested gain, only when a sound is requested."
+    ),
+    field!(
+        "feature.sound.flags",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Latest attached-sound request flags; no audio payload or asset identity."
+    ),
+    field!(
+        "feature.sound.radius",
+        Number,
+        "m",
+        Received,
+        false,
+        None,
+        "Latest attached-sound requested cutoff radius."
+    ),
+    field!(
+        "feature.media.present",
+        Bool,
+        "",
+        Received,
+        false,
+        None,
+        "Whether the latest object update reports a media marker, without disclosing the URL."
+    ),
+    field!(
+        "contents.item_count",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Count of listed non-folder items from an existing current and authorized object-contents snapshot, bounded to 10000 items."
+    ),
+    field!(
+        "contents.script_count",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        None,
+        "Count of script items in that authorized snapshot; no item names, source or asset IDs."
+    ),
+    field!(
+        "contents.snapshot_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Age of the verified contents snapshot on the local clock."
+    ),
+    field!(
+        "contents.inventory_serial",
+        Integer,
+        "",
+        Received,
+        false,
+        None,
+        "Inventory serial of the verified contents snapshot when reported."
+    ),
+    field!(
+        "physics.center_of_mass",
+        Vec3,
+        "m",
+        Received,
+        false,
+        None,
+        "Unsupported: the simulator does not provide the actual solver center of mass."
+    ),
+    field!(
+        "physics.inertia",
+        Vec3,
+        "kg m2",
+        Received,
+        false,
+        None,
+        "Unsupported: the actual simulator inertia tensor is unavailable; no approximation is substituted."
+    ),
+    field!(
         "motion.velocity",
         Vec3,
         "m/s",

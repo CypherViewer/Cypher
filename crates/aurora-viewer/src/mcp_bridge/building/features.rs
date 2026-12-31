@@ -81,6 +81,31 @@ pub(super) fn value(o: &Object, path: &str) -> Option<Value> {
             _ => "mirror_everything",
         }),
         "feature.animated_mesh.enabled" => json!(e.extended_mesh_flags.unwrap_or_default() & extra::EXTENDED_MESH_ANIMATED != 0),
+        "feature.texture_animation.enabled" => json!(o.tex_anim.is_some_and(|anim| anim.mode & aurora_net::objects::TextureAnim::ON != 0)),
+        "feature.texture_animation.mode" => json!(o.tex_anim?.mode),
+        "feature.texture_animation.face" => json!(o.tex_anim?.face),
+        "feature.texture_animation.grid" => json!([o.tex_anim?.size_x, o.tex_anim?.size_y]),
+        "feature.texture_animation.start" => json!(o.tex_anim?.start),
+        "feature.texture_animation.length" => json!(o.tex_anim?.length),
+        "feature.texture_animation.rate" => json!(o.tex_anim?.rate),
+        "feature.particles.present" => json!(o.particles.is_some()),
+        "feature.sound.requested" => json!(!o.sound.id.is_nil()),
+        "feature.sound.gain" if !o.sound.id.is_nil() => json!(o.sound.gain),
+        "feature.sound.flags" if !o.sound.id.is_nil() => json!(o.sound.flags),
+        "feature.sound.radius" if !o.sound.id.is_nil() => json!(o.sound.radius),
+        "feature.media.present" => json!(!o.media_url.is_empty()),
+        path if path.starts_with("feature.particles.") => {
+            let particles = aurora_prim::particles::parse(o.particles.as_ref()?)?;
+            match path {
+                "feature.particles.pattern" => json!(particles.pattern),
+                "feature.particles.burst_interval" => json!(particles.burst_rate),
+                "feature.particles.burst_count" => json!(particles.burst_part_count),
+                "feature.particles.source_lifetime" => json!(particles.max_age),
+                "feature.particles.particle_lifetime" => json!(particles.part.max_age),
+                "feature.particles.acceleration" => json!(particles.part_accel.to_array()),
+                _ => return None,
+            }
+        }
         _ => return None,
     })
 }

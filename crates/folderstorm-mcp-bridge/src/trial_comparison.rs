@@ -1,16 +1,61 @@
 //! Bounded scalar trial alignment using observed samples without extrapolation.
-use crate::object_properties::{Availability, Frame, Observation, Source};
+use crate::object_properties::{Availability, Frame, Observation, Source, ValueKind, field_spec};
 use crate::recording_store::{ReconstructedSample, Window};
 use serde_json::{Value, json};
 
 pub const MAX_POINTS: usize = 128;
 pub const MAX_WINDOW_SAMPLES: usize = 256;
 
+#[derive(Clone, Copy)]
+enum ObservedValue {
+    Scalar(f64),
+    Vector([f64; 3]),
+}
+impl ObservedValue {
+    fn read(value: &Value, vector: bool) -> Option<Self> {
+        if vector {
+            let vector: [f64; 3] = serde_json::from_value(value.clone()).ok()?;
+            vector.iter().all(|v| v.is_finite()).then_some(Self::Vector(vector))
+        } else {
+            value.as_f64().filter(|v| v.is_finite()).map(Self::Scalar)
+        }
+    }
+    fn json(self) -> Value {
+        match self {
+            Self::Scalar(v) => json!(v),
+            Self::Vector(v) => json!(v),
+        }
+    }
+    fn delta(self, other: Self) -> Option<(f64, Option<[f64; 3]>)> {
+        match (self, other) {
+            (Self::Scalar(a), Self::Scalar(b)) => {
+                let delta = b - a;
+                delta.is_finite().then_some((delta, None))
+            }
+            (Self::Vector(a), Self::Vector(b)) => {
+                let delta = std::array::from_fn(|i| b[i] - a[i]);
+                let length = delta.iter().map(|v| v * v).sum::<f64>().sqrt();
+                length.is_finite().then_some((length, Some(delta)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Vector comparisons are restricted to position observations expressed in
+/// region or global axes; unrelated child-local coordinates are incompatible.
+pub fn vector_position_field(field: &str) -> bool {
+    matches!(
+        field,
+        "transform.region_position" | "transform.global_position" | "motion.rendered_position"
+    )
+}
+
 struct Point<'a> {
     time: u64,
     sequence: u64,
     distance: u64,
-    value: f64,
+    value: ObservedValue,
     observation: &'a Observation,
     region: u64,
 }
@@ -35,7 +80,7 @@ fn nearest<'a>(samples: &'a [ReconstructedSample], field: &str, target: u64, max
     if observation.availability != Availability::Available {
         return None;
     }
-    let value = observation.value.as_ref()?.as_f64().filter(|value| value.is_finite())?;
+    let value = ObservedValue::read(observation.value.as_ref()?, vector_position_field(field))?;
     Some(Point {
         time: sample.timing.elapsed_us,
         sequence: sample.timing.sequence,
@@ -51,12 +96,13 @@ fn compatible(a: &Point<'_>, b: &Point<'_>) -> bool {
         && a.observation.source == b.observation.source
         && a.observation.source.is_some()
         && a.observation.frame == b.observation.frame
+        && (!matches!(a.value, ObservedValue::Vector(_)) || matches!(a.observation.frame, Some(Frame::Region | Frame::Global)))
         && (!matches!(a.observation.frame, Some(Frame::Region | Frame::Parent)) || a.region == b.region)
 }
 
 fn point_value(point: &Point<'_>) -> Value {
     json!({"elapsed_us":point.time,"sequence":point.sequence,"alignment_error_us":point.distance,
-        "value":point.value,"units":point.observation.units,"source":point.observation.source,"freshness":point.observation.freshness,"frame":point.observation.frame})
+        "value":point.value.json(),"units":point.observation.units,"source":point.observation.source,"freshness":point.observation.freshness,"frame":point.observation.frame})
 }
 
 #[derive(Clone, Copy)]
@@ -101,6 +147,10 @@ impl Alignment {
 /// Delta is candidate minus baseline. All row samples retain their original
 /// elapsed time, source, frame and sequence; the common grid is only alignment.
 pub fn compare(baseline: Trial<'_>, candidate: Trial<'_>, field: &str, alignment: Alignment) -> Option<Value> {
+    let spec = field_spec(field)?;
+    if !matches!(spec.kind, ValueKind::Number | ValueKind::Integer) && !vector_position_field(field) {
+        return None;
+    }
     alignment.window(baseline.anchor_us)?;
     alignment.window(candidate.anchor_us)?;
     let mut rows = Vec::with_capacity(alignment.points);
@@ -128,8 +178,9 @@ pub fn compare(baseline: Trial<'_>, candidate: Trial<'_>, field: &str, alignment
         );
         let mut row = json!({"offset_us":offset,"baseline":a.as_ref().map(point_value),"candidate":b.as_ref().map(point_value),"delta":null,"status":"missing"});
         if let (Some(a), Some(b)) = (&a, &b) {
-            if compatible(a, b) && (b.value - a.value).is_finite() {
-                let delta = b.value - a.value;
+            if compatible(a, b)
+                && let Some((delta, vector)) = a.value.delta(b.value)
+            {
                 differences.push(delta);
                 baseline_sequences.insert(a.sequence);
                 candidate_sequences.insert(b.sequence);
@@ -139,6 +190,9 @@ pub fn compare(baseline: Trial<'_>, candidate: Trial<'_>, field: &str, alignment
                     sources.push(source);
                 }
                 row["delta"] = json!(delta);
+                if let Some(vector) = vector {
+                    row["delta_vector"] = json!(vector);
+                }
                 row["status"] = json!(if delta.abs() <= alignment.tolerance {
                     "within_tolerance"
                 } else {
@@ -166,16 +220,18 @@ pub fn compare(baseline: Trial<'_>, candidate: Trial<'_>, field: &str, alignment
     let mean_absolute = (!differences.is_empty())
         .then(|| differences.iter().map(|delta| delta.abs()).sum::<f64>() / differences.len() as f64)
         .filter(|value| value.is_finite());
-    Some(
-        json!({"schema_version":1,"field":field,"method":"nearest_observed_sample","delta_direction":"candidate_minus_baseline",
+    let mut result = json!({"schema_version":1,"field":field,"method":"nearest_observed_sample","delta_direction":"candidate_minus_baseline",
         "status":status,"coverage":coverage,"minimum_coverage":alignment.minimum_coverage,"tolerance":alignment.tolerance,
         "matched_points":differences.len(),"outside_tolerance":violations,"sources":sources,
         "baseline_distinct_samples":baseline_sequences.len(),"candidate_distinct_samples":candidate_sequences.len(),
         "baseline_truncated":baseline.window.truncated,"candidate_truncated":candidate.window.truncated,
         "mean_delta":mean,"mean_absolute_delta":mean_absolute,
         "min_delta":differences.iter().copied().reduce(f64::min),"max_delta":differences.iter().copied().reduce(f64::max),
-        "max_absolute_delta":differences.iter().map(|delta| delta.abs()).reduce(f64::max),"rows":rows}),
-    )
+        "max_absolute_delta":differences.iter().map(|delta| delta.abs()).reduce(f64::max),"rows":rows});
+    if vector_position_field(field) {
+        result["delta_kind"] = json!("vector_magnitude");
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -212,6 +268,60 @@ mod tests {
             unavailable: value.is_none().then_some(Availability::Unknown),
         }
     }
+    #[test]
+    fn independent_target_position_comparison_reports_vector_distance_and_frame_mismatch() {
+        let field = "transform.region_position";
+        let make = |id: &str, region: u64, coordinates: [f64; 3]| {
+            let mut sample = point(100_000, 1, Some(0.0));
+            let snapshot = sample.snapshot.as_mut().expect("present");
+            snapshot.object_id = id.into();
+            snapshot.region_handle = region;
+            snapshot.fields.insert(
+                field.into(),
+                Observation::available(json!(coordinates), Source::Calculated, Freshness::Cached, Some(Frame::Region)),
+            );
+            Window {
+                samples: vec![sample],
+                truncated: false,
+                retained_start_us: None,
+            }
+        };
+        let baseline = make("base", 1, [1.0, 2.0, 3.0]);
+        let candidate = make("candidate", 1, [4.0, 6.0, 3.0]);
+        let alignment = Alignment {
+            start_offset_us: 0,
+            step_us: 100_000,
+            points: 1,
+            max_distance_us: 0,
+            tolerance: 5.0,
+            minimum_coverage: 1.0,
+        };
+        let run = |right: &Window| {
+            compare(
+                Trial {
+                    window: &baseline,
+                    object_id: "base",
+                    anchor_us: 100_000,
+                },
+                Trial {
+                    window: right,
+                    object_id: "candidate",
+                    anchor_us: 100_000,
+                },
+                field,
+                alignment,
+            )
+            .expect("aligned")
+        };
+        let result = run(&candidate);
+        assert_eq!(result["status"], "pass");
+        assert_eq!(result["delta_kind"], "vector_magnitude");
+        assert_eq!(result["rows"][0]["delta_vector"], json!([3.0, 4.0, 0.0]));
+        assert_eq!(result["rows"][0]["delta"], 5.0);
+        let wrong_region = make("candidate", 2, [4.0, 6.0, 3.0]);
+        assert_eq!(run(&wrong_region)["rows"][0]["status"], "incompatible_provenance");
+    }
+
     #[test]
     fn different_start_times_and_rates_align_actual_samples_and_flag_missing_coverage() {
         let baseline = Window {
