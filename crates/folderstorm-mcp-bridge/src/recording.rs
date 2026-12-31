@@ -437,7 +437,8 @@ impl CameraMode {
                 focus_offset,
                 ..
             } => {
-                uuid::Uuid::parse_str(avatar_id).is_ok_and(|id| !id.is_nil())
+                crate::receipts::is_uuid(avatar_id)
+                    && avatar_id != "00000000-0000-0000-0000-000000000000"
                     && finite(camera_offset)
                     && finite(focus_offset)
                     && camera_offset != focus_offset
@@ -1410,7 +1411,7 @@ mod tests {
 
     #[test]
     fn avatar_camera_projection_smoothing_and_unsupported_passes_are_bounded() {
-        let base = json!({"view":{"mode":"avatar_tracked","avatar_id":uuid::Uuid::from_u128(10),"camera_offset":[-3,0,1],"focus_offset":[0,0,0],"inherit_rotation":true,"horizon_lock":true},"hz":1,"width":128,"height":128,"fov_degrees":45,"near_clip_m":0.25,"tracking_smoothing_ms":150,"target_loss":{"mode":"hold_last_pose","max_age_ms":2000}});
+        let base = json!({"view":{"mode":"avatar_tracked","avatar_id":"00000000-0000-0000-0000-00000000000a","camera_offset":[-3,0,1],"focus_offset":[0,0,0],"inherit_rotation":true,"horizon_lock":true},"hz":1,"width":128,"height":128,"fov_degrees":45,"near_clip_m":0.25,"tracking_smoothing_ms":150,"target_loss":{"mode":"hold_last_pose","max_age_ms":2000}});
         let valid: CameraConfig = serde_json::from_value(base.clone()).expect("avatar camera");
         assert!(valid.validate(1000, &[]));
         assert_eq!(valid.near_clip_m, 0.25);
@@ -1425,7 +1426,7 @@ mod tests {
             assert!(!serde_json::from_value::<CameraConfig>(invalid).unwrap().validate(1000, &[]));
         }
         let mut invalid = base.clone();
-        invalid["view"]["avatar_id"] = json!(uuid::Uuid::nil());
+        invalid["view"]["avatar_id"] = json!("00000000-0000-0000-0000-000000000000");
         assert!(!serde_json::from_value::<CameraConfig>(invalid).unwrap().validate(1000, &[]));
         for (name, value) in [
             ("passes", json!(["depth"])),
