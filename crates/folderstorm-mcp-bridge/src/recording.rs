@@ -293,12 +293,31 @@ impl CameraMode {
     }
 }
 
+/// What to do when a currently authorized target cannot resolve a fresh pose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CameraTargetLoss {
+    #[default]
+    Gap,
+    HoldLastPose {
+        max_age_ms: u64,
+    },
+}
+
+impl CameraTargetLoss {
+    fn is_gap(&self) -> bool {
+        *self == Self::Gap
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraConfig {
     pub view: CameraMode,
     #[serde(default)]
     pub secondary_view: Option<CameraMode>,
+    #[serde(default, skip_serializing_if = "CameraTargetLoss::is_gap")]
+    pub target_loss: CameraTargetLoss,
     #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: u8,
     pub hz: u8,
@@ -383,6 +402,13 @@ impl CameraConfig {
                 .secondary_view
                 .as_ref()
                 .is_none_or(|view| self.hz == 2 && view.validate(duration_ms, tracks))
+            && match self.target_loss {
+                CameraTargetLoss::Gap => true,
+                CameraTargetLoss::HoldLastPose { max_age_ms } => {
+                    (1..=5000).contains(&max_age_ms)
+                        && (self.view.target_id().is_some() || self.secondary_view.as_ref().is_some_and(|view| view.target_id().is_some()))
+                }
+            }
             && (40..=90).contains(&self.jpeg_quality)
             && (1..=2).contains(&self.hz)
             && (128..=MAX_CAMERA_EDGE).contains(&self.width)
@@ -413,6 +439,9 @@ pub struct CameraFrame {
     pub readback_us: Option<u64>,
     pub completed_us: Option<u64>,
     pub pose: Option<CameraPose>,
+    /// Original recording elapsed time of the last authorized resolved pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_from_us: Option<u64>,
     pub size: Option<[u32; 2]>,
     pub jpeg_base64: Option<String>,
     pub dropped_reason: Option<String>,
@@ -986,6 +1015,43 @@ mod tests {
         assert_eq!(stats["b"].slot_drops, 1);
         assert_eq!(stats["b"].cpu_budget_drops, 1);
         assert_eq!(stats["b"].queue_drops, 1);
+    }
+
+    #[test]
+    fn camera_target_loss_is_opt_in_and_bounded() {
+        let tracks = vec![track("root", Cadence::Hz { hz: 2 })];
+        let mut camera: CameraConfig = serde_json::from_value(json!({
+            "view":{
+                "mode":"tracked",
+                "object_id":tracks[0].object_id,
+                "camera_offset":[1.0,2.0,3.0],
+                "focus_offset":[0.0,0.0,0.0],
+                "inherit_rotation":true,
+                "horizon_lock":true
+            },
+            "hz":2,"width":128,"height":128,"fov_degrees":45.0
+        }))
+        .expect("legacy camera");
+        assert_eq!(camera.target_loss, CameraTargetLoss::Gap);
+        assert!(camera.validate(1000, &tracks));
+        assert!(
+            serde_json::to_value(&camera)
+                .expect("legacy serialization")
+                .get("target_loss")
+                .is_none()
+        );
+        camera.target_loss = CameraTargetLoss::HoldLastPose { max_age_ms: 2000 };
+        assert!(camera.validate(1000, &tracks));
+        for invalid in [0, 5001, u64::MAX] {
+            camera.target_loss = CameraTargetLoss::HoldLastPose { max_age_ms: invalid };
+            assert!(!camera.validate(1000, &tracks));
+        }
+        camera.target_loss = CameraTargetLoss::HoldLastPose { max_age_ms: 2000 };
+        camera.view = CameraMode::Fixed {
+            position: [1.0, 2.0, 3.0],
+            focus: [4.0, 5.0, 6.0],
+        };
+        assert!(!camera.validate(1000, &tracks));
     }
 
     #[test]
