@@ -90,17 +90,16 @@ impl PortableCameraPage {
                 return Err(invalid("invalid camera frame timestamp or status"));
             }
             prior = frame.sequence;
-            if let Some(pose) = &frame.pose {
-                if !pose.position.iter().chain(&pose.focus).chain(&pose.up).all(|v| v.is_finite())
-                    || !(5.0..=120.0).contains(&pose.fov_degrees)
-                {
-                    return Err(invalid("invalid camera pose"));
-                }
+            if let Some(pose) = &frame.pose
+                && (!pose.position.iter().chain(&pose.focus).chain(&pose.up).all(|v| v.is_finite())
+                    || !(5.0..=120.0).contains(&pose.fov_degrees))
+            {
+                return Err(invalid("invalid camera pose"));
             }
-            if let Some(size) = frame.size {
-                if size.iter().any(|edge| !(128..=512).contains(edge)) {
-                    return Err(invalid("invalid camera frame dimensions"));
-                }
+            if let Some(size) = frame.size
+                && size.iter().any(|edge| !(128..=512).contains(edge))
+            {
+                return Err(invalid("invalid camera frame dimensions"));
             }
             if frame.has_image
                 && (frame.pose.is_none()
