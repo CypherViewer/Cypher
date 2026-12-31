@@ -129,6 +129,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
         building::LINKSET_INSPECT => 5,
         building::SHAPE => 6,
+        building::ALIGN | building::SNAP => 2,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
