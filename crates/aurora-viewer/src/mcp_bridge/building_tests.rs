@@ -1819,14 +1819,17 @@ fn primitive_shape_uses_native_packed_controls_and_requires_simulator_readback()
     );
 
     let mut invalid = link_read(&mut desk, &world, the_box(), now);
+    invalid["client_request_id"] = json!("shape-invalid");
     invalid["changes"] = json!({"cut":[0.9,0.2]});
     assert_eq!(code(plan(&mut desk, &world, SHAPE, invalid, now)), ErrorCode::InvalidArguments);
     let mut stale = link_read(&mut desk, &world, the_box(), now);
+    stale["client_request_id"] = json!("shape-stale");
     stale["changes"] = json!({"hollow":[40]});
     object_mut(&mut world).volume = original;
     assert_eq!(code(plan(&mut desk, &world, SHAPE, stale, now)), ErrorCode::Stale);
 
     let mut denied = link_read(&mut desk, &world, the_box(), now);
+    denied["client_request_id"] = json!("shape-denied");
     denied["changes"] = json!({"hollow":[40]});
     let flags = object_mut(&mut world).update_flags;
     object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
@@ -1838,6 +1841,7 @@ fn primitive_shape_uses_native_packed_controls_and_requires_simulator_readback()
         sculpt_type: aurora_prim::params::LL_SCULPT_TYPE_MESH,
     });
     let mut mesh = link_read(&mut desk, &world, the_box(), now);
+    mesh["client_request_id"] = json!("shape-mesh");
     mesh["changes"] = json!({"hollow":[40]});
     assert_eq!(code(plan(&mut desk, &world, SHAPE, mesh, now)), ErrorCode::NotAllowed);
     let mesh_read = read(&mut desk, &world, now).expect("permitted mesh read");
