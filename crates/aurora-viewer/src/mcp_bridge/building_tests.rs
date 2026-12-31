@@ -1793,3 +1793,77 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     }
     panic!("isolated recording deletion did not finish");
 }
+
+#[test]
+fn paginated_linkset_inspection_detects_native_unlink_and_keeps_region_pose() {
+    use folderstorm_mcp_bridge::protocol::building::{LINK, LINKSET_INSPECT, UNLINK};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 3);
+    let args = link_request(&mut desk, &world, &ids, "page-link", now);
+    let (change, answer) = call(LINK, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("linked")["done"], true);
+
+    let fields = json!([
+        "object.parent_id",
+        "transform.region_position",
+        "transform.global_position",
+        "geometry.kind",
+        "geometry.profile_cut",
+        "bounds.region_min",
+        "motion.velocity"
+    ]);
+    let (inspect, answer) = call(LINKSET_INSPECT, json!({"object_id":ids[1],"fields":fields,"limit":1}));
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let first = answered(&answer).expect("first page");
+    assert_eq!(first["linkset"]["root_id"], json!(ids[0]));
+    assert_eq!(first["linkset"]["loaded_prim_count"], 3);
+    assert_eq!(first["linkset"]["next_offset"], 1);
+    assert_eq!(first["targets"][0]["object_id"], json!(ids[0]));
+    assert_eq!(first["targets"][0]["snapshot"]["fields"]["geometry.kind"]["value"], "parametric");
+
+    let next = json!({"object_id":ids[1],"fields":fields,"offset":1,"limit":2,
+        "topology_revision":first["linkset"]["topology_revision"]});
+    let (inspect, answer) = call(LINKSET_INSPECT, next.clone());
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let second = answered(&answer).expect("second page");
+    assert_eq!(second["linkset"]["topology_revision"], first["linkset"]["topology_revision"]);
+    assert!(second["linkset"]["next_offset"].is_null());
+    assert_eq!(second["targets"].as_array().expect("children").len(), 2);
+    for row in second["targets"].as_array().expect("children") {
+        let id = Uuid::parse_str(row["object_id"].as_str().expect("id")).expect("uuid");
+        let index = world.objects.index_of_uuid(&id).expect("prim");
+        let (position, _) = crate::build::replace::region_transform(&world, index).expect("native pose");
+        let observed = row["snapshot"]["fields"]["transform.region_position"]["value"]
+            .as_array()
+            .expect("position");
+        for (value, expected) in observed.iter().zip(position.to_array()) {
+            assert!((value.as_f64().expect("number") - f64::from(expected)).abs() < 0.001);
+        }
+        assert_eq!(row["snapshot"]["fields"]["object.parent_id"]["value"], json!(ids[0]));
+    }
+
+    let args = link_request(&mut desk, &world, &ids[2..], "page-unlink", now);
+    let (change, answer) = call(UNLINK, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("unlinked")["done"], true);
+    let (inspect, answer) = call(LINKSET_INSPECT, next);
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    assert_eq!(code(answered(&answer)), ErrorCode::Stale);
+}

@@ -100,7 +100,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (RECORDING, 1),
-    (BUILDING, 4),    // Versioned property catalogue and selective inspection.
+    (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1), // Folderstorm: camera read (mcp-uploads.md)
@@ -127,6 +127,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
     let minimum = match spec.name {
         building::LINK | building::UNLINK => 3,
         building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
+        building::LINKSET_INSPECT => 5,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -322,7 +323,13 @@ mod tests {
     #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 4);
+        assert_eq!(current[BUILDING], 5);
+        let mut v4 = current.clone();
+        v4.insert(BUILDING.to_owned(), 4);
+        let page = protocol::tool(building::LINKSET_INSPECT).expect("listed");
+        assert!(supports(&current, page));
+        assert!(!supports(&v4, page));
+        assert!(supports(&v4, protocol::tool(building::OBJECT_INSPECT).expect("listed")));
         let mut v3 = current.clone();
         v3.insert(BUILDING.to_owned(), 3);
         for name in [building::PROPERTY_CATALOGUE, building::OBJECT_INSPECT] {

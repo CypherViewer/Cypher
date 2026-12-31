@@ -57,3 +57,33 @@ This initial matrix is based on the native Build modules and existing MCP action
 ## Tests
 
 The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Future recorder and native Build adapters must use this contract and extend the parity matrix along with the field definitions.
+
+## Paginated loaded linksets (Build capability v5)
+
+`build_linkset_inspect` accepts any permitted member UUID, `fields`, optional
+`refresh`, `offset` (default 0) and `limit` (default 16). The first page returns
+`linkset.root_id`, `topology_revision`, `loaded_prim_count`, `seated_avatar_count`
+where permitted, and `next_offset`. Supply that revision on later pages. A change
+to loaded membership, parentage, local keys or observed root authority returns
+`stale`. Restart from the first page in that case.
+
+```json
+{"object_id":"00000000-0000-0000-0000-000000000001","fields":["object.parent_id","transform.region_position","geometry.kind","geometry.hollow","bounds.region_min"],"limit":8}
+```
+
+The root appears first, then loaded member UUIDs in stable order. The viewer
+does not have authoritative server link numbers from this data. Seated avatars
+are excluded from geometry. The revision guards topology, while property samples
+and individual edit revisions are captured at the time each page is returned.
+Loaded children may be incomplete or stale as the simulator delivers updates.
+
+Schema v1 adds safe normalized parametric shape values, geometry kind (mesh,
+sculpt or parametric), composed region and global coordinates, attachment
+point, permission-filtered refreshed owner/creator/group UUIDs, and cached
+motion channels. Shape parameters that cannot describe mesh or sculpt geometry
+are explicitly unsupported. Composed poses require a resolved rezzed prim
+parent chain. Bounds are estimated from the scale box and its orientation,
+not exact mesh bounds or physics hulls. Motion is the last stored report with
+no inferred timing or coordinate frame for ambiguous simulator fields.
+Protected asset identifiers remain absent. The collision shape/material
+inspection and full contents metadata remain tracked under #52 and #50.
