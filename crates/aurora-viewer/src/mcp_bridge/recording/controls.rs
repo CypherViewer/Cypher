@@ -61,6 +61,28 @@ impl Trace {
             .collect()
     }
 
+    pub(super) fn portable_page(
+        &self,
+        enabled: bool,
+        start: u64,
+        end: u64,
+        after: u64,
+        committed: u64,
+    ) -> super::portable_events::EventPage<ControlEvent> {
+        let events = self
+            .events
+            .iter()
+            .filter(|event| enabled && event.sequence > after && event.sequence <= committed && (start..=end).contains(&event.elapsed_us))
+            .cloned();
+        super::portable_events::EventPage::collect(
+            super::portable_events::Source::PreparedAgentUpdate,
+            enabled,
+            after,
+            events,
+            |event| event.sequence,
+        )
+    }
+
     pub(super) fn page(&self, start: u64, end: u64, after: u64, limit: usize, committed: u64) -> Value {
         let mut matches = self
             .events

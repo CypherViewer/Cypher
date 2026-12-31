@@ -26,6 +26,12 @@ struct QueryArgs {
     fields: Option<Vec<String>>,
     summary: Option<super::summary::Request>,
     format: Option<super::export::Format>,
+    #[serde(default)]
+    include_events: bool,
+    #[serde(default)]
+    control_after_sequence: u64,
+    #[serde(default)]
+    script_after_sequence: u64,
     include_camera: Option<CameraExport>,
     #[serde(default)]
     camera_after_sequence: u64,
@@ -47,6 +53,7 @@ pub(super) struct QueryWait {
     pub(super) call: Option<Pending>,
     pub(super) tracks: Vec<TrackConfig>,
     pub(super) camera: Option<recording::CameraConfig>,
+    pub(super) diagnostic_source: Option<Uuid>,
     pub(super) receiver: mpsc::Receiver<io::Result<Value>>,
     pub(super) deadline: Instant,
 }
@@ -205,6 +212,12 @@ impl Recordings {
         if request.camera_after_sequence != 0 && request.include_camera.is_none() {
             return Err(invalid("camera cursor requires camera export"));
         }
+        if request.include_events && !matches!(request.format, Some(super::export::Format::Archive)) {
+            return Err(invalid("portable events require archive format"));
+        }
+        if !request.include_events && (request.control_after_sequence != 0 || request.script_after_sequence != 0) {
+            return Err(invalid("event cursors require include_events"));
+        }
         if self.query.is_some() {
             return Err(err(ErrorCode::Busy, "only one recording query can run per viewer session"));
         }
@@ -287,6 +300,35 @@ impl Recordings {
         } else {
             None
         };
+        let diagnostic_source = if request.include_events {
+            let source = Uuid::parse_str(&track.object_id).map_err(|_| invalid("invalid recorded diagnostic source"))?;
+            let diagnostic_source = run.diagnostics.selected(source).then_some(source);
+            if let Some(source) = diagnostic_source {
+                super::super::objects::diagnostic_owner(world, source)?;
+            }
+            let storage = run.writer.status();
+            if let Some(context) = &mut context {
+                context["events"] = json!(super::portable_events::PortableEvents {
+                    controls: run.controls.portable_page(
+                        run.timeline.config.capture_controls,
+                        request.start_us,
+                        request.end_us,
+                        request.control_after_sequence,
+                        storage.control_events_written
+                    ),
+                    script_diagnostics: run.diagnostics.portable_page(
+                        source,
+                        request.start_us,
+                        request.end_us,
+                        request.script_after_sequence,
+                        storage.script_diagnostics_written
+                    ),
+                });
+            }
+            diagnostic_source
+        } else {
+            None
+        };
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("cypher-recording-query".into())
@@ -303,6 +345,7 @@ impl Recordings {
             call: None,
             tracks: vec![track],
             camera,
+            diagnostic_source,
             receiver,
             deadline: now + WAIT,
         })
@@ -332,6 +375,11 @@ impl Recordings {
                     });
                     let result = camera_access
                         .and_then(|()| query.tracks.iter().try_for_each(|track| authorize(objects, world, track, now)))
+                        .and_then(|()| {
+                            query
+                                .diagnostic_source
+                                .map_or(Ok(()), |source| super::super::objects::diagnostic_owner(world, source))
+                        })
                         .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
                     call.answer(result);
                 }

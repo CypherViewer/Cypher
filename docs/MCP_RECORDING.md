@@ -320,6 +320,26 @@ and session identities, text, nested metadata, asset IDs and marker text are not
 included. JSONL has a manifest line followed by samples; CSV uses one row per
 field and face. Request further pages with `next_after_sequence`. Archive JSON
 can be reopened locally without the original viewer session or grid connection.
+
+For an archive export, `include_events: true` opts into two independent
+anonymous event pages, with `control_after_sequence` and
+`script_after_sequence` starting at zero. The pages each contain up to 16
+committed original events in the requested time range, and return a next
+cursor if truncated. The control page retains local requested/prepared/captured
+flags, movement rates, focus and state. The script page includes only typed
+diagnostics for the selected exported track's owned prim. It preserves the
+viewer receipt time, reported source clock and sequence, metric and units,
+link number and discontinuity indicators. The source enum distinguishes
+prepared AgentUpdate observations and script-reported measurements.
+
+An export checks current script diagnostic ownership both at preparation and
+when the worker delivers the result. The archived event rows contain no object
+UUIDs, names or arbitrary message text. Reopening validates both typed pages,
+sequence ordering, time windows, cursors, bounds and metric values. The events
+remain historical data only. Omit `include_events` for the existing archive
+format, and use a smaller sample or event window when the full archive exceeds
+512 KiB. JSONL and CSV retain their existing property-sample formats.
+
 Camera frames and portable multi-track manifests are tracked under #59/#63.
 
 ### Independent synchronized camera track
