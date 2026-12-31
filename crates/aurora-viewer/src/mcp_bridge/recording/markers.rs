@@ -1,0 +1,163 @@
+//! Timestamped local marker annotations in the existing append-only journal.
+use super::*;
+use folderstorm_mcp_bridge::recording::{Marker, Severity};
+use std::collections::BTreeSet;
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct MarkArgs {
+    viewer_session: String,
+    recording_id: String,
+    client_request_id: String,
+    elapsed_us: Option<u64>,
+    text: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    severity: Severity,
+    exclusion_reason: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventArgs {
+    viewer_session: String,
+    recording_id: String,
+    #[serde(default)]
+    start_us: u64,
+    end_us: Option<u64>,
+    #[serde(default)]
+    after_sequence: u64,
+    tag: Option<String>,
+    severity: Option<Severity>,
+    #[serde(default = "default_limit")]
+    limit: usize,
+}
+
+fn default_limit() -> usize {
+    32
+}
+
+pub(super) struct SavedMarker {
+    request: MarkArgs,
+    marker: Marker,
+}
+
+fn valid_text(value: &str, maximum: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
+}
+
+fn marker_reply(run: &Run, marker: &Marker) -> Value {
+    json!({"recording_id":run.manifest.recording_id,"marker":marker,
+        "committed":marker.sequence <= run.writer.status().markers_written})
+}
+
+impl Recordings {
+    pub(super) fn mark(&mut self, args: &Value, cx: &Ctx, elapsed: u64) -> Result<Value, ToolError> {
+        let request: MarkArgs = decode(args)?;
+        session(cx, &request.viewer_session)?;
+        if request.client_request_id.is_empty()
+            || request.client_request_id.len() > 128
+            || !request
+                .client_request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err(invalid("invalid client_request_id"));
+        }
+        if !valid_text(&request.text, recording::MAX_MARKER_TEXT)
+            || request.tags.len() > 8
+            || request.tags.iter().collect::<BTreeSet<_>>().len() != request.tags.len()
+            || request.tags.iter().any(|tag| !valid_text(tag, 32))
+            || request.exclusion_reason.as_deref().is_some_and(|reason| !valid_text(reason, 256))
+        {
+            return Err(invalid("invalid marker text, tags or exclusion reason"));
+        }
+        let run = self
+            .runs
+            .get_mut(&request.recording_id)
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+        if run.deletion.is_some() {
+            return Err(err(ErrorCode::Busy, "recording is being deleted"));
+        }
+        if let Some(saved) = run
+            .markers
+            .iter()
+            .find(|saved| saved.request.client_request_id == request.client_request_id)
+        {
+            if saved.request != request {
+                return Err(err(ErrorCode::Conflict, "marker request id was used with different arguments"));
+            }
+            return Ok(marker_reply(run, &saved.marker));
+        }
+        if run.timeline.phase != Phase::Running {
+            return Err(err(ErrorCode::NotReady, "new markers require a running recording"));
+        }
+        let started = run
+            .timeline
+            .started_us
+            .ok_or_else(|| err(ErrorCode::NotReady, "recording has not started"))?;
+        let submitted_us = elapsed.saturating_sub(started);
+        let elapsed_us = request.elapsed_us.unwrap_or(submitted_us);
+        if elapsed_us > submitted_us || submitted_us > run.timeline.config.duration_ms * 1000 {
+            return Err(invalid("marker time must refer to captured elapsed time"));
+        }
+        if run.markers.len() >= recording::MAX_MARKERS {
+            return Err(err(ErrorCode::Busy, "recording marker limit reached"));
+        }
+        let marker = Marker {
+            sequence: run.markers.len() as u64 + 1,
+            elapsed_us,
+            submitted_us,
+            origin: "mcp".into(),
+            text: request.text.clone(),
+            tags: request.tags.clone(),
+            severity: request.severity,
+            exclusion_reason: request.exclusion_reason.clone(),
+        };
+        if run.writer.enqueue(JournalEvent::Marker { marker: marker.clone() }) != Enqueue::Queued {
+            return Err(err(ErrorCode::Busy, "recording writer cannot accept marker"));
+        }
+        let reply = marker_reply(run, &marker);
+        run.markers.push(SavedMarker { request, marker });
+        Ok(reply)
+    }
+
+    pub(super) fn events(&self, args: &Value, cx: &Ctx) -> Result<Value, ToolError> {
+        let request: EventArgs = decode(args)?;
+        session(cx, &request.viewer_session)?;
+        let end_us = request.end_us.unwrap_or(recording::MAX_DURATION_MS * 1000);
+        if request.start_us > end_us
+            || end_us > recording::MAX_DURATION_MS * 1000
+            || !(1..=64).contains(&request.limit)
+            || request.tag.as_deref().is_some_and(|tag| !valid_text(tag, 32))
+        {
+            return Err(invalid("invalid marker interval or page"));
+        }
+        let run = self
+            .runs
+            .get(&request.recording_id)
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+        if run.deletion.is_some() {
+            return Err(err(ErrorCode::Busy, "recording is being deleted"));
+        }
+        let mut matches = run.markers.iter().map(|saved| &saved.marker).filter(|marker| {
+            marker.sequence > request.after_sequence
+                && (request.start_us..=end_us).contains(&marker.elapsed_us)
+                && request.tag.as_ref().is_none_or(|tag| marker.tags.contains(tag))
+                && request.severity.is_none_or(|severity| marker.severity == severity)
+        });
+        let committed_count = run.writer.status().markers_written;
+        let mut last = None;
+        let events: Vec<_> = matches
+            .by_ref()
+            .take(request.limit)
+            .map(|marker| {
+                last = Some(marker.sequence);
+                json!({"marker":marker,"committed":marker.sequence <= committed_count})
+            })
+            .collect();
+        let truncated = matches.next().is_some();
+        Ok(json!({"recording_id":request.recording_id,"events":events,"truncated":truncated,
+            "next_after_sequence":if truncated {last} else {None},"last_sequence":last}))
+    }
+}

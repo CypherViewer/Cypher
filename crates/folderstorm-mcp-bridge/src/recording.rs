@@ -17,6 +17,31 @@ pub const MIN_INTERVAL_MS: u64 = 50;
 pub const MAX_INTERVAL_MS: u64 = 10_000;
 pub const MAX_AGGREGATE_HZ: u64 = 80;
 pub const KEYFRAME_INTERVAL: u64 = 30;
+pub const MAX_MARKERS: usize = 256;
+pub const MAX_MARKER_TEXT: usize = 512;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    #[default]
+    Info,
+    Warning,
+    Error,
+}
+
+/// A local timeline annotation. The annotation time may refer to an
+/// earlier observation; submitted_us preserves when it was actually added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marker {
+    pub sequence: u64,
+    pub elapsed_us: u64,
+    pub submitted_us: u64,
+    pub origin: String,
+    pub text: String,
+    pub tags: Vec<String>,
+    pub severity: Severity,
+    pub exclusion_reason: Option<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]

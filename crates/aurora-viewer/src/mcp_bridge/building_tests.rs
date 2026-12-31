@@ -1738,6 +1738,33 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(code(answered(&answer)), ErrorCode::Busy);
     for step in 0..300 {
         let instant = now + Duration::from_millis(step * 100);
+        if step == 80 {
+            let marker_args = json!({"viewer_session":session,"recording_id":recording_id,
+                "client_request_id":"impact-1","elapsed_us":7_500_000,"text":"External impact",
+                "tags":["impact"],"severity":"warning","exclusion_reason":"Unmatched external collision"});
+            let (mark, answer) = call(recording::MARK, marker_args.clone());
+            desk.take(mark, &view, instant);
+            let marked = answered(&answer).expect("delayed marker");
+            assert_eq!(marked["marker"]["elapsed_us"], 7_500_000);
+            assert_eq!(marked["marker"]["submitted_us"], 8_000_000);
+            let (duplicate, answer) = call(recording::MARK, marker_args.clone());
+            desk.take(duplicate, &view, instant);
+            assert_eq!(answered(&answer).expect("idempotent marker")["marker"], marked["marker"]);
+            let mut conflict = marker_args;
+            conflict["text"] = json!("different annotation");
+            let (different, answer) = call(recording::MARK, conflict);
+            desk.take(different, &view, instant);
+            assert_eq!(code(answered(&answer)), ErrorCode::Conflict);
+        }
+        if step == 120 {
+            let (mark, answer) = call(
+                recording::MARK,
+                json!({"viewer_session":session,"recording_id":recording_id,
+                "client_request_id":"baseline-1","text":"Baseline recovery","tags":["baseline"]}),
+            );
+            desk.take(mark, &view, instant);
+            assert_eq!(answered(&answer).expect("current marker")["marker"]["sequence"], 2);
+        }
         if step == 100 {
             let (update, answer) = call(
                 recording::UPDATE,
@@ -1768,6 +1795,35 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     assert_eq!(last["tracks"]["fast"]["due"], 60);
     assert_eq!(last["tracks"]["slow"]["due"], 49);
     assert_eq!(last["storage"]["finalized"], true);
+    assert_eq!(last["storage"]["markers_written"], 2);
+    let (events, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":recording_id,
+        "start_us":7_000_000,"end_us":8_000_000,"tag":"impact","severity":"warning"}),
+    );
+    desk.take(events, &view, end);
+    let event_page = answered(&answer).expect("committed markers");
+    assert_eq!(event_page["events"].as_array().expect("one filtered marker").len(), 1);
+    assert_eq!(event_page["events"][0]["committed"], true);
+    assert_eq!(
+        event_page["events"][0]["marker"]["exclusion_reason"],
+        "Unmatched external collision"
+    );
+    let (first_event, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":recording_id,"limit":1}),
+    );
+    desk.take(first_event, &view, end);
+    let first_event = answered(&answer).expect("first marker page");
+    assert_eq!(first_event["next_after_sequence"], 1);
+    let (second_event, answer) = call(
+        recording::EVENTS,
+        json!({"viewer_session":session,"recording_id":recording_id,
+        "limit":1,"after_sequence":first_event["next_after_sequence"]}),
+    );
+    desk.take(second_event, &view, end);
+    assert_eq!(answered(&answer).expect("second marker page")["events"][0]["marker"]["sequence"], 2);
+
     assert!(last["storage"]["error"].is_null());
     assert_eq!(
         last["storage"]["samples_written"],

@@ -133,6 +133,29 @@ selected fields, checked before reading and immediately before delivering.
 Lost object access, privacy restrictions or revoked Read permission refuse
 the query. Removed or inaccessible targets and sensitive fields without
 current authorization are not retrieved by this initial query tool.
-Markers, event filters, coverage summaries, percentiles, downsampling and
+Coverage summaries, percentiles, downsampling and
 triggered rolling capture remain open in #62; offline or cross-login export
 authorization is part of #63.
+
+### Timeline annotations (recording capability v3)
+
+While a recording is running, use `recording_mark` to add an annotation at
+the current elapsed time, or give `elapsed_us` to describe an earlier event
+during this recording. The stored marker retains both the referenced and
+actual submission times, origin, text, tags, severity and optional
+exclusion reason. The request ID makes retries idempotent. A recording
+holds at most 256 local markers.
+
+```json
+{"viewer_session":"vs-example","recording_id":"rec-example","client_request_id":"impact-1","elapsed_us":7500000,"text":"External impact before rebound","tags":["impact"],"severity":"warning","exclusion_reason":"External collision"}
+```
+
+Use `recording_events` during capture or after finalization in the same login
+to list marker annotations by inclusive elapsed interval, exact tag,
+severity and sequence cursor. The result distinguishes accepted and
+committed annotations; the writer also reports markers_written. Exclusion
+notes annotate the evidence and do not erase or filter out raw motion.
+Completed recordings may be queried for markers but this initial command
+does not add new annotations after the writer finalized. Native UI marker
+entry, exclusion-aware summaries, control/script/camera events and rolling
+trigger capture remain in #62 and related deliverables.

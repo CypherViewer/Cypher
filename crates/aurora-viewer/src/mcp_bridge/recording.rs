@@ -1,5 +1,6 @@
 //! Viewer-owned object-property recordings. The frame thread samples a
 //! bounded number of tracks, while storage runs on separate bounded workers.
+mod markers;
 mod query;
 
 use super::{
@@ -83,6 +84,7 @@ struct Run {
     unavailable: BTreeMap<String, Availability>,
     deletion: Option<mpsc::Receiver<bool>>,
     delete_failed: bool,
+    markers: Vec<markers::SavedMarker>,
 }
 impl Run {
     fn answer(&self) -> Value {
@@ -135,7 +137,7 @@ impl Recordings {
                 let request: SessionArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;
                 Ok(
-                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"}}),
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true}}),
                 )
             }
             tool::CREATE => {
@@ -189,6 +191,7 @@ impl Recordings {
                     unavailable: BTreeMap::new(),
                     deletion: None,
                     delete_failed: false,
+                    markers: Vec::new(),
                 };
                 let result = run.answer();
                 self.runs.insert(recording_id, run);
@@ -199,6 +202,8 @@ impl Recordings {
                 session(cx, &request.viewer_session)?;
                 Ok(json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>() }))
             }
+            tool::MARK => self.mark(args, cx, elapsed),
+            tool::EVENTS => self.events(args, cx),
             tool::UPDATE => {
                 let request: UpdateArgs = decode(args)?;
                 session(cx, &request.viewer_session)?;

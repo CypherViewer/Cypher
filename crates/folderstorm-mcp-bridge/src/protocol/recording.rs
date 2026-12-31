@@ -14,6 +14,8 @@ pub const STOP: &str = "recording_stop";
 pub const LIST: &str = "recording_list";
 pub const DELETE: &str = "recording_delete";
 pub const QUERY: &str = "recording_query";
+pub const MARK: &str = "recording_mark";
+pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
 
 pub fn handles(name: &str) -> bool {
@@ -80,7 +82,45 @@ fn query_schema() -> Value {
     }})
 }
 
+fn mark_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+    "required":["viewer_session","recording_id","client_request_id","text"],
+    "properties":{
+        "viewer_session":session(),"recording_id":id(),
+        "client_request_id":{"type":"string","minLength":1,"maxLength":128},
+        "elapsed_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
+        "text":{"type":"string","minLength":1,"maxLength":recording::MAX_MARKER_TEXT},
+        "tags":{"type":"array","maxItems":8,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":32}},
+        "severity":{"type":"string","enum":["info","warning","error"],"default":"info"},
+        "exclusion_reason":{"type":"string","minLength":1,"maxLength":256}
+    }})
+}
+
+fn events_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+    "required":["viewer_session","recording_id"],
+    "properties":{
+        "viewer_session":session(),"recording_id":id(),
+        "start_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
+        "end_us":{"type":"integer","minimum":0,"maximum":recording::MAX_DURATION_MS * 1000},
+        "after_sequence":{"type":"integer","minimum":0},
+        "tag":{"type":"string","minLength":1,"maxLength":32},
+        "severity":{"type":"string","enum":["info","warning","error"]},
+        "limit":{"type":"integer","minimum":1,"maximum":64,"default":32}
+    }})
+}
+
 pub const TOOLS: &[ToolSpec] = &[
+    spec(
+        MARK,
+        "Add an idempotent local marker to a running recording, optionally referring to an earlier elapsed time. Exclusion notes preserve all raw samples.",
+        mark_schema,
+    ),
+    spec(
+        EVENTS,
+        "List timestamped local markers for a current-session recording, with bounds, tag, severity and a sequence cursor. Accepted and committed annotations are distinguished.",
+        events_schema,
+    ),
     ToolSpec {
         wait: Duration::from_secs(30),
         ..spec(

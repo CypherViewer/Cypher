@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::recording::{Config, Sample, VERSION};
+use crate::recording::{Config, Marker, Sample, VERSION};
 
 pub const QUEUE_CAPACITY: usize = 64;
 pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
@@ -33,6 +33,7 @@ pub enum JournalEvent {
     Start { start_unix_ms: u64, configuration_revision: u64 },
     Configuration { revision: u64, elapsed_us: u64, config: Config },
     Sample { sample: Sample },
+    Marker { marker: Marker },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +51,8 @@ pub struct WriterStatus {
     pub ready: bool,
     pub events_written: u64,
     pub samples_written: u64,
+    #[serde(default)]
+    pub markers_written: u64,
     pub samples_by_track: BTreeMap<String, u64>,
     pub bytes_written: u64,
     pub queue_depth: usize,
@@ -222,6 +225,7 @@ fn write_journal(
         let (sequence, elapsed_us, track_id, keyframe) = match &event {
             JournalEvent::Start { .. } => (None, 0, None, false),
             JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
+            JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
             JournalEvent::Sample { sample } => (
                 Some(sample.timing.sequence),
                 sample.timing.elapsed_us,
@@ -249,6 +253,7 @@ fn write_journal(
         offset = offset.saturating_add(length);
         if let Ok(mut state) = shared.status.lock() {
             state.events_written += 1;
+            state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
             state.samples_written += u64::from(sequence.is_some());
             if let Some(track) = entry.track_id {
                 *state.samples_by_track.entry(track).or_default() += 1;
@@ -553,6 +558,21 @@ mod tests {
                 Enqueue::Queued
             );
         }
+        assert_eq!(
+            a.enqueue(JournalEvent::Marker {
+                marker: Marker {
+                    sequence: 1,
+                    elapsed_us: 1000,
+                    submitted_us: 2500,
+                    origin: "mcp".into(),
+                    text: "External impact".into(),
+                    tags: vec!["impact".into()],
+                    severity: crate::recording::Severity::Warning,
+                    exclusion_reason: Some("External disturbance".into()),
+                }
+            }),
+            Enqueue::Queued
+        );
         a.finish(Terminal {
             end_us: 3000,
             reason: "manual".into(),
@@ -564,6 +584,7 @@ mod tests {
         }
         assert!(a.status().finalized && a.status().error.is_none());
         assert_eq!(a.status().samples_written, 2);
+        assert_eq!(a.status().markers_written, 1);
         let journal = fs::read(root.path().join("rec-abcd/journal.jsonl")).expect("journal");
         let index = fs::read_to_string(root.path().join("rec-abcd/index.jsonl")).expect("index");
         for line in index.lines() {

@@ -99,7 +99,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (RECORDING, 2),
+    (RECORDING, 3),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -129,6 +129,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
         building::LINKSET_INSPECT => 5,
         crate::protocol::recording::QUERY => 2,
+        crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -330,6 +331,13 @@ mod tests {
         assert!(supports(&current, query));
         assert!(!supports(&old, query));
         assert!(supports(&old, protocol::tool(crate::protocol::recording::STATUS).expect("listed")));
+        old.insert(RECORDING.to_owned(), 2);
+        assert!(supports(&old, query));
+        for name in [crate::protocol::recording::MARK, crate::protocol::recording::EVENTS] {
+            let spec = protocol::tool(name).expect("listed");
+            assert!(supports(&current, spec));
+            assert!(!supports(&old, spec));
+        }
     }
 
     #[test]
