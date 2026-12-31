@@ -79,7 +79,7 @@ impl App {
                 proj: glam::camera::rh::proj::directx::perspective_infinite_reverse(
                     fov,
                     job.size[0] as f32 / job.size[1] as f32,
-                    crate::camera::second::NEAR,
+                    job.pose.near_clip_m,
                 ),
                 eye,
                 fov_y: fov,

@@ -78,6 +78,7 @@ fn camera_schema() -> Value {
     let view = json!({"oneOf":[
         {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed"},"position":vector,"focus":vector}},
         {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","focus_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"tracked"},"object_id":{"type":"string"},"camera_offset":vector,"focus_offset":vector,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["mode","avatar_id","camera_offset","focus_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"avatar_tracked"},"avatar_id":{"type":"string"},"camera_offset":vector,"focus_offset":vector,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed_global"},"position":vector,"focus":vector}},
         {"type":"object","additionalProperties":false,"required":["mode","position","rotation"],"properties":{"mode":{"const":"fixed_pose"},"position":vector,"rotation":quaternion}},
         {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","rotation_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"mounted"},"object_id":{"type":"string"},"camera_offset":vector,"rotation_offset":quaternion,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}},
@@ -91,7 +92,7 @@ fn camera_schema() -> Value {
         }}
     ],"description":"Optional fallback while the target is currently authorized; gap is the default."});
     json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
-        "view":view,"secondary_view":view,"target_loss":target_loss,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
+        "view":view,"secondary_view":view,"target_loss":target_loss,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120},"near_clip_m":{"type":"number","minimum":0.02,"maximum":2.0,"default":0.05},"tracking_smoothing_ms":{"type":"integer","minimum":50,"maximum":5000,"description":"Optional exponential time constant for authorized tracked views; omitted disables smoothing."}
     }})
 }
 

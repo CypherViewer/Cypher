@@ -353,13 +353,14 @@ one of:
 
 - `{"mode":"fixed","position":[x,y,z],"focus":[x,y,z]}` in the current region.
 - `{"mode":"tracked","object_id":"...","camera_offset":[x,y,z],"focus_offset":[x,y,z],"inherit_rotation":true,"horizon_lock":true}`.
+- `avatar_tracked` uses `avatar_id`, `camera_offset`, `focus_offset`, `inherit_rotation` and `horizon_lock`. The user's avatar follows the current native local agent pose; another avatar must be currently loaded, visible under the existing resident and RLVa restrictions, in the same region and within capture reach. No coarse map location is used.
 - `fixed_global` uses double-precision grid coordinates for `position` and `focus`.
 - `fixed_pose` uses a region position and a unit `[x,y,z,w]` quaternion.
 - `mounted` uses an authorized `object_id`, `camera_offset`, unit `rotation_offset`, `inherit_rotation`, and `horizon_lock`. The mounting rotation is composed after the inherited object rotation.
 - `orbit` uses an authorized `object_id`, `radius`, `height`, `period_ms`, `initial_angle_degrees`, and region-aligned `focus_offset`.
 - `keyframed` uses two to 32 `{at_ms, position, rotation}` entries beginning at zero, with increasing elapsed milliseconds. Position interpolates linearly and rotation by quaternion slerp; the final pose holds. The local quaternion convention is +X forward and +Z up.
 
-A tracked camera requires an authorized target included in the recording tracks.
+An object-tracked camera requires an authorized target included in the recording tracks. Avatar tracking uses the separately checked loaded avatar and does not require an object track for that avatar.
 Offsets use the stored composed region transform when rotation inheritance is
 selected; otherwise they are region-aligned. The focus offset is independent of
 the camera offset. Horizon lock uses region Z, otherwise the tracked rotation
@@ -384,6 +385,8 @@ independent color target uses the native second-view rendering path and
 asynchronous GPU readback. Each
 committed frame has a stable one-based `view_index`; filter `recording_camera_frames`
 by that index. Cameras preserve each view's region anchor and target authorization.
+`near_clip_m` controls the actual independent reverse-Z projection (0.02–2 m, default 0.05 m; far clip is infinite). The native secondary renderer applies ordinary scene occlusion; no independent depth of field, HUD or UI is drawn. Optional `tracking_smoothing_ms` sets the exponential time constant for target views (50–5000 ms). Smoothing is reset across target loss, authorization changes or region changes. The returned pose contains the actual resolved camera position, focus, up, FOV and near clip. Avatar target identity is present only in permission-checked live-session metadata; portable camera pages omit it.
+
 JPEG quality is configurable with `jpeg_quality` from 40 to 90 (default 75). The
 viewer prioritizes that user window and other active capture work. At most one
 camera image is being rendered or encoded, with up to 120 scheduled images and
@@ -391,8 +394,7 @@ bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are
 reported. The track records scheduled and requested elapsed times, resolved pose,
 readback and encoding completion times and target full-update serial. It does not
 claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
-metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth,
-object IDs pass or arbitrary images are captured.
+metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth, normals, object ID passes or arbitrary images are captured. Unsupported pass or overlay configuration keys are explicitly refused.
 
 
 ### Repeatable scenario trials
