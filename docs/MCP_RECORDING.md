@@ -277,13 +277,20 @@ one of:
 
 - `{"mode":"fixed","position":[x,y,z],"focus":[x,y,z]}` in the current region.
 - `{"mode":"tracked","object_id":"...","camera_offset":[x,y,z],"focus_offset":[x,y,z],"inherit_rotation":true,"horizon_lock":true}`.
+- `fixed_global` uses double-precision grid coordinates for `position` and `focus`.
+- `fixed_pose` uses a region position and a unit `[x,y,z,w]` quaternion.
+- `mounted` uses an authorized `object_id`, `camera_offset`, unit `rotation_offset`, `inherit_rotation`, and `horizon_lock`. The mounting rotation is composed after the inherited object rotation.
+- `orbit` uses an authorized `object_id`, `radius`, `height`, `period_ms`, `initial_angle_degrees`, and region-aligned `focus_offset`.
+- `keyframed` uses two to 32 `{at_ms, position, rotation}` entries beginning at zero, with increasing elapsed milliseconds. Position interpolates linearly and rotation by quaternion slerp; the final pose holds. The local quaternion convention is +X forward and +Z up.
 
 A tracked camera requires an authorized target included in the recording tracks.
 Offsets use the stored composed region transform when rotation inheritance is
 selected; otherwise they are region-aligned. The focus offset is independent of
 the camera offset. Horizon lock uses region Z, otherwise the tracked rotation
-sets up. The fixed camera stops capturing its original coordinates if the viewer
-crosses regions. Both eye and focus remain within 64 m of the avatar. RLVa camera
+sets up. Region-local fixed and keyframed cameras stop capturing their original
+coordinates if the viewer crosses regions. A global pose is converted to the
+current region frame. Target-dependent tracks report missing or restricted
+poses and resume on an authorized reacquisition. Both eye and focus remain within 64 m of the avatar. RLVa camera
 or location restrictions prevent capture and retrieval.
 
 The existing secondary renderer supplies one independent color view at a time,
