@@ -99,7 +99,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (RECORDING, 5),
+    (RECORDING, 6),
     (BUILDING, 5),    // Versioned property catalogue and selective inspection.
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
@@ -130,6 +130,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         building::LINKSET_INSPECT => 5,
         crate::protocol::recording::QUERY => 2,
         crate::protocol::recording::COMPARE | crate::protocol::recording::EXPORT => 5,
+        crate::protocol::recording::CAMERA_FRAMES => 6,
         crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
@@ -245,6 +246,15 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
                 "Update the viewer for grouped link and unlink operations",
             ));
         }
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && arguments["config"].get("camera").is_some_and(|v| !v.is_null())
+        && viewer.get(RECORDING).is_none_or(|v| *v < 6)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for recording camera tracks",
+        ));
     }
     if spec.name == "items_wear" && arguments.get("attachment_point").is_some() && viewer.get(INVENTORY).is_none_or(|version| *version < 2)
     {

@@ -487,6 +487,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
             }
             rt.desk.close();
             RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.close();
             return Vec::new();
         }
@@ -944,6 +945,7 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         }
         rt.desk.tick_reads(view.world, now);
         RECORD_CONTROL_INTEREST.store(rt.desk.recording_controls_enabled(), std::sync::atomic::Ordering::Relaxed);
+        RECORD_CAMERA_INTEREST.store(rt.desk.recording_camera_enabled(), std::sync::atomic::Ordering::Relaxed);
         // Folderstorm: the gesture and pose tools' waits, playback and session
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);
@@ -985,6 +987,24 @@ pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
     with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
 }
 
+pub(crate) use recording::camera_track::Capture as RecordingCameraCapture;
+static RECORD_CAMERA_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn recording_camera_due(world: &crate::world::World, available: bool) -> Option<RecordingCameraCapture> {
+    if !RECORD_CAMERA_INTEREST.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    with(|rt| rt.desk.recording_camera_due(world, Instant::now(), available))
+}
+
+pub(crate) fn recording_camera_tag(tag: u64) -> bool {
+    tag & (3 << 62) == recording::camera_track::TAG_BIT
+}
+
+pub(crate) fn recording_camera_drawn(tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
+    with(|rt| rt.desk.recording_camera_drawn(tag, pixels));
+}
+
 static RECORD_CONTROL_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn recording_controls_enabled() -> bool {
@@ -1011,6 +1031,7 @@ pub fn cancel_activity() {
         if had_active || rt.desk.automation_in_progress() {
             rt.desk.cancel_activity();
             RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.cancel_activity();
         }
     });
@@ -1358,6 +1379,7 @@ pub fn shutdown() {
     with(|rt| {
         rt.desk.close();
         RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+        RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
         rt.studio = studio::Studio::default();
         rt.running = None;
     });

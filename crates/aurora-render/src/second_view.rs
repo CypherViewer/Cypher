@@ -36,6 +36,8 @@ pub struct SecondViewJob {
     /// from its own eye): the main camera's, flown far off, took the rain
     /// and snow from a second camera still near my avatar.
     pub fall_seen: f32,
+    /// Optional asynchronous film readback of this independent view.
+    pub capture_tag: Option<u64>,
 }
 
 /// Most pixels the picture is drawn with (2560 x 1440): up to that, the

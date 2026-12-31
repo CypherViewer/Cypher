@@ -122,7 +122,85 @@ fn valid_token(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub const MAX_CAMERA_FRAMES: u64 = 120;
+pub const MAX_CAMERA_EDGE: u32 = 512;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CameraMode {
+    Fixed {
+        position: [f32; 3],
+        focus: [f32; 3],
+    },
+    Tracked {
+        object_id: String,
+        camera_offset: [f32; 3],
+        focus_offset: [f32; 3],
+        inherit_rotation: bool,
+        horizon_lock: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraConfig {
+    pub view: CameraMode,
+    pub hz: u8,
+    pub width: u32,
+    pub height: u32,
+    pub fov_degrees: f32,
+}
+
+impl CameraConfig {
+    pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
+        let finite = |point: &[f32; 3]| point.iter().all(|n| n.is_finite());
+        let mode = match &self.view {
+            CameraMode::Fixed { position, focus } => finite(position) && finite(focus) && position != focus,
+            CameraMode::Tracked {
+                object_id,
+                camera_offset,
+                focus_offset,
+                ..
+            } => {
+                tracks.iter().any(|track| &track.object_id == object_id)
+                    && finite(camera_offset)
+                    && finite(focus_offset)
+                    && camera_offset != focus_offset
+            }
+        };
+        mode && (1..=2).contains(&self.hz)
+            && (128..=MAX_CAMERA_EDGE).contains(&self.width)
+            && (128..=MAX_CAMERA_EDGE).contains(&self.height)
+            && (5.0..=120.0).contains(&self.fov_degrees)
+            && duration_ms.saturating_mul(u64::from(self.hz)).div_ceil(1000) <= MAX_CAMERA_FRAMES
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraPose {
+    pub region_handle: u64,
+    pub position: [f32; 3],
+    pub focus: [f32; 3],
+    pub up: [f32; 3],
+    pub fov_degrees: f32,
+    pub target_object_id: Option<String>,
+    pub target_full_update_serial: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraFrame {
+    pub sequence: u64,
+    pub scheduled_us: u64,
+    pub requested_us: u64,
+    pub readback_us: Option<u64>,
+    pub completed_us: Option<u64>,
+    pub pose: Option<CameraPose>,
+    pub size: Option<[u32; 2]>,
+    pub jpeg_base64: Option<String>,
+    pub dropped_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub tracks: Vec<TrackConfig>,
@@ -131,6 +209,8 @@ pub struct Config {
     pub start_delay_ms: u64,
     #[serde(default)]
     pub capture_controls: bool,
+    #[serde(default)]
+    pub camera: Option<CameraConfig>,
 }
 
 impl Config {
@@ -140,6 +220,13 @@ impl Config {
         }
         if self.duration_ms == 0 || self.duration_ms > MAX_DURATION_MS || self.start_delay_ms > MAX_DELAY_MS {
             return Err("duration or scheduled delay is outside the recording limits");
+        }
+        if self
+            .camera
+            .as_ref()
+            .is_some_and(|camera| !camera.validate(self.duration_ms, &self.tracks))
+        {
+            return Err("invalid camera track, target or capture budget");
         }
         let mut ids = BTreeSet::new();
         let mut rate = 0;
@@ -561,6 +648,7 @@ mod tests {
             duration_ms: 30_000,
             start_delay_ms: 500,
             capture_controls: false,
+            camera: None,
         })
         .expect("config");
         recorder.start(1_000_000).expect("start");
@@ -586,6 +674,7 @@ mod tests {
             duration_ms: 3000,
             start_delay_ms: 0,
             capture_controls: false,
+            camera: None,
         })
         .expect("config");
         delayed.start(0).expect("start");
@@ -600,6 +689,7 @@ mod tests {
             duration_ms: 2000,
             start_delay_ms: 0,
             capture_controls: false,
+            camera: None,
         })
         .expect("config");
         recorder.start(0).expect("start");
@@ -645,6 +735,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                camera: None,
             })
             .is_err()
         );
@@ -656,6 +747,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                camera: None,
             })
             .is_err()
         );

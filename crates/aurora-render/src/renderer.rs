@@ -14879,9 +14879,20 @@ impl Backend {
     fn render_frame(&mut self, packet: FramePacket) -> FrameResult {
         self.poll_shader_reload();
         let mut packet = packet;
+        let tag = packet.second_view.and_then(|job| job.capture_tag);
         let second = self.second_view_packet(&mut packet);
-        let result = self.render_view(packet);
-        self.render_second_view(second);
+        let mut result = self.render_view(packet);
+        if let Some(frames) = self.render_second_view(second) {
+            result.films.extend(frames);
+        } else if let Some(tag) = tag {
+            result.films.push(crate::FilmFrame { tag, pixels: None });
+        }
+        if let Some(second) = self.second.as_mut() {
+            if second.backend.film_reads.busy() {
+                second.backend.lost.poll(&second.backend.device);
+            }
+            result.films.extend(second.backend.film_reads.answers());
+        }
         result
     }
 
@@ -14908,7 +14919,23 @@ impl Backend {
             size: self.second_budget.within(job.size),
             ..job
         };
-        Some(crate::second_view::packet(packet, &job))
+        let mut second = crate::second_view::packet(packet, &job);
+        if let Some(tag) = job.capture_tag {
+            second.capture = Some(Capture::Film(
+                tag,
+                Some(SnapshotSpec {
+                    width: job.size[0],
+                    height: job.size[1],
+                    interface: false,
+                    huds: false,
+                    photo: (job.size[0], job.size[1]),
+                    cube: None,
+                    id: 0,
+                }),
+                None,
+            ));
+        }
+        Some(second)
     }
 
     /// The video memory refused the second view (`what`) at `size`: its
@@ -14934,11 +14961,11 @@ impl Backend {
         frame_is_slow(self.last_frame_ms)
     }
 
-    fn render_second_view(&mut self, packet: Option<FramePacket>) {
+    fn render_second_view(&mut self, packet: Option<FramePacket>) -> Option<Vec<crate::FilmFrame>> {
         let Some(mut packet) = packet else {
             if let Some(second) = &mut self.second {
                 second.idle += 1;
-                if second.idle >= crate::second_view::IDLE_FRAMES {
+                if second.idle >= crate::second_view::IDLE_FRAMES && !second.backend.film_reads.busy() {
                     self.drop_second_view();
                     // (closed or paused: the next picture tries the whole
                     // budget again, the memory may have been given back
@@ -14949,7 +14976,7 @@ impl Backend {
                     }
                 }
             }
-            return;
+            return None;
         };
         if self.second.is_none() {
             // (the first one compiles every pipeline on this thread: made
@@ -14960,11 +14987,9 @@ impl Backend {
                     "second camera: renderer not made yet, the last frame took {:.0} ms",
                     self.last_frame_ms
                 );
-                return;
+                return None;
             }
-            let Some(seed) = self.second_seed.as_ref() else {
-                return;
-            };
+            let seed = self.second_seed.as_ref()?;
             let mut init = (**seed).clone();
             init.surface = (*self.surface).clone();
             init.external = true;
@@ -14992,15 +15017,22 @@ impl Backend {
                     // (not tried again every frame: the window stays empty)
                     log::warn!("second camera: renderer could not be made: {e}");
                     self.second_seed = None;
-                    return;
+                    return None;
                 }
             }
         }
-        let Some(second) = self.second.as_mut() else {
-            return;
-        };
+        let second = self.second.as_mut()?;
         second.idle = 0;
         let size = [packet.surface.width, packet.surface.height];
+        // A recording frame uses the existing asynchronous offscreen-film
+        // target, without replacing the secondary UI texture or presenting.
+        if matches!(packet.capture, Some(Capture::Film(..))) {
+            if second.backend.probes.share_cubes(&self.probes) {
+                second.backend.remake_frame_groups();
+            }
+            let result = second.backend.render_view(packet);
+            return Some(result.films);
+        }
         let now = Instant::now();
         if second.target.as_ref().is_none_or(|t| t.size != size) {
             // (the interface drawn with the old picture is already submitted)
@@ -15017,18 +15049,14 @@ impl Backend {
                         log::warn!("second camera: picture {}x{} refused: {e}", size[0], size[1]);
                         second.target_backoff.failed_try(now);
                         self.second_view_refused("its picture", size);
-                        return;
+                        return None;
                     }
                 }
             }
         }
-        let Some(second) = self.second.as_mut() else {
-            return;
-        };
+        let second = self.second.as_mut()?;
         // (no picture to draw into: nothing drawn, nothing shown)
-        let Some(output) = second.target.as_ref().map(|t| t.texture.clone()) else {
-            return;
-        };
+        let output = second.target.as_ref().map(|t| t.texture.clone())?;
         packet.output = Some(output);
         // the window's reflection probes, captured by this renderer: the
         // second one's own stay empty, and without them the ambient light
@@ -15036,7 +15064,7 @@ impl Backend {
         if second.backend.probes.share_cubes(&self.probes) {
             second.backend.remake_frame_groups();
         }
-        let _ = second.backend.render_view(packet);
+        let result = second.backend.render_view(packet);
         // (a renderer waiting to be made again has tried nothing: its
         // refusal is not one more of this size)
         if second.backend.oom.targets && !second.backend.remake {
@@ -15044,6 +15072,7 @@ impl Backend {
         } else {
             self.second_budget.accepted();
         }
+        Some(result.films)
     }
 
     /// The second camera's renderer let go, with its picture.

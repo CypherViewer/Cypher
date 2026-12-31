@@ -14083,7 +14083,16 @@ impl App {
         );
         // what the second camera sees is listed too (its terrain, water and
         // blended faces: our avatar's hair seen from the front)
-        self.second_camera_frame(now, dt);
+        self.second_camera_frame(
+            now,
+            dt,
+            photo.is_none()
+                && !minimized
+                && !gfx.renderer.device_lost()
+                && !gfx.renderer.failed()
+                && !self.last_render.video_memory_full
+                && gfx.renderer.film_request.is_none(),
+        );
         cull.second = self.second_camera_planes();
         // debug: frozen culling view (move around to see what it drops)
         if self.settings.debug.freeze_culling {

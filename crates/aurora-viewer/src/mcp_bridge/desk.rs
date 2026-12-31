@@ -609,6 +609,22 @@ impl Desk {
             self.recordings.start_comparison(call, &mut self.objects, cx, now);
             return;
         }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::CAMERA_FRAMES {
+            if self.permissions.check(Class::Camera).is_err() {
+                return call.answer(Err(ToolError::new(ErrorCode::PermissionDenied, "camera permission is required")));
+            }
+            let result = self.recordings.camera_frames(&call.arguments, &mut self.objects, cx, now);
+            return call.answer(result);
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::CREATE
+            && call.arguments["config"].get("camera").is_some_and(|camera| !camera.is_null())
+            && self.permissions.check(Class::Camera).is_err()
+        {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "continuous camera recording requires Camera access set to Allow",
+            )));
+        }
         if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
             let result = self.recordings.call(&call.tool, &call.arguments, cx, now);
             return call.answer(result);
@@ -1165,6 +1181,24 @@ impl Desk {
     /// access settings intact. Committed server operations remain tracked.
     pub fn cancel_activity(&mut self) {
         self.end_activity(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation"));
+    }
+
+    pub fn recording_camera_enabled(&self) -> bool {
+        self.recordings.camera_enabled()
+    }
+
+    pub fn recording_camera_due(
+        &mut self,
+        world: &World,
+        now: Instant,
+        available: bool,
+    ) -> Option<super::recording::camera_track::Capture> {
+        let permit = self.permissions.check(Class::Camera).is_ok() && self.permissions.check(Class::Read).is_ok();
+        self.recordings.camera_due(&mut self.objects, world, now, permit, available)
+    }
+
+    pub fn recording_camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
+        self.recordings.camera_drawn(tag, pixels);
     }
 
     pub fn recording_controls_enabled(&self) -> bool {

@@ -1,0 +1,444 @@
+//! Bounded secondary-view camera tracks on the recording's monotonic clock.
+use super::*;
+use base64::Engine as _;
+use folderstorm_mcp_bridge::recording::{CameraConfig, CameraFrame, CameraMode, CameraPose};
+use glam::{Quat, Vec3};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const TAG_BIT: u64 = 1 << 62;
+static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
+const ENCODE_LIMIT: usize = 128 * 1024;
+const TIMEOUT_US: u64 = 5_000_000;
+
+pub struct Capture {
+    pub tag: u64,
+    pub pose: CameraPose,
+    pub size: [u32; 2],
+}
+
+type EncodedImage = Result<([u32; 2], String), &'static str>;
+
+struct PendingFrame {
+    tag: u64,
+    frame: CameraFrame,
+    encoding: Option<mpsc::Receiver<EncodedImage>>,
+}
+
+#[derive(Default)]
+pub(super) struct Track {
+    next_us: u64,
+    attempted: u64,
+    missed: u64,
+    queue_drops: u64,
+    busy_drops: u64,
+    fixed_region: Option<u64>,
+    frames: Vec<CameraFrame>,
+    pending: Option<PendingFrame>,
+}
+
+fn allowed(world: &World) -> bool {
+    !world.teleporting
+        && world.main_region.is_some()
+        && !world.rlva.second_camera_blocked()
+        && !world.rlva.has("showloc")
+        && !world.rlva.has("shownames")
+        && !world.rlva.has("shownametags")
+}
+
+fn target_access(objects: &mut Objects, world: &World, mode: &CameraMode, now: Instant) -> Result<(), ToolError> {
+    if !allowed(world) {
+        return Err(err(ErrorCode::PermissionDenied, "camera capture is restricted"));
+    }
+    if let CameraMode::Tracked { object_id, .. } = mode {
+        let track = folderstorm_mcp_bridge::recording::TrackConfig {
+            track_id: "camera".into(),
+            object_id: object_id.clone(),
+            fields: vec!["transform.position".into()],
+            faces: vec![],
+            cadence: Cadence::Hz { hz: 1 },
+        };
+        super::query::authorize(objects, world, &track, now)?;
+    }
+    Ok(())
+}
+
+fn resolve(world: &World, config: &CameraConfig) -> Option<CameraPose> {
+    let region = world.main_region?;
+    let (eye, focus, up, target, serial) = match &config.view {
+        CameraMode::Fixed { position, focus } => (Vec3::from_array(*position), Vec3::from_array(*focus), Vec3::Z, None, None),
+        CameraMode::Tracked {
+            object_id,
+            camera_offset,
+            focus_offset,
+            inherit_rotation,
+            horizon_lock,
+        } => {
+            let id = Uuid::parse_str(object_id).ok()?;
+            let idx = world.objects.index_of_uuid(&id)?;
+            let object = world.objects.get(idx)?;
+            if object.key.region != region {
+                return None;
+            }
+            let (position, rotation) = crate::build::replace::region_transform(world, idx)?;
+            if !rotation.is_normalized() {
+                return None;
+            }
+            let frame = if *inherit_rotation { rotation } else { Quat::IDENTITY };
+            let up = if *horizon_lock { Vec3::Z } else { frame * Vec3::Z };
+            (
+                position + frame * Vec3::from_array(*camera_offset),
+                position + frame * Vec3::from_array(*focus_offset),
+                up,
+                Some(id.to_string()),
+                Some(object.full_update_serial),
+            )
+        }
+    };
+    let forward = (focus - eye).try_normalize()?;
+    if !eye.is_finite()
+        || !focus.is_finite()
+        || eye.distance(world.agent.position) > 64.0
+        || focus.distance(world.agent.position) > 64.0
+        || forward.cross(up).length_squared() < 1e-4
+    {
+        return None;
+    }
+    Some(CameraPose {
+        region_handle: region,
+        position: eye.to_array(),
+        focus: focus.to_array(),
+        up: up.to_array(),
+        fov_degrees: config.fov_degrees,
+        target_object_id: target,
+        target_full_update_serial: serial,
+    })
+}
+
+impl Track {
+    fn commit(&mut self, frame: CameraFrame, writer: &Writer) {
+        if writer.enqueue(JournalEvent::Camera { frame: frame.clone() }) == Enqueue::Queued {
+            self.frames.push(frame);
+        } else {
+            self.queue_drops = self.queue_drops.saturating_add(1);
+        }
+    }
+
+    pub(super) fn cancel(&mut self, writer: &Writer, reason: &str) {
+        if let Some(mut pending) = self.pending.take() {
+            pending.frame.dropped_reason = Some(reason.into());
+            self.commit(pending.frame, writer);
+        }
+    }
+
+    fn is_due(&self, elapsed: u64) -> bool {
+        elapsed >= self.next_us && self.attempted < recording::MAX_CAMERA_FRAMES
+    }
+
+    fn begin(&mut self, config: &CameraConfig, writer: &Writer, elapsed: u64, pose: Result<CameraPose, &'static str>) -> Option<Capture> {
+        if elapsed < self.next_us || self.attempted >= recording::MAX_CAMERA_FRAMES {
+            return None;
+        }
+        let interval = 1_000_000 / u64::from(config.hz);
+        let missed = (elapsed - self.next_us) / interval;
+        self.missed = self.missed.saturating_add(missed);
+        let scheduled = self.next_us.saturating_add(missed * interval);
+        self.next_us = scheduled.saturating_add(interval);
+        self.attempted += 1;
+        if self.pending.is_some() {
+            self.busy_drops = self.busy_drops.saturating_add(1);
+            return None;
+        }
+        let mut frame = CameraFrame {
+            sequence: self.attempted,
+            scheduled_us: scheduled,
+            requested_us: elapsed,
+            readback_us: None,
+            completed_us: None,
+            pose: None,
+            size: None,
+            jpeg_base64: None,
+            dropped_reason: None,
+        };
+        match pose {
+            Ok(pose) => {
+                if matches!(&config.view, CameraMode::Fixed { .. }) {
+                    self.fixed_region = Some(pose.region_handle);
+                }
+                let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (TAG_BIT - 1));
+                frame.pose = Some(pose.clone());
+                self.pending = Some(PendingFrame {
+                    tag,
+                    frame,
+                    encoding: None,
+                });
+                Some(Capture {
+                    tag,
+                    pose,
+                    size: [config.width, config.height],
+                })
+            }
+            Err(reason) => {
+                frame.dropped_reason = Some(reason.into());
+                self.commit(frame, writer);
+                None
+            }
+        }
+    }
+
+    fn drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>, writer: &Writer, elapsed: u64) {
+        let Some(pending) = self
+            .pending
+            .as_mut()
+            .filter(|pending| pending.tag == tag && pending.encoding.is_none())
+        else {
+            return;
+        };
+        pending.frame.readback_us = Some(elapsed);
+        let Some((width, height, pixels)) = pixels else {
+            self.cancel(writer, "render_unavailable");
+            return;
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let worker = std::thread::Builder::new().name("cypher-camera-jpeg".into()).spawn(move || {
+            let result = (|| {
+                if width == 0 || height == 0 || width > recording::MAX_CAMERA_EDGE || height > recording::MAX_CAMERA_EDGE {
+                    return Err("image_size_outside_budget");
+                }
+                let image = image::RgbaImage::from_raw(width, height, pixels).ok_or("invalid_image_buffer")?;
+                let mut bytes = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75)
+                    .encode_image(&image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(image).to_rgb8()))
+                    .map_err(|_| "jpeg_encoding_failed")?;
+                if bytes.len() > ENCODE_LIMIT {
+                    return Err("encoded_image_budget");
+                }
+                Ok(([width, height], base64::engine::general_purpose::STANDARD.encode(bytes)))
+            })();
+            let _ = send.send(result);
+        });
+        if worker.is_ok() {
+            pending.encoding = Some(receive);
+        } else {
+            self.cancel(writer, "encoder_start_failed");
+        }
+    }
+
+    fn poll(&mut self, writer: &Writer, elapsed: u64, permit: bool) {
+        let Some(pending) = self.pending.as_mut() else {
+            return;
+        };
+        if !permit {
+            self.cancel(writer, "camera_permission_revoked");
+            return;
+        }
+        if elapsed.saturating_sub(pending.frame.requested_us) > TIMEOUT_US {
+            self.cancel(writer, "camera_timeout");
+            return;
+        }
+        let Some(receive) = &pending.encoding else {
+            return;
+        };
+        let answer = match receive.try_recv() {
+            Ok(answer) => answer,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("encoder_stopped"),
+        };
+        let Some(mut pending) = self.pending.take() else {
+            return;
+        };
+        pending.frame.completed_us = Some(elapsed);
+        match answer {
+            Ok((size, jpeg)) => {
+                pending.frame.size = Some(size);
+                pending.frame.jpeg_base64 = Some(jpeg);
+            }
+            Err(reason) => pending.frame.dropped_reason = Some(reason.into()),
+        }
+        self.commit(pending.frame, writer);
+    }
+
+    pub(super) fn status(&self) -> Value {
+        json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.frames.len(),
+            "images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"pending":self.pending.is_some()})
+    }
+}
+
+impl Recordings {
+    pub(crate) fn camera_enabled(&self) -> bool {
+        self.runs
+            .values()
+            .any(|run| run.timeline.phase == Phase::Running && run.timeline.config.camera.is_some())
+    }
+
+    pub(crate) fn camera_due(
+        &mut self,
+        objects: &mut Objects,
+        world: &World,
+        now: Instant,
+        permit: bool,
+        renderer_available: bool,
+    ) -> Option<Capture> {
+        let clock = self.clock.as_ref()?;
+        let elapsed = clock.elapsed(now);
+        for run in self.runs.values_mut() {
+            if let Some(config) = &run.timeline.config.camera
+                && run.camera.pending.is_some()
+            {
+                let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+                let access = permit && target_access(objects, world, &config.view, now).is_ok();
+                run.camera.poll(&run.writer, age, access);
+            }
+        }
+        let mut busy = self.runs.values().any(|run| run.camera.pending.is_some());
+        let mut capture = None;
+        for run in self.runs.values_mut().filter(|run| run.timeline.phase == Phase::Running) {
+            let Some(config) = &run.timeline.config.camera else {
+                continue;
+            };
+            if !permit {
+                continue;
+            }
+            let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
+            if !run.camera.is_due(age) {
+                continue;
+            }
+            let pose = if matches!(&config.view, CameraMode::Fixed { .. })
+                && run.camera.fixed_region.is_some()
+                && run.camera.fixed_region != world.main_region
+            {
+                Err("fixed_region_changed")
+            } else if !renderer_available || busy {
+                Err("renderer_or_encoder_busy")
+            } else if target_access(objects, world, &config.view, now).is_err() {
+                Err("target_unavailable_or_restricted")
+            } else {
+                resolve(world, config).ok_or("invalid_or_out_of_range_pose")
+            };
+            if let Some(job) = run.camera.begin(config, &run.writer, age, pose) {
+                busy = true;
+                capture = Some(job);
+            }
+        }
+        capture
+    }
+
+    pub(crate) fn camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
+        let Some(clock) = self.clock.as_ref() else {
+            return;
+        };
+        let elapsed = clock.elapsed(Instant::now());
+        if let Some(run) = self
+            .runs
+            .values_mut()
+            .find(|run| run.camera.pending.as_ref().is_some_and(|pending| pending.tag == tag))
+        {
+            run.camera.drawn(
+                tag,
+                pixels,
+                &run.writer,
+                elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed)),
+            );
+        }
+    }
+
+    pub(crate) fn camera_frames(&self, args: &Value, objects: &mut Objects, cx: &Ctx, now: Instant) -> Result<Value, ToolError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            viewer_session: String,
+            recording_id: String,
+            sequence: Option<u64>,
+            #[serde(default)]
+            after_sequence: u64,
+        }
+        let args: Args = decode(args)?;
+        session(cx, &args.viewer_session)?;
+        if args.sequence.is_some() && args.after_sequence != 0 {
+            return Err(invalid("choose a frame sequence or a page cursor"));
+        }
+        let run = self
+            .runs
+            .get(&args.recording_id)
+            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found"))?;
+        let config = run
+            .timeline
+            .config
+            .camera
+            .as_ref()
+            .ok_or_else(|| err(ErrorCode::NotFound, "camera track not found"))?;
+        let world = cx
+            .objects
+            .world
+            .ok_or_else(|| err(ErrorCode::NotReady, "viewer world unavailable"))?;
+        target_access(objects, world, &config.view, now)?;
+        let committed = run.writer.status().camera_frames_written as usize;
+        if let Some(sequence) = args.sequence {
+            let frame = run
+                .camera
+                .frames
+                .iter()
+                .take(committed)
+                .find(|frame| frame.sequence == sequence)
+                .ok_or_else(|| err(ErrorCode::NotFound, "committed camera frame not found"))?;
+            return Ok(json!({"recording_id":args.recording_id,"frame":frame}));
+        }
+        let mut matches = run
+            .camera
+            .frames
+            .iter()
+            .take(committed)
+            .filter(|frame| frame.sequence > args.after_sequence);
+        let mut frames = Vec::new();
+        for frame in matches.by_ref().take(16) {
+            let mut metadata = serde_json::to_value(frame).map_err(|_| err(ErrorCode::Internal, "camera frame metadata unavailable"))?;
+            metadata["has_image"] = json!(frame.jpeg_base64.is_some());
+            if let Some(object) = metadata.as_object_mut() {
+                object.remove("jpeg_base64");
+            }
+            frames.push(metadata);
+        }
+        let truncated = matches.next().is_some();
+        let next = truncated
+            .then(|| frames.last().and_then(|frame| frame["sequence"].as_u64()))
+            .flatten();
+        Ok(json!({"recording_id":args.recording_id,"frames":frames,"truncated":truncated,"next_after_sequence":next}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp_bridge::building_tests::plaza;
+
+    #[test]
+    fn tracked_camera_resolves_rotated_offsets_and_refuses_missing_target() {
+        let mut world = plaza();
+        let object_id = Uuid::from_u128(0xA0E0_0000_0000_0000_0000_0000_0000_0076);
+        let idx = world.objects.index_of_uuid(&object_id).expect("fixture prim");
+        let object = world.objects.get_mut(idx).expect("loaded prim");
+        object.position = Vec3::new(8.0, 8.0, 20.0);
+        object.rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        world.agent.position = Vec3::new(8.0, 8.0, 20.0);
+        let mut config = CameraConfig {
+            view: CameraMode::Tracked {
+                object_id: object_id.to_string(),
+                camera_offset: [-3.0, 0.0, 1.0],
+                focus_offset: [0.0, 1.0, 0.0],
+                inherit_rotation: true,
+                horizon_lock: true,
+            },
+            hz: 1,
+            width: 128,
+            height: 128,
+            fov_degrees: 45.0,
+        };
+        let pose = resolve(&world, &config).expect("resolved track");
+        assert!(Vec3::from_array(pose.position).abs_diff_eq(Vec3::new(8.0, 5.0, 21.0), 1e-4));
+        assert!(Vec3::from_array(pose.focus).abs_diff_eq(Vec3::new(7.0, 8.0, 20.0), 1e-4));
+        assert_eq!(pose.up, Vec3::Z.to_array());
+        if let CameraMode::Tracked { object_id, .. } = &mut config.view {
+            *object_id = Uuid::nil().to_string();
+        }
+        assert!(resolve(&world, &config).is_none());
+    }
+}

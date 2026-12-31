@@ -267,3 +267,32 @@ included. JSONL has a manifest line followed by samples; CSV uses one row per
 field and face. Request further pages with `next_after_sequence`. Archive JSON
 can be reopened locally without the original viewer session or grid connection.
 Camera frames and portable multi-track manifests are tracked under #59/#63.
+
+### Independent synchronized camera track
+
+Optionally add `camera` to a recording configuration. It requires continuous
+Camera access set to Allow and current Read access. Set `hz` (1 or 2), `width`
+and `height` (128 to 512 pixels), and `fov_degrees` (5 to 120). The `view` is
+one of:
+
+- `{"mode":"fixed","position":[x,y,z],"focus":[x,y,z]}` in the current region.
+- `{"mode":"tracked","object_id":"...","camera_offset":[x,y,z],"focus_offset":[x,y,z],"inherit_rotation":true,"horizon_lock":true}`.
+
+A tracked camera requires an authorized target included in the recording tracks.
+Offsets use the stored composed region transform when rotation inheritance is
+selected; otherwise they are region-aligned. The focus offset is independent of
+the camera offset. Horizon lock uses region Z, otherwise the tracked rotation
+sets up. The fixed camera stops capturing its original coordinates if the viewer
+crosses regions. Both eye and focus remain within 64 m of the avatar. RLVa camera
+or location restrictions prevent capture and retrieval.
+
+The existing secondary renderer supplies one independent color view at a time,
+without changing the primary camera or the native secondary-camera window. The
+viewer prioritizes that user window and other active capture work. At most one
+camera image is being rendered or encoded, with up to 120 scheduled images and
+bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are
+reported. The track records scheduled and requested elapsed times, resolved pose,
+readback and encoding completion times and target full-update serial. It does not
+claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
+metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth,
+object IDs pass or arbitrary images are captured.

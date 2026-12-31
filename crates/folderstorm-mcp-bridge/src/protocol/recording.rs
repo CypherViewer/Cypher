@@ -16,6 +16,7 @@ pub const DELETE: &str = "recording_delete";
 pub const QUERY: &str = "recording_query";
 pub const COMPARE: &str = "recording_compare";
 pub const EXPORT: &str = "recording_export";
+pub const CAMERA_FRAMES: &str = "recording_camera_frames";
 pub const MARK: &str = "recording_mark";
 pub const EVENTS: &str = "recording_events";
 pub const MAX_QUERY_SAMPLES: usize = 16;
@@ -54,6 +55,20 @@ fn cadence() -> Value {
         {"type":"object","properties":{"mode":{"const":"on_change"},"min_interval_ms":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","min_interval_ms"],"additionalProperties":false}
     ]})
 }
+fn camera_schema() -> Value {
+    let vector = json!({"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}});
+    json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
+        "view":{"oneOf":[
+            {"type":"object","additionalProperties":false,"required":["mode","position","focus"],"properties":{"mode":{"const":"fixed"},"position":vector,"focus":vector}},
+            {"type":"object","additionalProperties":false,"required":["mode","object_id","camera_offset","focus_offset","inherit_rotation","horizon_lock"],"properties":{"mode":{"const":"tracked"},"object_id":{"type":"string"},"camera_offset":vector,"focus_offset":vector,"inherit_rotation":{"type":"boolean"},"horizon_lock":{"type":"boolean"}}}
+        ]},"hz":{"type":"integer","minimum":1,"maximum":2},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120}
+    }})
+}
+
+fn camera_frames_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id"],"properties":{"viewer_session":session(),"recording_id":id(),"sequence":{"type":"integer","minimum":1},"after_sequence":{"type":"integer","minimum":0}}})
+}
+
 fn create_schema() -> Value {
     json!({"type":"object","properties":{
     "viewer_session":session(),"client_request_id":{"type":"string","minLength":1,"maxLength":128},
@@ -63,7 +78,7 @@ fn create_schema() -> Value {
             "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
             "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence()
         },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
-        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."}
+        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0},"capture_controls":{"type":"boolean","default":false,"description":"Opt in to local semantic movement and prepared-control observations; never raw keys or text."},"camera":camera_schema()
     },"required":["tracks","duration_ms"],"additionalProperties":false}
 },"required":["viewer_session","client_request_id","config"],"additionalProperties":false})
 }
@@ -146,6 +161,11 @@ fn events_schema() -> Value {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    spec(
+        CAMERA_FRAMES,
+        "List committed synchronized camera frame metadata, or retrieve one frame by sequence with its JPEG. Requires current Camera and Read access and target authorization.",
+        camera_frames_schema,
+    ),
     ToolSpec {
         wait: Duration::from_secs(30),
         ..spec(

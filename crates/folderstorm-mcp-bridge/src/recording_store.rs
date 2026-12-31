@@ -11,14 +11,14 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::recording::{Config, ControlEvent, Marker, Sample, VERSION};
+use crate::recording::{CameraFrame, Config, ControlEvent, Marker, Sample, VERSION};
 
 pub const QUEUE_CAPACITY: usize = 64;
 pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_EVENT_BYTES: usize = 256 * 1024;
 const BUDGET_ERROR: &str = "recording journal budget exceeded";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub schema_version: u32,
     pub recording_id: String,
@@ -36,6 +36,7 @@ pub enum JournalEvent {
     Sample { sample: Sample },
     Marker { marker: Marker },
     Control { event: ControlEvent },
+    Camera { frame: CameraFrame },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +58,8 @@ pub struct WriterStatus {
     pub markers_written: u64,
     #[serde(default)]
     pub control_events_written: u64,
+    #[serde(default)]
+    pub camera_frames_written: u64,
     pub samples_by_track: BTreeMap<String, u64>,
     pub bytes_written: u64,
     pub queue_depth: usize,
@@ -251,6 +254,7 @@ fn write_journal(
             JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
             JournalEvent::Marker { marker } => (None, marker.elapsed_us, None, false),
             JournalEvent::Control { event } => (None, event.elapsed_us, None, false),
+            JournalEvent::Camera { frame } => (None, frame.requested_us, None, false),
             JournalEvent::Sample { sample } => (
                 Some(sample.timing.sequence),
                 sample.timing.elapsed_us,
@@ -283,6 +287,7 @@ fn write_journal(
             state.peak_enqueue_to_index_us = state.peak_enqueue_to_index_us.max(latency);
             state.markers_written += u64::from(matches!(event, JournalEvent::Marker { .. }));
             state.control_events_written += u64::from(matches!(event, JournalEvent::Control { .. }));
+            state.camera_frames_written += u64::from(matches!(event, JournalEvent::Camera { .. }));
             state.samples_written += u64::from(sequence.is_some());
             if let Some(track) = entry.track_id {
                 *state.samples_by_track.entry(track).or_default() += 1;
@@ -304,7 +309,7 @@ fn write_journal(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredRecording {
     pub manifest: Manifest,
     pub terminal: Option<Terminal>,
@@ -559,6 +564,7 @@ mod tests {
                 duration_ms: 1000,
                 start_delay_ms: 0,
                 capture_controls: false,
+                camera: None,
             },
         }
     }

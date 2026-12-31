@@ -2338,3 +2338,76 @@ fn viewport_cancel_finalizes_recording_and_refuses_pending_window_without_losing
     }
     panic!("cancelled recording deletion did not complete");
 }
+
+#[test]
+fn recording_camera_tracks_finalize_bounded_jpeg_events_without_world_mutation() {
+    use base64::Engine as _;
+    use folderstorm_mcp_bridge::protocol::recording;
+    let now = Instant::now();
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let p = position(&world);
+    let create_args = json!({"viewer_session":session,"client_request_id":"camera-recording","config":{"duration_ms":2000,
+        "tracks":[{"track_id":"root","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":1}}],
+        "camera":{"view":{"mode":"fixed","position":(p+Vec3::new(3.0,0.0,1.0)).to_array(),"focus":p.to_array()},"hz":1,"width":128,"height":128,"fov_degrees":45.0}}});
+    let (create, answer) = call(recording::CREATE, create_args);
+    desk.take(create, &view, now);
+    let id = answered(&answer).expect("camera create")["recording_id"].clone();
+    let (start, answer) = call(recording::START, json!({"viewer_session":session,"recording_id":id}));
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    let agent_before = world.agent.position;
+    let job = desk.recording_camera_due(&world, now, true).expect("fixed camera due");
+    assert_eq!(job.pose.position, (p + Vec3::new(3.0, 0.0, 1.0)).to_array());
+    assert_eq!(job.pose.focus, p.to_array());
+    assert_eq!(job.size, [128, 128]);
+    desk.recording_camera_drawn(job.tag, Some((128, 128, vec![255; 128 * 128 * 4])));
+    let mut captured = false;
+    for _ in 0..300 {
+        let _ = desk.recording_camera_due(&world, now + Duration::from_millis(50), true);
+        let (status, answer) = call(recording::STATUS, json!({"viewer_session":session,"recording_id":id}));
+        desk.take(status, &view, now + Duration::from_millis(50));
+        if answered(&answer).expect("camera status")["storage"]["camera_frames_written"] == 1 {
+            captured = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(captured);
+    assert_eq!(world.agent.position, agent_before);
+    let (frames, answer) = call(
+        recording::CAMERA_FRAMES,
+        json!({"viewer_session":session,"recording_id":id,"sequence":1}),
+    );
+    desk.take(frames, &view, now + Duration::from_millis(100));
+    let captured = answered(&answer).expect("captured frame");
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(captured["frame"]["jpeg_base64"].as_str().expect("jpeg"))
+        .expect("valid base64");
+    let image = image::load_from_memory(&jpeg).expect("real JPEG");
+    assert_eq!((image.width(), image.height()), (128, 128));
+    assert_eq!(captured["frame"]["size"], json!([128, 128]));
+    assert_eq!(captured["frame"]["scheduled_us"], 0);
+    let (stop, answer) = call(recording::STOP, json!({"viewer_session":session,"recording_id":id}));
+    desk.take(stop, &view, now + Duration::from_millis(100));
+    assert_eq!(answered(&answer).expect("stop")["phase"], "stopped");
+    assert!(!desk.recording_camera_enabled());
+    let mut deleted = false;
+    for _ in 0..300 {
+        desk.tick_reads(&world, now + Duration::from_millis(100));
+        let (delete, answer) = call(recording::DELETE, json!({"viewer_session":session,"recording_id":id}));
+        desk.take(delete, &view, now + Duration::from_millis(100));
+        if answered(&answer).is_ok_and(|value| value["deleted"] == true) {
+            deleted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(deleted);
+    desk.close();
+}

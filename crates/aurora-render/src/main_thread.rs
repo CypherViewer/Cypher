@@ -2321,6 +2321,9 @@ impl Renderer {
         }
         self.rt_followed = self.rt_made;
         self.rt_gathered = rt_on;
+        if self.second_view.is_some_and(|job| job.capture_tag.is_some()) {
+            self.films_sent += 1;
+        }
         let index = self.frames;
         if crate::renderer::profile() {
             if self.recent_work.len() == 3 {
