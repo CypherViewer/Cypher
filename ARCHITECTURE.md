@@ -6444,3 +6444,5 @@ steering mode and restrictions. Always Run stays with the viewer session.
 local/remote launcher and Docker HTTPS gateway preview.
 
 MCP object script creation uses the owned-prim contents snapshot and native CreateTaskInventoryItem or RezScript path. The new script is stopped, SLua is gated on the region's Lua support, and the resulting item is identified by a matching new name, language and owner in a fresh listing. The existing script read, preview, compile, runtime and debug tools complete the workflow.
+
+The MCP property schema (folderstorm-mcp-bridge/src/object_properties.rs) defines typed stable paths, observations, coordinate frames, availability, freshness and serializable snapshots for inspection and future recording. The viewer's mcp_bridge/building/property_inspection.rs uses the existing owned-prim gate and Build read, supports bounded field-masked batches with fresh permission properties when requested, and keeps a bounded per-login history for deltas. See docs/MCP_PROPERTY_SCHEMA.md for the field and action matrix.

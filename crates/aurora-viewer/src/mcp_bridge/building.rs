@@ -26,6 +26,7 @@
 //! ids or salted hashes.
 
 mod linksets;
+mod property_inspection;
 
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};
@@ -646,6 +647,7 @@ struct RezWait {
 pub struct Building {
     revisions: VecDeque<Revision>,
     gets: Vec<GetWait>,
+    inspection: property_inspection::Inspection,
     sent: Vec<SentWait>,
     rezzes: Vec<RezWait>,
     /// The assistant's edits sent per object.
@@ -1801,6 +1803,7 @@ impl Building {
             world: Some(world),
             props: &[],
         };
+        self.tick_inspection(objects, world, &scene, now);
         for wait in std::mem::take(&mut self.gets) {
             match objects.prim_or_ask(&scene, world, wait.object) {
                 Err(e) => wait.call.answer(Err(e)),
@@ -1896,6 +1899,7 @@ impl Building {
 
     /// Every read waiting is refused (a login change, access off).
     pub fn refuse_all(&mut self, refusal: &ToolError) {
+        self.refuse_inspections(refusal);
         for wait in std::mem::take(&mut self.gets) {
             wait.call.answer(Err(refusal.clone()));
         }

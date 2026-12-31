@@ -28,6 +28,7 @@ $pages = @(
     @{ Section = $null; Page = 'Home'; Title = 'Home'; Source = 'README.md' }
     @{ Section = 'Getting started'; Page = 'Quick-start'; Title = 'Cypher quick-start'; Source = 'docs/QUICKSTART.md' }
     @{ Section = 'Getting started'; Page = 'MCP-help'; Title = 'MCP help'; Source = 'docs/MCP.md' }
+    @{ Section = 'Technical'; Page = 'MCP-property-schema'; Title = 'MCP object property contract'; Source = 'docs/MCP_PROPERTY_SCHEMA.md' }
     @{ Section = 'Getting started'; Page = 'Tailslide'; Title = 'Offline LSL compilation'; Source = 'docs/TAILSLIDE.md' }
     @{ Section = 'For testers'; Page = 'Reporting-bugs'; Title = 'Reporting bugs'; Source = 'docs/BUG_REPORTING.md' }
     @{ Section = 'For testers'; Page = 'Installing-on-Linux'; Title = 'Installing on Linux'; Source = 'docs/LINUX.md' }

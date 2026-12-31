@@ -18,7 +18,8 @@ use aurora_net::build::{BuildCmd, ObjectProps};
 use aurora_net::inventory::{InvFolder, InvItem};
 use aurora_net::{NetEvent, ParcelInfo};
 use folderstorm_mcp_bridge::protocol::building::{
-    MATERIAL, NEXT_OWNER_SET, OBJECT_GET, OBJECT_NEXT_OWNER, PERMISSIONS_GET, REZ_INVENTORY, REZ_PRIMITIVE, SURFACE, TRANSFORM,
+    MATERIAL, NEXT_OWNER_SET, OBJECT_GET, OBJECT_INSPECT, OBJECT_NEXT_OWNER, PERMISSIONS_GET, PROPERTY_CATALOGUE, REZ_INVENTORY,
+    REZ_PRIMITIVE, SURFACE, TRANSFORM,
 };
 use folderstorm_mcp_bridge::protocol::objects::{REZ_IDENTIFY, STATUS};
 use folderstorm_mcp_bridge::server::Pending;
@@ -1509,4 +1510,116 @@ fn delegated_group_link_requires_matching_confirmed_group_principals() {
             assert!(run(&mut desk, &world, now).is_none());
         }
     }
+}
+
+#[test]
+fn object_property_catalogue_and_selective_snapshots_preserve_unknowns_and_deltas() {
+    use folderstorm_mcp_bridge::object_properties::{Snapshot, VERSION};
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let (catalogue, answer) = call(PROPERTY_CATALOGUE, json!({}));
+    desk.take(catalogue, &ctx(&world), now);
+    let catalogue = answered(&answer).expect("catalogue");
+    assert_eq!(catalogue["schema_version"], VERSION);
+    assert!(
+        catalogue["fields"]
+            .as_array()
+            .expect("paths")
+            .iter()
+            .any(|v| v["path"] == "transform.position")
+    );
+
+    let paths = json!(["transform.position", "physics.mass", "face.color", "future.field"]);
+    let (c, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box(),"faces":[0]}],"fields":paths}),
+    );
+    desk.take(c, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let first = answered(&answer).expect("first snapshot");
+    let snapshot: Snapshot = serde_json::from_value(first["targets"][0]["snapshot"].clone()).expect("typed snapshot");
+    assert_eq!(
+        snapshot.fields["transform.position"].value,
+        Some(json!(position(&world).to_array()))
+    );
+    assert!(snapshot.fields["physics.mass"].value.is_none());
+    assert!(snapshot.fields["future.field"].value.is_none());
+    assert!(snapshot.faces[&0].contains_key("face.color"));
+    // Recorder fixture can preserve the inspector's typed values exactly.
+    let round_trip: Snapshot = serde_json::from_value(serde_json::to_value(&snapshot).expect("serialized")).expect("restored");
+    assert_eq!(round_trip, snapshot);
+    object_mut(&mut world).position.x += 0.25;
+    let (c, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box(),"faces":[0],"since_revision":snapshot.revision}],"fields":paths}),
+    );
+    desk.take(c, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let second = answered(&answer).expect("delta");
+    assert_eq!(second["targets"][0]["delta_status"], "available");
+    assert_eq!(second["targets"][0]["changes"], json!([{"path":"transform.position"}]));
+}
+
+#[test]
+fn inspection_never_returns_protected_fields_for_other_owners() {
+    let world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let (c, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":the_box()}],"fields":["object.name","transform.position"]}),
+    );
+    desk.take(c, &ctx(&world), now);
+    serve(&mut desk, &world, STRANGER, now);
+    let result = answered(&answer).expect("denied target result");
+    assert_eq!(result["targets"][0]["availability"], "permission_denied");
+    assert!(result["targets"][0].get("snapshot").is_none());
+}
+
+#[test]
+fn inspection_and_recording_fixture_agree_on_linkset_frames_and_units() {
+    use folderstorm_mcp_bridge::object_properties::{Frame, Snapshot};
+    use folderstorm_mcp_bridge::protocol::building::LINK;
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 2);
+    let args = link_request(&mut desk, &world, &ids, "inspection-link", now);
+    let (change, linked) = call(LINK, args);
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for ev in sim.reply(&world, &command) {
+        let _ = world.apply(ev);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&linked).expect("link")["done"], true);
+
+    let fields = json!(["object.parent_id", "object.root_id", "transform.position", "transform.scale"]);
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":ids[0]}, {"object_id":ids[1]}], "fields":fields}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    let reply = answered(&answer).expect("batch snapshot");
+    let root: Snapshot = serde_json::from_value(reply["targets"][0]["snapshot"].clone()).expect("root");
+    let child: Snapshot = serde_json::from_value(reply["targets"][1]["snapshot"].clone()).expect("child");
+    assert_eq!(root.fields["transform.position"].frame, Some(Frame::Region));
+    assert_eq!(child.fields["transform.position"].frame, Some(Frame::Parent));
+    assert_eq!(child.fields["object.parent_id"].value, Some(json!(ids[0])));
+    assert_eq!(root.sampled_at_unix_ms, child.sampled_at_unix_ms);
+    for sample in [&root, &child] {
+        assert_eq!(sample.fields["transform.scale"].units.as_deref(), Some("m"));
+        let recorded: Snapshot = serde_json::from_value(serde_json::to_value(sample).expect("capture")).expect("replay");
+        assert_eq!(&recorded, sample);
+    }
+    let (inspect, answer) = call(
+        OBJECT_INSPECT,
+        json!({"targets":[{"object_id":ids[0], "since_revision":"expired"}], "fields":fields}),
+    );
+    desk.take(inspect, &ctx(&world), now);
+    serve(&mut desk, &world, DEMO_AGENT, now);
+    assert_eq!(answered(&answer).expect("stale response")["targets"][0]["delta_status"], "stale");
 }

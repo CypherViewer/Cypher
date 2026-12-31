@@ -1,0 +1,59 @@
+# MCP object property contract
+
+This is the shared wire contract for object inspection, edits, future local recordings and replay (#46, #47, #48). Version 1 covers the existing safe Build observations and names the first unavailable physics fields. The catalogue is maintained in `folderstorm-mcp-bridge/src/object_properties.rs`.
+
+## Discovery and selective inspection
+
+`build_property_catalogue({})` returns schema version 1 and the supported field paths, their value kinds, units, sources, face scope, documented edit ranges, wire quantization steps where known, enum values, limitations and existing edit command (if any). The discovery call does not inspect objects.
+
+```json
+{
+  "schema_version": 1,
+  "targets": [
+    {
+      "object_id": "00000000-0000-0000-0000-000000000001",
+      "faces": [0, 1]
+    }
+  ],
+  "fields": ["transform.position", "transform.rotation", "transform.scale", "face.color", "physics.mass"],
+  "refresh": true
+}
+```
+
+Call `build_object_inspect` with this shape, substituting a real permitted object UUID. A batch is limited to 16 distinct objects, 64 paths and 64 explicitly selected faces per prim. Omit face selection to sample the loaded faces; unknown faces and unavailable texture entries do not produce fabricated values. An unsupported field carries an explicit availability state. Values for a denied target are not returned.
+
+`refresh: true` asks the simulator for object properties, with a 20-second bounded wait. Transform and texture-entry values remain viewer-cached. A read does not change the Build selection. Each returned snapshot has a revision compatible with the existing guarded edit path; a fresh permissions read is required where existing edit tools demand it. When the same object, field mask and face selection is read again, supply its earlier `since_revision` in the target. Changes compare field values, availability, source and frame; timestamps alone do not count. A missing, expired, incompatible or different-region revision returns a full current snapshot and a stale delta status. History is bounded per login and cleared when access ends.
+
+## Semantics
+
+- Object and root UUIDs identify prims. The parent UUID is resolved from the actual parent region and local key; a nil UUID means a world root and an unknown value means unresolved parent. Face indices are zero-based and local to the prim. Loaded member lists are not proof of complete server topology.
+- Position and orientation refer to region space for world roots and parent space for attached or linked children. Rotation is a unit quaternion ordered `[x,y,z,w]`. Scale is the prim-local scale in metres, not a bounding box or the collision dimensions. UV rotation is radians, repeats and offsets use S,T, RGBA is 0–1.
+- `sampled_at_unix_ms` is the local observation clock shared by the batch. It is not the time of an underlying simulator update. Version 1 does not claim packet arrival timestamps, server solver data or rendered transforms. Wire quantization is catalogue metadata for received texture entries; it does not guarantee precision of local preview values. Cached viewer state may include a local preview; explicitly refreshed properties are received from the server.
+- Availability is separate from value. Unknown, unsupported, pending, stale and permission-denied observations cannot become numeric zero. Source and freshness distinguish cached viewer state, server properties and derived values. Predicted, rendered and script-reported sources are reserved for subsequent implementations with explicit provenance.
+- Object inspection currently reuses the owned and modifiable prim gate, creator permission checks and texture classification of the existing Build read. Effective delegated/group authority is tracked in #49. No protected texture, mesh or material UUID is emitted. New captures and exports must reuse the same filtered representation.
+- Serialized snapshots preserve unknown field paths and additional metadata, including older schema versions. An unsupported version requested for a current live read is refused and clients should discover the current catalogue.
+
+## Native Build control-to-MCP matrix
+
+This initial matrix is based on the native Build modules and existing MCP actions. Later #46 tasks extend it with specific tested fields and commands.
+
+| Native control / source | Existing MCP parity | Version 1 observation / outstanding issue |
+|---|---|---|
+| General: name, description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_get`, `build_object_edit` name/description | `object.name`, `object.description`; refreshed properties when requested |
+| General: owner/group, deed, sale, click action, search, permission masks | Read and set next owner only; inventory permissions tools | Base/owner/next owner CMT and move/copy flags; delegated/group and rights matrix #49; sale/click/search/group edits remain #51 |
+| Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported, physical manipulation #54 |
+| Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases | Root, parent and loaded member UUIDs; complete linkset inspection #50 |
+| Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
+| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; no complete editing or inspection of native parameters | #50 inspection, #51 edit parity |
+| Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
+| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | No current MCP per-link physics read/edit | Mass, shape and density explicitly unsupported until sourced; #52. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
+| Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
+| Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Texture selection via eligible inventory item; `build_object_material` applies a full-rights material and clears overrides | Safe texture classification and PBR presence only; #53 full face/material/override inspection and edit parity |
+| Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools | Contents are a separate snapshot with independent rights; #50 integrates selectors; no protected asset IDs |
+| Native edit history/clipboard, align, grid snapping, transform handles, batch edits (`build/edits.rs`, `build/ui/tools.rs`) | Individual guarded operations and verified link changes | #55 plans, reversible batches, verification/restore; UI-only commands evaluated in #51 |
+| Particles and other specialist editors | No full generic property editing | Field-level implementations scoped by #51 and Web #28/#31 |
+| Physics solver forces, contacts, server-only collision response | No observed server data | Unsupported. #47 records available viewer observations and explicit probes without promising server internals |
+
+## Tests
+
+The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Future recorder and native Build adapters must use this contract and extend the parity matrix along with the field definitions.
