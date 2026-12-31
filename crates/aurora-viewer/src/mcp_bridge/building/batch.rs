@@ -228,6 +228,32 @@ impl Batches {
         Ok(answer)
     }
 
+    /// Scenario setup obtains revisions from precisely the selected current native prims.
+    pub(crate) fn scenario_preview(
+        &mut self,
+        building: &mut Building,
+        objects: &Objects,
+        cx: &Ctx,
+        patches: &[folderstorm_mcp_bridge::scenario::BuildPatch],
+        now: Instant,
+    ) -> Result<Value, ToolError> {
+        let world = world(cx)?;
+        let mut steps = Vec::with_capacity(patches.len());
+        for patch in patches {
+            let target = target(objects, cx, &patch.arguments)?;
+            let mut arguments = patch.arguments.clone();
+            arguments["revision"] = building.read(objects, &cx.objects, world, &target, now, false)?["revision"].clone();
+            if patch.tool == PHYSICS && arguments.get("params").is_some() {
+                let (tag, _) = objects
+                    .physics_baseline(&target, now)
+                    .ok_or_else(|| err(ErrorCode::NotReady, "refresh complete physics before scenario setup"))?;
+                arguments["physics_revision"] = json!(format!("phys-{tag}"));
+            }
+            steps.push(json!({"tool":patch.tool,"arguments":arguments}));
+        }
+        self.preview(building, objects, cx, &json!({"steps":steps}), now)
+    }
+
     pub(crate) fn preview(
         &mut self,
         building: &Building,

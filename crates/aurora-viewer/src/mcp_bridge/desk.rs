@@ -619,7 +619,17 @@ impl Desk {
                 && !self.nav.automation_in_progress()
                 && !self.build_batches.busy()
                 && !self.recordings.automation_in_progress();
-            let result = self.scenario.call(&call.arguments, cx, &self.objects, now, may_control, idle);
+            let result = self.scenario.call(
+                &call.arguments,
+                cx,
+                &self.objects,
+                now,
+                super::scenario::Admission {
+                    may_control,
+                    may_build: self.permissions.check(Class::Build).is_ok(),
+                    idle,
+                },
+            );
             if result.is_ok() && call.arguments["action"] == "cancel" {
                 self.held_input.clear();
             }
@@ -1848,9 +1858,22 @@ impl Desk {
     pub(crate) fn tick_scenario(&mut self, cx: &Ctx, now: Instant) {
         let may_control = decision(&self.permissions, nav_tools::CONTROL) == Decision::Run
             && self.permissions.check(Class::Read).is_ok()
-            && (!self.scenario.camera_required() || self.permissions.check(Class::Camera).is_ok());
-        self.scenario
-            .tick(&mut self.recordings, &mut self.held_input, &self.objects, cx, now, may_control);
+            && (!self.scenario.camera_required() || self.permissions.check(Class::Camera).is_ok())
+            && (!self.scenario.build_required() || self.permissions.check(Class::Build).is_ok());
+        let may_build = self.permissions.check(Class::Build).is_ok() && self.permissions.check(Class::Read).is_ok();
+        self.scenario.tick(
+            super::scenario::Services {
+                recordings: &mut self.recordings,
+                lease: &mut self.held_input,
+                objects: &self.objects,
+                building: &mut self.building,
+                batches: &mut self.build_batches,
+                may_control,
+                may_build,
+            },
+            cx,
+            now,
+        );
     }
 
     pub(crate) fn tick_build_batch(&mut self, cx: &Ctx, now: Instant) {

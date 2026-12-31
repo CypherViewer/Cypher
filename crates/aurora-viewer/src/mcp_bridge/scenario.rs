@@ -1,5 +1,6 @@
 //! Frame-owned experiment runner. All movement goes through the native held-input lease.
 use super::{
+    building::{Building, batch::Batches},
     held_input, navigation,
     objects::Objects,
     recording::Recordings,
@@ -43,10 +44,35 @@ struct Run {
     peak_speed: Option<f64>,
     recording_id: Option<String>,
     reports: Vec<Value>,
+    setup_batch: Option<String>,
+    setup_complete: bool,
+    cleanup: Option<Cleanup>,
     step_reports: Vec<Value>,
     error: Option<&'static str>,
     stop_requested: bool,
     completed: bool,
+}
+
+struct Cleanup {
+    source: String,
+    restore: Option<String>,
+    report_index: usize,
+}
+
+pub struct Admission {
+    pub may_control: bool,
+    pub may_build: bool,
+    pub idle: bool,
+}
+
+pub struct Services<'a> {
+    pub recordings: &'a mut Recordings,
+    pub lease: &'a mut held_input::Lease,
+    pub objects: &'a Objects,
+    pub building: &'a mut Building,
+    pub batches: &'a mut Batches,
+    pub may_control: bool,
+    pub may_build: bool,
 }
 
 fn invalid(message: impl Into<String>) -> ToolError {
@@ -93,10 +119,10 @@ fn target_pose(objects: &Objects, cx: &Ctx, plan: &Plan, id: Uuid) -> Result<Pos
 
 impl Run {
     fn active(&self) -> bool {
-        !self.completed
+        !self.completed || self.cleanup.is_some()
     }
     fn status(&self) -> Value {
-        json!({"scenario_id":self.id,"viewer_version":aurora_version::version(),"fixture_id":self.plan.fixture_id,"mode":self.plan.mode,"phase":if self.completed {if self.error.is_some(){"partial"}else{"complete"}}else if self.recording_id.is_none(){"settling"}else{"running"},"trial_index":self.trial,"repetition":self.repetition,"step":self.step,"recording_id":self.recording_id,"error":self.error,"reports":self.reports,"configuration":self.plan,"controls_released":self.completed})
+        json!({"scenario_id":self.id,"viewer_version":aurora_version::version(),"fixture_id":self.plan.fixture_id,"mode":self.plan.mode,"phase":if self.cleanup.is_some(){"restoring"}else if self.completed {if self.error.is_some(){"partial"}else{"complete"}}else if self.recording_id.is_none(){"settling"}else{"running"},"trial_index":self.trial,"repetition":self.repetition,"step":self.step,"recording_id":self.recording_id,"error":self.error,"reports":self.reports,"configuration":self.plan,"controls_released":self.completed})
     }
     fn metric(&self, metric: Metric) -> Option<f64> {
         let pose = self.last.as_ref()?;
@@ -139,7 +165,15 @@ impl Run {
         } else {
             Outcome::Pass
         };
-        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":"no_build_changes_applied"}}));
+        self.reports.push(json!({"trial_id":trial.id,"repetition":self.repetition,"recording_id":id,"recording_stop":storage,"assertions":assertions,"outcome":outcome,"error":self.error,"elapsed_ms":self.trial_since.map(|start|now.saturating_duration_since(start).as_millis() as u64),"steps":std::mem::take(&mut self.step_reports),"residual_position":self.last.as_ref().map(|p|p.position.to_array()),"cleanup":{"controls_released":true,"world_restore":if self.setup_batch.is_some(){"pending"}else{"no_build_changes_applied"}}}));
+        if let Some(source) = self.setup_batch.take() {
+            self.cleanup = Some(Cleanup {
+                source,
+                restore: None,
+                report_index: self.reports.len() - 1,
+            });
+        }
+        self.setup_complete = false;
         self.initial = None;
         self.last = None;
         self.peak_speed = None;
@@ -165,6 +199,11 @@ impl Runner {
     pub fn active(&self) -> bool {
         self.run.as_ref().is_some_and(Run::active)
     }
+    pub fn build_required(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.plan.trials.iter().any(|trial| !trial.setup.is_empty()))
+    }
     pub fn camera_required(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.plan.capture.camera.is_some())
     }
@@ -174,15 +213,12 @@ impl Runner {
             lease.clear();
         }
     }
-    pub fn call(
-        &mut self,
-        args: &Value,
-        cx: &Ctx,
-        objects: &Objects,
-        now: Instant,
-        may_control: bool,
-        idle: bool,
-    ) -> Result<Value, ToolError> {
+    pub fn call(&mut self, args: &Value, cx: &Ctx, objects: &Objects, now: Instant, admission: Admission) -> Result<Value, ToolError> {
+        let Admission {
+            may_control,
+            may_build,
+            idle,
+        } = admission;
         let session = check_session(cx, args)?;
         let action = args["action"].as_str().ok_or_else(|| invalid("action required"))?;
         if matches!(action, "validate" | "dry_run" | "start") {
@@ -211,10 +247,16 @@ impl Runner {
                 }
             };
             let pose = target_pose(objects, cx, &plan, target);
-            let ready = mode_matches && isolated && pose.is_ok() && may_control && idle && !self.active();
+            let ready = mode_matches
+                && isolated
+                && pose.is_ok()
+                && may_control
+                && (may_build || plan.trials.iter().all(|trial| trial.setup.is_empty()))
+                && idle
+                && !self.active();
             if action == "dry_run" {
                 return Ok(
-                    json!({"ready":ready,"mode_matches":mode_matches,"isolated":isolated,"target_error":pose.err(),"control_allowed":may_control,"idle":idle,"plan":plan}),
+                    json!({"ready":ready,"mode_matches":mode_matches,"isolated":isolated,"target_error":pose.err(),"control_allowed":may_control,"build_allowed":may_build,"idle":idle,"plan":plan}),
                 );
             }
             if !ready {
@@ -242,6 +284,9 @@ impl Runner {
                 peak_speed: None,
                 recording_id: None,
                 reports: Vec::new(),
+                setup_batch: None,
+                setup_complete: false,
+                cleanup: None,
                 step_reports: Vec::new(),
                 error: None,
                 stop_requested: false,
@@ -270,33 +315,151 @@ impl Runner {
         }
         Ok(self.run.as_ref().map_or_else(|| json!({"phase":"idle"}), Run::status))
     }
-    pub fn tick(
-        &mut self,
-        recordings: &mut Recordings,
-        lease: &mut held_input::Lease,
-        objects: &Objects,
-        cx: &Ctx,
-        now: Instant,
-        may_control: bool,
-    ) {
+    pub fn tick(&mut self, services: Services<'_>, cx: &Ctx, now: Instant) {
+        let Services {
+            recordings,
+            lease,
+            objects,
+            building,
+            batches,
+            may_control,
+            may_build,
+        } = services;
         let Some(run) = self.run.as_mut().filter(|r| r.active()) else {
             return;
         };
+        if let Some(cleanup) = &mut run.cleanup {
+            let may_build = may_build
+                && cx.viewer_session.as_deref() == Some(run.session.as_str())
+                && cx.objects.world.is_some_and(|world| {
+                    world.main_region == Some(run.plan.expected_region) && !world.teleporting && !world.rlva.has("showloc")
+                });
+            if !may_build {
+                if let Some(restore) = &cleanup.restore {
+                    let _ = batches.cancel(restore);
+                }
+            }
+            let source = batches.status(&cleanup.source);
+            let result = match source {
+                Ok(status) if status["phase"] == "running" => return,
+                Ok(status) if !may_build => json!({"state":"permission_revoked","setup":status}),
+                Ok(status) => {
+                    if let Some(restore) = &cleanup.restore {
+                        match batches.status(restore) {
+                            Ok(result) if result["phase"] == "running" => return,
+                            Ok(result) => {
+                                json!({"state":if result["phase"]=="completed"{"restored"}else{"restore_partial"},"setup":status,"restore":result})
+                            }
+                            Err(error) => json!({"state":"restore_missing","setup":status,"error":error}),
+                        }
+                    } else if !status["steps"]
+                        .as_array()
+                        .is_some_and(|steps| steps.iter().any(|step| step["status"] == "observed"))
+                    {
+                        json!({"state":"no_confirmed_changes","setup":status})
+                    } else {
+                        match batches.restore(building, objects, cx, &json!({"plan_id":cleanup.source}), now) {
+                            Ok(preview) => {
+                                if let Some(id) = preview["plan_id"].as_str() {
+                                    if batches.start(id, now).is_ok() {
+                                        cleanup.restore = Some(id.into());
+                                        return;
+                                    }
+                                }
+                                json!({"state":"restore_start_failed","setup":status})
+                            }
+                            Err(error) => json!({"state":"restore_conflict_or_refused","setup":status,"error":error}),
+                        }
+                    }
+                }
+                Err(error) => json!({"state":"setup_evidence_missing","error":error}),
+            };
+            let report = &mut run.reports[cleanup.report_index];
+            let restored = result["state"] == "restored"
+                || (result["state"] == "no_confirmed_changes"
+                    && !result["setup"]["steps"]
+                        .as_array()
+                        .is_some_and(|steps| steps.iter().any(|step| step["status"] == "unconfirmed")));
+            report["cleanup"] = json!({"controls_released":true,"world_restore":result});
+            if !restored {
+                report["outcome"] = json!(Outcome::Inconclusive);
+                run.error = Some("restore_incomplete");
+                run.completed = true;
+            }
+            run.cleanup = None;
+            if run.stop_requested {
+                run.completed = true;
+            }
+            run.waiting_since = now;
+            return;
+        }
         if !may_control || cx.viewer_session.as_deref() != Some(run.session.as_str()) {
             run.fail("permission_or_session_changed");
         }
         if run.stop_requested {
+            if let Some(id) = &run.setup_batch {
+                let _ = batches.cancel(id);
+            }
             run.finish_trial(recordings, lease, cx, now);
             return;
         }
         let pose = match target_pose(objects, cx, &run.plan, run.target) {
             Ok(pose) => pose,
             Err(reason) => {
+                if let Some(id) = &run.setup_batch {
+                    let _ = batches.cancel(id);
+                }
                 run.fail(reason);
                 run.finish_trial(recordings, lease, cx, now);
                 return;
             }
         };
+        if !may_build && run.setup_batch.is_some() {
+            if let Some(id) = &run.setup_batch {
+                let _ = batches.cancel(id);
+            }
+            run.fail("build_permission_revoked");
+            run.finish_trial(recordings, lease, cx, now);
+            return;
+        }
+        if !run.setup_complete {
+            let patches = &run.plan.trials[run.trial].setup;
+            if patches.is_empty() {
+                run.setup_complete = true;
+            } else if !may_build {
+                run.fail("build_permission_revoked");
+                run.finish_trial(recordings, lease, cx, now);
+                return;
+            } else if let Some(id) = &run.setup_batch {
+                match batches.status(id) {
+                    Ok(status) if status["phase"] == "running" => return,
+                    Ok(status) if status["phase"] == "completed" => {
+                        run.setup_complete = true;
+                        run.waiting_since = now;
+                    }
+                    _ => {
+                        run.fail("scenario_setup_partial");
+                        run.finish_trial(recordings, lease, cx, now);
+                        return;
+                    }
+                }
+            } else {
+                match batches.scenario_preview(building, objects, cx, patches, now) {
+                    Ok(preview) => {
+                        if let Some(id) = preview["plan_id"].as_str() {
+                            if batches.start(id, now).is_ok() {
+                                run.setup_batch = Some(id.into());
+                                return;
+                            }
+                        }
+                        run.fail("scenario_setup_start_failed");
+                    }
+                    Err(_) => run.fail("scenario_setup_preview_refused"),
+                }
+                run.finish_trial(recordings, lease, cx, now);
+                return;
+            }
+        }
         let initial = &run.plan.initial;
         if run.recording_id.is_none() {
             let settled = pose.position.distance(Vec3::from_array(initial.position)) <= initial.position_tolerance_m

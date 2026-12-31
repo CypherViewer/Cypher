@@ -47,6 +47,15 @@ pub struct Trial {
     pub repetitions: u32,
     pub steps: Vec<Step>,
     pub assertions: Vec<Assertion>,
+    #[serde(default)]
+    pub setup: Vec<BuildPatch>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildPatch {
+    pub tool: String,
+    pub arguments: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -160,6 +169,30 @@ impl Plan {
                 || trial.assertions.len() > 16
             {
                 return Err("invalid trial id, repetition, step or assertion count");
+            }
+            if trial.setup.len() > 8
+                || trial.setup.iter().any(|patch| {
+                    !matches!(
+                        patch.tool.as_str(),
+                        "build_object_transform" | "build_object_surface" | "build_object_physics"
+                    ) || patch.arguments.as_object().is_none_or(|args| {
+                        args.is_empty()
+                            || args.contains_key("revision")
+                            || args.contains_key("physics_revision")
+                            || args.contains_key("client_request_id")
+                            || args.contains_key("texture_item")
+                            || args.contains_key("material_code")
+                    })
+                })
+            {
+                return Err("invalid reversible trial setup patch");
+            }
+            if trial.setup.iter().any(|patch| {
+                patch.arguments["object_id"]
+                    .as_str()
+                    .is_none_or(|id| id != self.target && !self.capture.tracks.iter().any(|track| track.object_id == id))
+            }) {
+                return Err("setup targets must be explicitly listed in the scenario or capture");
             }
             let mut duration = 0u64;
             for step in &trial.steps {

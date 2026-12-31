@@ -296,3 +296,23 @@ readback and encoding completion times and target full-update serial. It does no
 claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
 metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth,
 object IDs pass or arbitrary images are captured.
+
+
+### Repeatable scenario trials
+
+`recording_scenario` accepts `validate`, `dry_run`, `start`, `status`, `cancel`,
+and `report` for a version 1 plan in the exact isolated viewer session. A plan
+names a fixture, demo or explicitly isolated live mode, root target, region,
+initial position/rotation and their tolerances, speed/settle/timeout bounds,
+seat identity, recording capture configuration, and up to four total trials
+including repetitions. Each trial may contain reversible native Build `setup`
+patches on explicitly named recorded targets, timed held controls, bounded
+waits, observable threshold waits, markers and numeric metric assertions.
+Set Build, Read, Navigation and optionally Camera permissions to Allow as used.
+Setup resolves fresh revisions, uses the guarded batch pipeline and verifies
+initial pose after setup. On trial end or cancellation, held controls release
+and only confirmed setup changes are eligible for conflict-aware restoration.
+A conflict leaves the observed newer state and an inconclusive partial report.
+Reports include trial evidence IDs, achieved step timings, configuration,
+observed metrics, assertion outcomes and cleanup details. The raw captures
+remain available through the normal recording tools.

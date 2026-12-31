@@ -2968,3 +2968,88 @@ fn scenario_repeats_matched_passive_trials_and_releases_controls_on_cancel() {
     assert_eq!(report["controls_released"], true);
     desk.close();
 }
+
+#[test]
+fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
+    use folderstorm_mcp_bridge::protocol::recording::SCENARIO;
+    let mut world = plaza();
+    let now = Instant::now();
+    let object = object_mut(&mut world);
+    object.owner_id = DEMO_AGENT;
+    object.velocity = Vec3::ZERO;
+    let position = object.position.to_array();
+    let rotation = object.rotation.to_array();
+    let region = object.key.region;
+    let original_scale = object.scale;
+    let configured_scale = original_scale * 1.2;
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    revision(&mut desk, &world, now);
+    let plan = json!({"version":1,"fixture_id":"restore-box","mode":"demo","target":the_box(),"expected_region":region,
+        "initial":{"position":position,"rotation":rotation,"position_tolerance_m":0.1,"rotation_tolerance_rad":0.1,"max_speed_mps":0.1,"settle_ms":100,"timeout_ms":1500},
+        "capture":{"tracks":[{"track_id":"box","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":5}}],"duration_ms":3000},
+        "trials":[{"id":"baseline","repetitions":1,"setup":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"scale":configured_scale.to_array()}}],"steps":[{"kind":"wait","duration_ms":500}],"assertions":[{"metric":"travel","min":0,"max":0.1}]}]});
+    fn view_of<'a>(world: &'a World, session: &str) -> Ctx<'a> {
+        let mut view = ctx(world);
+        view.viewer_session = Some(session.to_owned());
+        view.nav.in_world = true;
+        view.nav.world = Some(world);
+        view
+    }
+    let frame = |desk: &mut Desk, world: &mut World, t: Instant| {
+        desk.tick_reads(world, t);
+        let view = view_of(world, &session);
+        desk.tick_scenario(&view, t);
+        desk.tick_build_batch(&view, t);
+        if let Some(pending) = desk.tick(&IDLE, t).into_iter().next() {
+            let login = desk.login();
+            let pending = desk
+                .recheck(pending, login, Some(session.clone()), &view, t)
+                .expect("scenario native send recheck");
+            let planned = desk.building_plan(&pending, &view, t).expect("native build plan");
+            let Work::Build(send) = planned.work else {
+                panic!("expected native setup command")
+            };
+            desk.build_sending(pending, &send, planned.reply, world, t);
+            echo(world, &send.command);
+            desk.tick_reads(world, t);
+        }
+    };
+    for conflict in [false, true] {
+        let start = now + Duration::from_secs(if conflict { 5 } else { 0 });
+        let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":plan}));
+        desk.take(request, &view_of(&world, &session), start);
+        assert_eq!(answered(&answer).expect("scenario start")["phase"], "settling");
+        let mut injected = false;
+        for i in 1..70 {
+            let t = start + Duration::from_millis(i * 50);
+            frame(&mut desk, &mut world, t);
+            if conflict && !injected && i >= 8 && object_mut(&mut world).scale.distance(configured_scale) < 0.01 {
+                object_mut(&mut world).scale = configured_scale * 1.1;
+                injected = true;
+            }
+            if !desk.scenario_busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (report, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
+        desk.take(report, &view_of(&world, &session), start + Duration::from_secs(4));
+        let result = answered(&answer).expect("report");
+        if conflict {
+            assert!(injected);
+            assert_eq!(result["phase"], "partial");
+            assert_eq!(
+                result["reports"][0]["cleanup"]["world_restore"]["state"],
+                "restore_conflict_or_refused"
+            );
+            assert!(object_mut(&mut world).scale.distance(configured_scale * 1.1) < 0.01);
+        } else {
+            assert_eq!(result["phase"], "complete");
+            assert_eq!(result["reports"][0]["cleanup"]["world_restore"]["state"], "restored");
+            assert!(object_mut(&mut world).scale.distance(original_scale) < 0.01);
+        }
+    }
+    desk.close();
+}
