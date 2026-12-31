@@ -1366,11 +1366,25 @@ impl Building {
 
     fn plan_transform(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "position", "rotation", "scale"])?;
-        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Transform)?;
+        let mut args = known(args, &["object_id", "revision", "position", "rotation", "scale", "pivot_local"])?.clone();
+        let t = self.editable(objects, cx, &args, now, at_send, EditAuthority::Transform)?;
+        let rotation = rotation(&args)?;
+        let scale = size(world, &args)?;
+        let pivot = numbers::<3>(&args, "pivot_local", -REACH, REACH)?.map(Vec3::from_array);
+        if let Some(pivot) = pivot {
+            if args.contains_key("position") || scale.is_some() {
+                return Err(invalid("a fixed pivot rotation cannot also set position or scale"));
+            }
+            let new_rotation = rotation.ok_or_else(|| invalid("pivot_local requires rotation"))?;
+            let object = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+            // Preserve the chosen object-local point in the same parent frame.
+            // Root fields are region-local; child fields are parent-local.
+            let center = object.position + object.rotation * pivot - new_rotation * pivot;
+            args.insert("position".into(), vec3(center));
+        }
         let position = if t.idx == t.root_idx {
-            place(world, args)?
-        } else if let Some(offset) = numbers::<3>(args, "position", -REACH, REACH)? {
+            place(world, &args)?
+        } else if let Some(offset) = numbers::<3>(&args, "position", -REACH, REACH)? {
             let root = world.objects.get(t.root_idx).ok_or_else(|| stale("missing root"))?;
             let local = Vec3::from_array(offset);
             let absolute = root.position + root.rotation * local;
@@ -1381,8 +1395,6 @@ impl Building {
         } else {
             None
         };
-        let rotation = rotation(args)?;
-        let scale = size(world, args)?;
         if position.is_none() && rotation.is_none() && scale.is_none() {
             return Err(invalid("give `position`, `rotation` or `scale`"));
         }
@@ -1408,6 +1420,9 @@ impl Building {
             change = changes.join(", ")
         );
         let mut reply = json!({"object_id": t.object});
+        if let Some(pivot) = pivot {
+            reply["pivot_local"] = vec3(pivot);
+        }
         if let Some(p) = position {
             reply["position"] = vec3(p);
         }

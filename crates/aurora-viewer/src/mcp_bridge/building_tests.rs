@@ -1969,3 +1969,33 @@ fn duplicate_uses_native_copy_permission_and_reports_new_unconfirmed_root() {
     object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_COPY;
     assert_eq!(code(plan(&mut desk, &world, EDIT, denied, now)), ErrorCode::NotAllowed);
 }
+
+#[test]
+fn native_pivot_rotation_keeps_the_cut_prim_edge_fixed() {
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let old_rotation = Quat::from_rotation_z(0.4);
+    object_mut(&mut world).rotation = old_rotation;
+    let start = position(&world);
+    let pivot = Vec3::new(0.5, -0.25, 0.0);
+    let fixed = start + old_rotation * pivot;
+    let rotation = Quat::from_rotation_z(1.5);
+    let revision = revision(&mut desk, &world, now);
+    let (change, answer) = call(
+        TRANSFORM,
+        json!({"object_id":the_box(),"revision":revision,"rotation":rotation.to_array(),"pivot_local":pivot.to_array(),"client_request_id":"pivot-edge"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    let BuildCmd::Transform { updates, .. } = &command else {
+        panic!("native transform")
+    };
+    let update = &updates[0];
+    assert!(update.linked);
+    assert!((update.position.expect("pivot displacement") + update.rotation.expect("rotation") * pivot - fixed).length() < 1e-4);
+    echo(&mut world, &command);
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("pivot readback")["done"], true);
+    assert!((position(&world) + object_mut(&mut world).rotation * pivot - fixed).length() < 1e-4);
+}

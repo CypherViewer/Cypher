@@ -250,7 +250,8 @@ fn transform_schema() -> Value {
             "revision": id(REVISION),
             "position": vector(3,-1.0e9,1.0e9,"Region metres for a root, parent-local metres for a child. The final position must be in your region and within 64 m of your avatar."),
             "rotation": rotation(),
-            "scale": scale()
+            "scale": scale(),
+            "pivot_local": vector(3,-64.0,64.0,"Fixed point in object-local metres from the prim origin. Requires rotation and excludes position or scale.")
         },
         "required": ["object_id", "revision"],
         "additionalProperties": false

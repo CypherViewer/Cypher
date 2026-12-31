@@ -156,3 +156,12 @@ on the current buildable parcel and within normal reach and RLVa limits.
 The simulator does not return an authoritative new root ID for this command;
 use the reported candidate roots and `object_rez_identify` to associate the
 observed duplicate with its operation. Never repeat an unconfirmed duplicate.
+### Fixed pivot rotation
+
+`build_object_transform` accepts `pivot_local: [x, y, z]` with an explicit
+quaternion `rotation`. The pivot is in object-local metres from the prim origin;
+its world point stays fixed as the center moves to compensate for rotation.
+For children the computation and native update use the parent-local frame;
+for roots they use region coordinates and move the whole linkset. Explicit
+position and scale cannot accompany this operation. Both resulting position and
+rotation must be observed in the simulator before the change is confirmed.
