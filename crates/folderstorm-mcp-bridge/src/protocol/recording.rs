@@ -1,0 +1,105 @@
+//! Viewer-owned, local asynchronous recording lifecycle. These calls are
+//! bound to an exact login and require Read; they do not mutate world state.
+use super::ToolSpec;
+use crate::{binding, policy::Class, recording};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub const CAPABILITIES: &str = "recording_capabilities";
+pub const CREATE: &str = "recording_create";
+pub const START: &str = "recording_start";
+pub const UPDATE: &str = "recording_update";
+pub const STATUS: &str = "recording_status";
+pub const STOP: &str = "recording_stop";
+pub const LIST: &str = "recording_list";
+pub const DELETE: &str = "recording_delete";
+
+pub fn handles(name: &str) -> bool {
+    TOOLS.iter().any(|tool| tool.name == name)
+}
+
+const fn spec(name: &'static str, description: &'static str, schema: fn() -> Value) -> ToolSpec {
+    ToolSpec {
+        name,
+        description,
+        class: Some(Class::Read),
+        also: None,
+        schema,
+        group: binding::RECORDING,
+        wait: Duration::from_secs(5),
+    }
+}
+fn session() -> Value {
+    json!({"type":"string","description":"The viewer_session from viewer_status, already pinned by MCP."})
+}
+fn id() -> Value {
+    json!({"type":"string","description":"Recording ID returned by recording_create."})
+}
+fn session_schema() -> Value {
+    json!({"type":"object","properties":{"viewer_session":session()},"required":["viewer_session"],"additionalProperties":false})
+}
+fn recording_schema() -> Value {
+    json!({"type":"object","properties":{"viewer_session":session(),"recording_id":id()},"required":["viewer_session","recording_id"],"additionalProperties":false})
+}
+fn cadence() -> Value {
+    json!({"oneOf":[
+        {"type":"object","properties":{"mode":{"const":"interval"},"milliseconds":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","milliseconds"],"additionalProperties":false},
+        {"type":"object","properties":{"mode":{"const":"hz"},"hz":{"type":"integer","minimum":1,"maximum":20}},"required":["mode","hz"],"additionalProperties":false},
+        {"type":"object","properties":{"mode":{"const":"on_change"},"min_interval_ms":{"type":"integer","minimum":recording::MIN_INTERVAL_MS,"maximum":recording::MAX_INTERVAL_MS}},"required":["mode","min_interval_ms"],"additionalProperties":false}
+    ]})
+}
+fn create_schema() -> Value {
+    json!({"type":"object","properties":{
+    "viewer_session":session(),"client_request_id":{"type":"string","minLength":1,"maxLength":128},
+    "config":{"type":"object","properties":{
+        "tracks":{"type":"array","minItems":1,"maxItems":recording::MAX_TRACKS,"items":{"type":"object","properties":{
+            "track_id":{"type":"string","minLength":1,"maxLength":64},"object_id":{"type":"string"},
+            "fields":{"type":"array","minItems":1,"maxItems":recording::MAX_FIELDS,"uniqueItems":true,"items":{"type":"string"}},
+            "faces":{"type":"array","maxItems":recording::MAX_FACES,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},"cadence":cadence()
+        },"required":["track_id","object_id","fields","cadence"],"additionalProperties":false}},
+        "duration_ms":{"type":"integer","minimum":1,"maximum":recording::MAX_DURATION_MS},"start_delay_ms":{"type":"integer","minimum":0,"maximum":recording::MAX_DELAY_MS,"default":0}
+    },"required":["tracks","duration_ms"],"additionalProperties":false}
+},"required":["viewer_session","client_request_id","config"],"additionalProperties":false})
+}
+fn update_schema() -> Value {
+    json!({"type":"object","properties":{"viewer_session":session(),"recording_id":id(),"track_id":{"type":"string","maxLength":64},"cadence":cadence()},"required":["viewer_session","recording_id","track_id","cadence"],"additionalProperties":false})
+}
+
+pub const TOOLS: &[ToolSpec] = &[
+    spec(
+        CAPABILITIES,
+        "Discover supported recording tracks, rates, storage and limits for this viewer session.",
+        session_schema,
+    ),
+    spec(
+        CREATE,
+        "Create a local bounded recording with object property tracks and an explicit idempotency key. No samples are recorded until start.",
+        create_schema,
+    ),
+    spec(
+        START,
+        "Start or schedule an existing recording. The viewer samples autonomously while MCP is idle.",
+        recording_schema,
+    ),
+    spec(
+        UPDATE,
+        "Update one track's cadence with a timestamped configuration revision.",
+        update_schema,
+    ),
+    spec(
+        STATUS,
+        "Read one recording's phase, achieved counts, missed deadlines, queue, disk and error state.",
+        recording_schema,
+    ),
+    spec(
+        STOP,
+        "Stop a recording immediately and finalize asynchronously. Repeating stop is harmless.",
+        recording_schema,
+    ),
+    spec(LIST, "List recordings owned by this viewer session.", session_schema),
+    spec(
+        DELETE,
+        "Delete one completed recording from this viewer session's local storage. Running recordings must be stopped first.",
+        recording_schema,
+    ),
+];

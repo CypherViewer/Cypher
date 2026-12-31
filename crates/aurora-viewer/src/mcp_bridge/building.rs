@@ -381,9 +381,9 @@ pub(crate) fn hosted_face_edit(world: &World, target: &Target, index: u8, count:
 }
 
 /// The answer of `build_object_get` for the root `idx`.
-fn describe(world: &World, idx: usize, name: &str) -> Value {
+fn describe(world: &World, idx: usize, name: &str, include_faces: bool) -> Value {
     let Some(o) = world.objects.get(idx) else { return json!({}) };
-    let faces: Vec<Value> =
+    let faces: Vec<Value> = if include_faces {
         o.te.as_deref()
             .map(|te| {
                 te.faces
@@ -405,7 +405,10 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
                     })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let f = o.update_flags;
     json!({
         "object_id": o.full_id,
@@ -469,6 +472,57 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "next_owner":decision(personal && modify && rezzed && target.idx == target.root_idx && props.is_some_and(|p|p.owner_id == world.agent_id && p.owner_mask & actions::TRANSFER != 0), if personal {"fresh_owner_transfer_permission_required"} else {"personal_owner_required"}),
         "export_asset":decision(false,"asset_specific_permission_required")
     })
+}
+
+/// Build inspection and the recorder share this permission-filtered
+/// description. The recorder can skip face expansion on transform tracks and
+/// never registers a recording sequence as an edit revision.
+fn describe_target(
+    objects: &Objects,
+    scene: &super::objects::Scene,
+    world: &World,
+    t: &Target,
+    props: Option<&aurora_net::build::ObjectProps>,
+    revision: &str,
+    include_faces: bool,
+) -> Value {
+    let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object), include_faces);
+    answer["root_id"] = json!(t.root);
+    answer["prim_ids"] = json!(
+        crate::build::family(world, t.root_idx)
+            .iter()
+            .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
+            .collect::<Vec<_>>()
+    );
+    if let Some(root) = world.objects.get(t.root_idx)
+        && root.is_attachment()
+    {
+        answer["attachment_point"] = json!(root.attachment_point());
+    }
+    let personal = objects.personal_build_owner(scene, world, t);
+    let root_flags = world.objects.get(t.root_idx).map_or(0, |root| root.update_flags);
+    answer["effective_rights"] = json!({
+        "personal_owner":personal,
+        "group_owned":root_flags & flags::OBJECT_GROUP_OWNED != 0,
+        "move":root_flags & flags::OBJECT_MOVE != 0,
+        "modify":root_flags & flags::OBJECT_MODIFY != 0,
+        "copy":root_flags & flags::OBJECT_COPY != 0,
+        "transfer":root_flags & flags::OBJECT_TRANSFER != 0
+    });
+    answer["action_permissions"] = action_permissions(world, t, personal, props);
+    if let Some(p) = props {
+        answer["name"] = json!(shown(world, &p.name));
+        answer["description"] = json!(shown(world, &p.description));
+        if personal && p.owner_id == world.agent_id {
+            answer["base"] = rights(p.base_mask);
+            answer["owner"] = rights(p.owner_mask);
+            answer["next_owner"] = rights(p.next_owner_mask);
+            answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
+        }
+    }
+    answer["revision"] = json!(revision);
+    answer["revision_seconds"] = json!(REVISION_SECONDS);
+    answer
 }
 
 fn new_revision_id() -> Result<String, ToolError> {
@@ -893,43 +947,7 @@ impl Building {
             taken: now,
             edits: self.edits.get(&t.object).copied().unwrap_or(0),
         });
-        let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object));
-        answer["root_id"] = json!(t.root);
-        answer["prim_ids"] = json!(
-            crate::build::family(world, t.root_idx)
-                .iter()
-                .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
-                .collect::<Vec<_>>()
-        );
-        if let Some(root) = world.objects.get(t.root_idx)
-            && root.is_attachment()
-        {
-            answer["attachment_point"] = json!(root.attachment_point());
-        }
-        let personal = objects.personal_build_owner(scene, world, t);
-        let root_flags = world.objects.get(t.root_idx).map_or(0, |root| root.update_flags);
-        answer["effective_rights"] = json!({
-            "personal_owner":personal,
-            "group_owned":root_flags & flags::OBJECT_GROUP_OWNED != 0,
-            "move":root_flags & flags::OBJECT_MOVE != 0,
-            "modify":root_flags & flags::OBJECT_MODIFY != 0,
-            "copy":root_flags & flags::OBJECT_COPY != 0,
-            "transfer":root_flags & flags::OBJECT_TRANSFER != 0
-        });
-        answer["action_permissions"] = action_permissions(world, t, personal, props);
-        if let Some(p) = props {
-            answer["name"] = json!(shown(world, &p.name));
-            answer["description"] = json!(shown(world, &p.description));
-            if personal && p.owner_id == world.agent_id {
-                answer["base"] = rights(p.base_mask);
-                answer["owner"] = rights(p.owner_mask);
-                answer["next_owner"] = rights(p.next_owner_mask);
-                answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
-            }
-        }
-        answer["revision"] = json!(id);
-        answer["revision_seconds"] = json!(REVISION_SECONDS);
-        Ok(answer)
+        Ok(describe_target(objects, scene, world, t, props, &id, true))
     }
 
     /// `inventory_permissions_get`.

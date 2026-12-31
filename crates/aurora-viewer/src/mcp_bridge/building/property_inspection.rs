@@ -324,6 +324,41 @@ fn sample_time() -> u64 {
 }
 
 impl Building {
+    /// Sample a recording track without inserting an edit revision or
+    /// refreshing properties for every frame. Permission and region checks
+    /// are identical to a selective MCP read.
+    pub(crate) fn recording_snapshot(
+        objects: &mut Objects,
+        world: &World,
+        track: &folderstorm_mcp_bridge::recording::TrackConfig,
+        revision: &str,
+        sampled_at_ms: u64,
+    ) -> Result<Snapshot, Availability> {
+        let object = Uuid::parse_str(&track.object_id).map_err(|_| Availability::Unknown)?;
+        let scene = super::super::objects::Scene {
+            world: Some(world),
+            props: &[],
+        };
+        let target = match objects.prim_or_ask(&scene, world, object) {
+            Ok(Some(target)) => target,
+            Ok(None) => return Err(Availability::Pending),
+            Err(e) if matches!(e.code, ErrorCode::NotAllowed | ErrorCode::PermissionDenied) => return Err(Availability::PermissionDenied),
+            Err(_) => return Err(Availability::Unknown),
+        };
+        let legacy = describe_target(
+            objects,
+            &scene,
+            world,
+            &target,
+            objects.permissions(target.object),
+            revision,
+            track.fields.iter().any(|path| path.starts_with("face.")),
+        );
+        sample(world, &target, &legacy, &track.fields, &track.faces, false, sampled_at_ms).map_err(|_| Availability::Unknown)
+    }
+}
+
+impl Building {
     pub fn start_inspection(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
         let (targets, fields, refresh) = match selections(&call.arguments) {
             Ok(parsed) => parsed,

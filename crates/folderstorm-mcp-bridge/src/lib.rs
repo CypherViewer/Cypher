@@ -25,6 +25,8 @@ pub mod object_properties;
 pub mod policy;
 pub mod protocol;
 pub mod receipts;
+pub mod recording;
+pub mod recording_store;
 pub mod server;
 pub mod tailslide;
 pub mod token;

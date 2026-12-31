@@ -232,6 +232,7 @@ pub struct Desk {
     testing: ScriptTesting,
     /// Folderstorm: this login's object revisions, edits and rezzes.
     building: Building,
+    recordings: super::recording::Recordings,
     /// Folderstorm: this login's gesture reads and the assistant's playback.
     gestures: Gestures,
     /// Folderstorm: the assistant's pose session, presets and saves.
@@ -587,6 +588,10 @@ impl Desk {
         }
         if call.tool == test_tool::STOP {
             let result = self.testing.stop(&call.arguments, now);
+            return call.answer(result);
+        }
+        if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
+            let result = self.recordings.call(&call.tool, &call.arguments, cx, now);
             return call.answer(result);
         }
         // Folderstorm: the building tools' reads (mcp-building.md)
@@ -1092,6 +1097,7 @@ impl Desk {
         self.task_scripts.clear(&refusal); // Folderstorm: task scripts
         self.testing.clear(); // Folderstorm: script testing
         self.building.clear(&refusal); // Folderstorm: building
+        self.recordings.clear(Instant::now());
         self.gestures.clear(&refusal); // Folderstorm: gestures
         self.posing.clear(&refusal, "login_changed"); // Folderstorm: own posing
         self.touch_grants.clear(); // Folderstorm: touches allowed for the session
@@ -1154,6 +1160,8 @@ impl Desk {
         // Folderstorm: the building watches end, the revisions go
         old.building.close(&refused(ACCESS_OFF));
         self.building = old.building;
+        old.recordings.stop_all(now, "access_off");
+        self.recordings = old.recordings;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay
         old.gestures.clear(&refused(ACCESS_OFF));
@@ -1635,6 +1643,8 @@ impl Desk {
         self.testing.tick(&self.objects, world, &self.permissions, now);
         // Folderstorm: the building reads, watches and rezzes (mcp-building.md)
         self.building.tick(&mut self.objects, world, now);
+        self.recordings
+            .tick(&mut self.objects, world, self.permissions.check(Class::Read).is_ok(), now);
     }
 
     /// Folderstorm: a building change planned again just before the send

@@ -1,0 +1,414 @@
+//! Viewer-owned object-property recordings. The frame thread samples a
+//! bounded number of tracks, while storage runs on separate bounded workers.
+use super::{
+    building::Building,
+    objects::Objects,
+    tools::{Ctx, Session, err},
+};
+use crate::world::World;
+use folderstorm_mcp_bridge::object_properties::{Availability, Snapshot};
+use folderstorm_mcp_bridge::recording::{self, Cadence, Config, Delta, Payload, Phase, Sample, SampleResult, Timeline};
+use folderstorm_mcp_bridge::recording_store::{self, Enqueue, JournalEvent, Manifest, Terminal, Writer};
+use folderstorm_mcp_bridge::{ErrorCode, ToolError, binding, protocol::recording as tool, receipts};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+const MAX_RECORDINGS: usize = 4;
+const MAX_SAMPLES_PER_FRAME: usize = 8;
+const TOMBSTONES: usize = 32;
+
+struct ClockAnchor {
+    monotonic: Instant,
+    unix_ms: u64,
+}
+impl ClockAnchor {
+    fn new(now: Instant) -> Self {
+        Self {
+            monotonic: now,
+            unix_ms: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(u64::MAX),
+        }
+    }
+    fn elapsed(&self, now: Instant) -> u64 {
+        u64::try_from(now.saturating_duration_since(self.monotonic).as_micros()).unwrap_or(u64::MAX)
+    }
+    fn unix(&self, timing_us: u64) -> u64 {
+        self.unix_ms.saturating_add(timing_us / 1000)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionArgs {
+    viewer_session: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateArgs {
+    viewer_session: String,
+    client_request_id: String,
+    config: Config,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordingArgs {
+    viewer_session: String,
+    recording_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateArgs {
+    viewer_session: String,
+    recording_id: String,
+    track_id: String,
+    cadence: Cadence,
+}
+
+struct Previous {
+    snapshot: Snapshot,
+    since_keyframe: u64,
+}
+struct Run {
+    manifest: Manifest,
+    request_id: String,
+    timeline: Timeline,
+    writer: Writer,
+    previous: BTreeMap<String, Previous>,
+    unavailable: BTreeMap<String, Availability>,
+    deletion: Option<mpsc::Receiver<bool>>,
+    delete_failed: bool,
+}
+impl Run {
+    fn answer(&self) -> Value {
+        json!({"recording_id":self.manifest.recording_id,"viewer_session":self.manifest.viewer_session,"created_at_unix_ms":self.manifest.created_at_unix_ms,"clock_anchor_unix_ms":self.manifest.clock_anchor_unix_ms,"phase":self.timeline.phase,"configuration_revision":self.timeline.configuration_revision,"config":self.timeline.config,"started_us":self.timeline.started_us,"stopped_us":self.timeline.stopped_us,"stop_reason":self.timeline.stop_reason,"tracks":self.timeline.stats(),"storage":self.writer.status(),"deleting":self.deletion.is_some(),"delete_failed":self.delete_failed})
+    }
+    fn finish(&mut self, now: u64, why: &str) {
+        self.timeline.stop(now, why);
+        self.previous.clear();
+        self.unavailable.clear();
+        self.writer.finish(Terminal {
+            end_us: self.timeline.stopped_us.unwrap_or(now),
+            reason: self.timeline.stop_reason.clone().unwrap_or_else(|| why.into()),
+        });
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Recordings {
+    clock: Option<ClockAnchor>,
+    root: Option<PathBuf>,
+    runs: BTreeMap<String, Run>,
+    deleted: VecDeque<(String, String)>,
+    round_robin: usize,
+}
+
+fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
+    serde_json::from_value(args.clone()).map_err(|_| err(ErrorCode::InvalidArguments, "invalid recording arguments"))
+}
+fn session(cx: &Ctx, id: &str) -> Result<(), ToolError> {
+    if cx.session == Session::LoggedOut || !binding::is_viewer_session(id) || cx.viewer_session.as_deref() != Some(id) {
+        return Err(err(
+            ErrorCode::NotReady,
+            "give the exact logged-in viewer_session from viewer_status",
+        ));
+    }
+    Ok(())
+}
+fn invalid(reason: impl Into<String>) -> ToolError {
+    err(ErrorCode::InvalidArguments, reason)
+}
+
+impl Recordings {
+    pub fn call(&mut self, name: &str, args: &Value, cx: &Ctx, now: Instant) -> Result<Value, ToolError> {
+        let anchor = self.clock.get_or_insert_with(|| ClockAnchor::new(now));
+        let elapsed = anchor.elapsed(now);
+        let unix = anchor.unix(elapsed);
+        match name {
+            tool::CAPABILITIES => {
+                let request: SessionArgs = decode(args)?;
+                session(cx, &request.viewer_session)?;
+                Ok(
+                    json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties"],"cadence":["interval","hz","on_change"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"storage":"indexed_jsonl_local","rolling_buffer":false,"every_received_update":false,"every_rendered_frame":false}),
+                )
+            }
+            tool::CREATE => {
+                let request: CreateArgs = decode(args)?;
+                session(cx, &request.viewer_session)?;
+                let key = &request.client_request_id;
+                if key.is_empty() || key.len() > 128 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(invalid("invalid client_request_id"));
+                }
+                if let Some(prior) = self.runs.values().find(|run| &run.request_id == key) {
+                    if prior.manifest.config != request.config {
+                        return Err(err(
+                            ErrorCode::Conflict,
+                            "this recording request id was used for different configuration",
+                        ));
+                    }
+                    return Ok(prior.answer());
+                }
+                if self.deleted.iter().any(|(_, request_id)| request_id == key) {
+                    return Err(err(ErrorCode::Conflict, "this recording request was deleted"));
+                }
+                if self.runs.len() >= MAX_RECORDINGS {
+                    return Err(err(ErrorCode::Busy, "delete a completed recording before creating another"));
+                }
+                for track in &request.config.tracks {
+                    Uuid::parse_str(&track.object_id).map_err(|_| invalid("object_id must be a UUID"))?;
+                }
+                let timeline = Timeline::new(request.config.clone()).map_err(invalid)?;
+                let recording_id = receipts::new_operation_id()
+                    .map_err(|_| err(ErrorCode::Internal, "could not allocate recording id"))?
+                    .replacen("op-", "rec-", 1);
+                let root = self
+                    .root
+                    .get_or_insert_with(|| crate::settings::config_dir().join("mcp-recordings").join(&request.viewer_session))
+                    .clone();
+                let manifest = Manifest {
+                    schema_version: recording::VERSION,
+                    recording_id: recording_id.clone(),
+                    viewer_session: request.viewer_session,
+                    created_at_unix_ms: unix,
+                    clock_anchor_unix_ms: anchor.unix_ms,
+                    config: request.config,
+                };
+                let writer = Writer::open(root, manifest.clone()).map_err(|message| err(ErrorCode::Internal, message))?;
+                let run = Run {
+                    manifest,
+                    request_id: request.client_request_id,
+                    timeline,
+                    writer,
+                    previous: BTreeMap::new(),
+                    unavailable: BTreeMap::new(),
+                    deletion: None,
+                    delete_failed: false,
+                };
+                let result = run.answer();
+                self.runs.insert(recording_id, run);
+                Ok(result)
+            }
+            tool::LIST => {
+                let request: SessionArgs = decode(args)?;
+                session(cx, &request.viewer_session)?;
+                Ok(json!({"viewer_session":request.viewer_session,"recordings":self.runs.values().map(Run::answer).collect::<Vec<_>>() }))
+            }
+            tool::UPDATE => {
+                let request: UpdateArgs = decode(args)?;
+                session(cx, &request.viewer_session)?;
+                let run = self
+                    .runs
+                    .get_mut(&request.recording_id)
+                    .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+                let mut next = run.timeline.clone();
+                if next.update_cadence(&request.track_id, request.cadence, elapsed).map_err(invalid)? {
+                    let event = JournalEvent::Configuration {
+                        revision: next.configuration_revision,
+                        elapsed_us: elapsed.saturating_sub(next.started_us.unwrap_or(elapsed)),
+                        config: next.config.clone(),
+                    };
+                    if run.writer.enqueue(event) != Enqueue::Queued {
+                        return Err(err(ErrorCode::Busy, "recording writer not available to commit configuration"));
+                    }
+                    run.timeline = next;
+                    run.previous.remove(&request.track_id);
+                    run.unavailable.remove(&request.track_id);
+                }
+                Ok(run.answer())
+            }
+            tool::START | tool::STATUS | tool::STOP | tool::DELETE => {
+                let request: RecordingArgs = decode(args)?;
+                session(cx, &request.viewer_session)?;
+                if name == tool::DELETE && self.deleted.iter().any(|(id, _)| id == &request.recording_id) {
+                    return Ok(json!({"recording_id":request.recording_id,"deleted":true}));
+                }
+                let run = self
+                    .runs
+                    .get_mut(&request.recording_id)
+                    .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
+                match name {
+                    tool::START => {
+                        if run.timeline.phase == Phase::Created {
+                            if run.writer.status().error.is_some() {
+                                return Err(err(ErrorCode::Internal, "recording storage failed"));
+                            }
+                            let mut next = run.timeline.clone();
+                            next.start(elapsed).map_err(invalid)?;
+                            let start_time = unix.saturating_add(next.config.start_delay_ms);
+                            if run.writer.enqueue(JournalEvent::Start {
+                                start_unix_ms: start_time,
+                                configuration_revision: next.configuration_revision,
+                            }) != Enqueue::Queued
+                            {
+                                return Err(err(ErrorCode::Busy, "recording writer cannot commit start"));
+                            }
+                            run.timeline = next;
+                        } else {
+                            run.timeline.start(elapsed).map_err(invalid)?;
+                        }
+                    }
+                    tool::STOP => run.finish(elapsed, "manual"),
+                    tool::DELETE => {
+                        if !matches!(run.timeline.phase, Phase::Stopped | Phase::Failed | Phase::Interrupted)
+                            || !run.writer.status().finalized
+                        {
+                            return Err(err(ErrorCode::Busy, "stop and finalize the recording before deleting it"));
+                        }
+                        if run.deletion.is_none() {
+                            let root = self
+                                .root
+                                .clone()
+                                .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
+                            let id = request.recording_id.clone();
+                            let (tx, rx) = mpsc::sync_channel(1);
+                            std::thread::Builder::new()
+                                .name("cypher-recording-delete".into())
+                                .spawn(move || {
+                                    let _ = tx.send(recording_store::delete(&root, &id).is_ok());
+                                })
+                                .map_err(|_| err(ErrorCode::Internal, "could not start recording deletion"))?;
+                            run.deletion = Some(rx);
+                            run.delete_failed = false;
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(run.answer())
+            }
+            _ => Err(err(ErrorCode::UnknownTool, "unknown recording tool")),
+        }
+    }
+
+    pub fn tick(&mut self, objects: &mut Objects, world: &World, allow_read: bool, now: Instant) {
+        let Some(clock) = &self.clock else { return };
+        if self.runs.is_empty() {
+            return;
+        }
+        let elapsed = clock.elapsed(now);
+        let unix = clock.unix(elapsed);
+        let mut deleted = Vec::new();
+        let mut budget = MAX_SAMPLES_PER_FRAME;
+        // Rotate session priority when all requested rates align on a frame.
+        let ids: Vec<_> = self.runs.keys().cloned().collect();
+        let offset = self.round_robin % ids.len();
+        self.round_robin = (offset + 1) % ids.len();
+        for id in ids.iter().cycle().skip(offset).take(ids.len()) {
+            let Some(run) = self.runs.get_mut(id) else { continue };
+            if let Some(rx) = &run.deletion {
+                match rx.try_recv() {
+                    Ok(true) => deleted.push(id.clone()),
+                    Ok(false) | Err(mpsc::TryRecvError::Disconnected) => {
+                        run.deletion = None;
+                        run.delete_failed = true;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+                continue;
+            }
+            if let Some(error) = run.writer.status().error {
+                if run.timeline.phase != Phase::Failed {
+                    run.timeline.fail(elapsed, &error);
+                    run.finish(elapsed, &error);
+                }
+                continue;
+            }
+            if !allow_read {
+                run.finish(elapsed, "permission_revoked");
+                continue;
+            }
+            let due = run.timeline.due(elapsed);
+            if run.timeline.phase == Phase::Stopped {
+                run.finish(elapsed, "duration_complete");
+                continue;
+            }
+            for timing in due {
+                if budget == 0 {
+                    run.timeline.record_result(&timing.track_id, SampleResult::Dropped);
+                    continue;
+                }
+                budget -= 1;
+                let Some(track) = run.timeline.track(&timing.track_id).cloned() else {
+                    continue;
+                };
+                let revision = format!("{}-{}", id, timing.sequence);
+                let mut new_previous = None;
+                let mut unavailable = None;
+                let payload = match Building::recording_snapshot(objects, world, &track, &revision, unix) {
+                    Ok(snapshot) => {
+                        run.unavailable.remove(&timing.track_id);
+                        let before = run.previous.get(&timing.track_id);
+                        let delta = before.and_then(|prior| Delta::between(&prior.snapshot, &snapshot));
+                        if track.cadence.on_change() && delta.as_ref().is_some_and(|patch| !patch.changed()) {
+                            run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
+                            continue;
+                        }
+                        let since = before.map_or(recording::KEYFRAME_INTERVAL, |prior| prior.since_keyframe);
+                        let (payload, count) = match delta {
+                            Some(delta) if since < recording::KEYFRAME_INTERVAL => (Payload::Delta { delta }, since + 1),
+                            _ => (
+                                Payload::Keyframe {
+                                    snapshot: snapshot.clone(),
+                                },
+                                0,
+                            ),
+                        };
+                        new_previous = Some(Previous {
+                            snapshot,
+                            since_keyframe: count,
+                        });
+                        payload
+                    }
+                    Err(availability) => {
+                        run.previous.remove(&timing.track_id);
+                        if track.cadence.on_change() && run.unavailable.get(&timing.track_id) == Some(&availability) {
+                            run.timeline.record_result(&timing.track_id, SampleResult::Unchanged);
+                            continue;
+                        }
+                        unavailable = Some(availability);
+                        Payload::Unavailable { availability }
+                    }
+                };
+                let track_id = timing.track_id.clone();
+                match run.writer.enqueue(JournalEvent::Sample {
+                    sample: Sample { timing, payload },
+                }) {
+                    Enqueue::Queued => {
+                        run.timeline.record_result(&track_id, SampleResult::Queued);
+                        if let Some(previous) = new_previous {
+                            run.previous.insert(track_id.clone(), previous);
+                        }
+                        if let Some(state) = unavailable {
+                            run.unavailable.insert(track_id, state);
+                        }
+                    }
+                    Enqueue::Full | Enqueue::Closed => {
+                        run.timeline.record_result(&track_id, SampleResult::Dropped);
+                    }
+                }
+            }
+        }
+        for id in deleted {
+            if let Some(run) = self.runs.remove(&id) {
+                if self.deleted.len() >= TOMBSTONES {
+                    self.deleted.pop_front();
+                }
+                self.deleted.push_back((id, run.request_id));
+            }
+        }
+    }
+
+    pub fn stop_all(&mut self, now: Instant, reason: &str) {
+        let Some(clock) = &self.clock else { return };
+        let elapsed = clock.elapsed(now);
+        for run in self.runs.values_mut() {
+            run.finish(elapsed, reason);
+        }
+    }
+    pub fn clear(&mut self, now: Instant) {
+        self.stop_all(now, "login_changed");
+        *self = Self::default();
+    }
+}

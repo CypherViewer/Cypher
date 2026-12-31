@@ -67,6 +67,7 @@ mod objects_tests;
 pub mod picture;
 pub mod plans; // Folderstorm: batch plans (mcp-receipts.md, section 6)
 pub mod posing; // Folderstorm: own posing (mcp-gestures.md)
+mod recording;
 pub mod script_feed; // Folderstorm: script output feed (mcp-task-scripts.md)
 pub mod script_testing; // Folderstorm: script testing (mcp-script-testing.md)
 #[cfg(test)]

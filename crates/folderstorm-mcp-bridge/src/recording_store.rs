@@ -1,0 +1,667 @@
+//! Local recording journal, written on a bounded background thread. No file
+//! opening, serialization, sync or deletion is required on the frame thread.
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::recording::{Config, Sample, VERSION};
+
+pub const QUEUE_CAPACITY: usize = 64;
+pub const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_EVENT_BYTES: usize = 256 * 1024;
+const BUDGET_ERROR: &str = "recording journal budget exceeded";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub schema_version: u32,
+    pub recording_id: String,
+    pub viewer_session: String,
+    pub created_at_unix_ms: u64,
+    pub clock_anchor_unix_ms: u64,
+    pub config: Config,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JournalEvent {
+    Start { start_unix_ms: u64, configuration_revision: u64 },
+    Configuration { revision: u64, elapsed_us: u64, config: Config },
+    Sample { sample: Sample },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexEntry {
+    pub journal_offset: u64,
+    pub length: u64,
+    pub sequence: Option<u64>,
+    pub elapsed_us: u64,
+    pub track_id: Option<String>,
+    pub keyframe: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriterStatus {
+    pub ready: bool,
+    pub events_written: u64,
+    pub samples_written: u64,
+    pub samples_by_track: BTreeMap<String, u64>,
+    pub bytes_written: u64,
+    pub queue_depth: usize,
+    pub finalized: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Terminal {
+    pub end_us: u64,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enqueue {
+    Queued,
+    Full,
+    Closed,
+}
+
+struct Shared {
+    status: Mutex<WriterStatus>,
+    queued: AtomicUsize,
+    terminal: Mutex<Option<Terminal>>,
+}
+
+pub struct Writer {
+    sender: Option<SyncSender<JournalEvent>>,
+    shared: Arc<Shared>,
+}
+
+fn decrement_queue(shared: &Shared) {
+    let _ = shared
+        .queued
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| Some(count.saturating_sub(1)));
+}
+
+fn recording_id(id: &str) -> bool {
+    id.starts_with("rec-") && id.len() <= 80 && id.len() > 4 && id[4..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn local_error(error: &io::Error) -> String {
+    // Paths and OS error messages can reveal profile or account data.
+    if error.get_ref().is_some_and(|inner| inner.to_string() == BUDGET_ERROR) {
+        return "journal_budget_exceeded".to_owned();
+    }
+    match error.kind() {
+        io::ErrorKind::StorageFull => "disk_full",
+        io::ErrorKind::PermissionDenied => "storage_permission_denied",
+        io::ErrorKind::AlreadyExists => "recording_already_exists",
+        _ => "storage_error",
+    }
+    .to_owned()
+}
+
+impl Writer {
+    pub fn open(root: PathBuf, manifest: Manifest) -> Result<Self, &'static str> {
+        Self::open_bounded(root, manifest, MAX_JOURNAL_BYTES)
+    }
+
+    fn open_bounded(root: PathBuf, manifest: Manifest, journal_budget: u64) -> Result<Self, &'static str> {
+        if !recording_id(&manifest.recording_id) || manifest.schema_version != VERSION || manifest.config.validate().is_err() {
+            return Err("invalid recording manifest");
+        }
+        let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let shared = Arc::new(Shared {
+            status: Mutex::new(WriterStatus::default()),
+            queued: AtomicUsize::new(0),
+            terminal: Mutex::new(None),
+        });
+        let worker = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("cypher-recording-writer".into())
+            .spawn(move || {
+                if let Err(err) = write_journal(&root, &manifest, receiver, &worker, journal_budget) {
+                    if let Ok(mut state) = worker.status.lock() {
+                        state.error = Some(local_error(&err));
+                        state.finalized = true;
+                    }
+                    worker.queued.store(0, Ordering::Relaxed);
+                }
+            })
+            .map_err(|_| "could not start recording writer")?;
+        Ok(Self {
+            sender: Some(sender),
+            shared,
+        })
+    }
+
+    pub fn enqueue(&self, event: JournalEvent) -> Enqueue {
+        let Some(sender) = &self.sender else { return Enqueue::Closed };
+        self.shared.queued.fetch_add(1, Ordering::Relaxed);
+        match sender.try_send(event) {
+            Ok(()) => Enqueue::Queued,
+            Err(TrySendError::Full(_)) => {
+                decrement_queue(&self.shared);
+                Enqueue::Full
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                decrement_queue(&self.shared);
+                Enqueue::Closed
+            }
+        }
+    }
+
+    pub fn status(&self) -> WriterStatus {
+        let mut out = self
+            .shared
+            .status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| WriterStatus {
+                error: Some("writer_state_error".into()),
+                finalized: true,
+                ..WriterStatus::default()
+            });
+        out.queue_depth = self.shared.queued.load(Ordering::Relaxed).min(QUEUE_CAPACITY);
+        out
+    }
+
+    /// The sender closes immediately. The worker drains queued events and
+    /// writes the terminal marker, so stopping never blocks viewer input.
+    pub fn finish(&mut self, terminal: Terminal) {
+        if self.sender.is_none() {
+            return;
+        }
+        if let Ok(mut reason) = self.shared.terminal.lock() {
+            *reason = Some(terminal);
+        }
+        self.sender.take();
+    }
+}
+
+fn new_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+fn json_file(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let mut out = new_file(path)?;
+    serde_json::to_writer(&mut out, value).map_err(io::Error::other)?;
+    out.write_all(b"\n")?;
+    out.sync_all()
+}
+
+fn write_journal(
+    root: &Path,
+    manifest: &Manifest,
+    receiver: mpsc::Receiver<JournalEvent>,
+    shared: &Shared,
+    journal_budget: u64,
+) -> io::Result<()> {
+    fs::create_dir_all(root)?;
+    let folder = root.join(&manifest.recording_id);
+    fs::create_dir(&folder)?;
+    json_file(&folder.join("manifest.json"), manifest)?;
+    let mut journal = new_file(&folder.join("journal.jsonl"))?;
+    let mut index = new_file(&folder.join("index.jsonl"))?;
+    if let Ok(mut state) = shared.status.lock() {
+        state.ready = true;
+    }
+    let mut offset = 0_u64;
+    let mut total = 0_u64;
+    for event in receiver {
+        decrement_queue(shared);
+        let mut data = serde_json::to_vec(&event).map_err(io::Error::other)?;
+        data.push(b'\n');
+        if data.len() > MAX_EVENT_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "record event too large"));
+        }
+        let (sequence, elapsed_us, track_id, keyframe) = match &event {
+            JournalEvent::Start { .. } => (None, 0, None, false),
+            JournalEvent::Configuration { elapsed_us, .. } => (None, *elapsed_us, None, false),
+            JournalEvent::Sample { sample } => (
+                Some(sample.timing.sequence),
+                sample.timing.elapsed_us,
+                Some(sample.timing.track_id.clone()),
+                matches!(sample.payload, crate::recording::Payload::Keyframe { .. }),
+            ),
+        };
+        let length = data.len() as u64;
+        let entry = IndexEntry {
+            journal_offset: offset,
+            length,
+            sequence,
+            elapsed_us,
+            track_id,
+            keyframe,
+        };
+        let mut indexed = serde_json::to_vec(&entry).map_err(io::Error::other)?;
+        indexed.push(b'\n');
+        total = total.saturating_add(length).saturating_add(indexed.len() as u64);
+        if total > journal_budget {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, BUDGET_ERROR));
+        }
+        journal.write_all(&data)?;
+        index.write_all(&indexed)?;
+        offset = offset.saturating_add(length);
+        if let Ok(mut state) = shared.status.lock() {
+            state.events_written += 1;
+            state.samples_written += u64::from(sequence.is_some());
+            if let Some(track) = entry.track_id {
+                *state.samples_by_track.entry(track).or_default() += 1;
+            }
+            state.bytes_written = total;
+        }
+    }
+    journal.sync_all()?;
+    index.sync_all()?;
+    // Missing terminal marker is intentionally recoverable as interrupted.
+    if let Ok(reason) = shared.terminal.lock()
+        && let Some(terminal) = reason.as_ref()
+    {
+        json_file(&folder.join("terminal.json"), terminal)?;
+    }
+    if let Ok(mut state) = shared.status.lock() {
+        state.finalized = true;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRecording {
+    pub manifest: Manifest,
+    pub terminal: Option<Terminal>,
+    pub interrupted: bool,
+}
+
+/// Scoped to a trusted per-viewer recording root. Invalid names or incomplete
+/// manifests are ignored; a missing terminal marker signals interruption.
+pub fn recover(root: &Path) -> io::Result<Vec<StoredRecording>> {
+    let mut out = Vec::new();
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(err) => return Err(err),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|id| recording_id(id)) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(file) = File::open(path.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_reader::<_, Manifest>(file) else {
+            continue;
+        };
+        if manifest.recording_id != name || manifest.schema_version != VERSION || manifest.config.validate().is_err() {
+            continue;
+        }
+        let terminal = File::open(path.join("terminal.json"))
+            .ok()
+            .and_then(|file| serde_json::from_reader::<_, Terminal>(file).ok());
+        out.push(StoredRecording {
+            interrupted: terminal.is_none(),
+            manifest,
+            terminal,
+        });
+    }
+    out.sort_by(|a, b| a.manifest.recording_id.cmp(&b.manifest.recording_id));
+    Ok(out)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReconstructedSample {
+    pub timing: crate::recording::Due,
+    pub snapshot: Option<crate::object_properties::Snapshot>,
+    pub unavailable: Option<crate::object_properties::Availability>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub samples: Vec<ReconstructedSample>,
+    pub truncated: bool,
+}
+
+fn invalid_data() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid recording journal index")
+}
+
+/// Reconstruct a bounded interval by seeking to the nearest preceding
+/// keyframe and then applying indexed deltas. This local storage helper does
+/// not grant permission to export the returned observations: MCP retrieval
+/// must reauthorize the selected object and filter every field before reply.
+pub fn read_track_interval(root: &Path, id: &str, track: &str, start_us: u64, end_us: u64, limit: usize) -> io::Result<Window> {
+    if !recording_id(id) || track.is_empty() || start_us > end_us || !(1..=1024).contains(&limit) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording window"));
+    }
+    let root = root.canonicalize()?;
+    let folder = root.join(id).canonicalize()?;
+    if folder.parent() != Some(root.as_path()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording outside session root"));
+    }
+    let index_file = File::open(folder.join("index.jsonl"))?;
+    let mut journal = File::open(folder.join("journal.jsonl"))?;
+    if index_file.metadata()?.len() > MAX_JOURNAL_BYTES || journal.metadata()?.len() > MAX_JOURNAL_BYTES {
+        return Err(invalid_data());
+    }
+    let mut index = BufReader::new(index_file);
+    let mut line = String::new();
+    let mut keyframe_offset = 0;
+    loop {
+        line.clear();
+        let offset = index.stream_position()?;
+        if index.read_line(&mut line)? == 0 {
+            break;
+        }
+        let entry: IndexEntry = match serde_json::from_str(&line) {
+            Ok(entry) => entry,
+            Err(_) if !line.ends_with('\n') => break,
+            Err(_) => return Err(invalid_data()),
+        };
+        if entry.track_id.as_deref() != Some(track) {
+            continue;
+        }
+        if entry.elapsed_us > start_us {
+            break;
+        }
+        if entry.keyframe {
+            keyframe_offset = offset;
+        }
+    }
+    index.seek(SeekFrom::Start(keyframe_offset))?;
+    let mut previous = None;
+    let mut samples = Vec::new();
+    let mut truncated = false;
+    loop {
+        line.clear();
+        if index.read_line(&mut line)? == 0 {
+            break;
+        }
+        let entry: IndexEntry = match serde_json::from_str(&line) {
+            Ok(entry) => entry,
+            Err(_) if !line.ends_with('\n') => break,
+            Err(_) => return Err(invalid_data()),
+        };
+        if entry.track_id.as_deref() != Some(track) {
+            continue;
+        }
+        if entry.elapsed_us > end_us {
+            break;
+        }
+        let length = usize::try_from(entry.length)
+            .ok()
+            .filter(|n| (1..=MAX_EVENT_BYTES).contains(n))
+            .ok_or_else(invalid_data)?;
+        journal.seek(SeekFrom::Start(entry.journal_offset))?;
+        let mut data = vec![0; length];
+        journal.read_exact(&mut data)?;
+        let JournalEvent::Sample { sample } = serde_json::from_slice(&data).map_err(|_| invalid_data())? else {
+            return Err(invalid_data());
+        };
+        if sample.timing.track_id != track || Some(sample.timing.sequence) != entry.sequence || sample.timing.elapsed_us != entry.elapsed_us
+        {
+            return Err(invalid_data());
+        }
+        let mut unavailable = None;
+        previous = match sample.payload {
+            crate::recording::Payload::Keyframe { snapshot } => Some(snapshot),
+            crate::recording::Payload::Delta { delta } => Some(delta.apply(previous.as_ref().ok_or_else(invalid_data)?)),
+            crate::recording::Payload::Unavailable { availability } => {
+                unavailable = Some(availability);
+                None
+            }
+        };
+        if entry.elapsed_us >= start_us {
+            if samples.len() >= limit {
+                truncated = true;
+                break;
+            }
+            samples.push(ReconstructedSample {
+                timing: sample.timing,
+                snapshot: previous.clone(),
+                unavailable,
+            });
+        }
+    }
+    Ok(Window { samples, truncated })
+}
+
+/// A caller must first establish that the recording is terminal and belongs
+/// to its session. Validate the name and the resolved parent before deletion.
+pub fn delete(root: &Path, id: &str) -> io::Result<()> {
+    if !recording_id(id) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid recording id"));
+    }
+    let root = root.canonicalize()?;
+    let folder = root.join(id);
+    let metadata = match fs::symlink_metadata(&folder) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if !metadata.file_type().is_dir() || folder.canonicalize()?.parent() != Some(root.as_path()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recording is outside its root"));
+    }
+    fs::remove_dir_all(folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object_properties::Availability;
+    use crate::recording::{Cadence, Due, Payload, TrackConfig};
+    use std::time::{Duration, Instant};
+
+    fn manifest(id: &str) -> Manifest {
+        Manifest {
+            schema_version: VERSION,
+            recording_id: id.into(),
+            viewer_session: "vs-test".into(),
+            created_at_unix_ms: 1,
+            clock_anchor_unix_ms: 1,
+            config: Config {
+                tracks: vec![TrackConfig {
+                    track_id: "track".into(),
+                    object_id: "00000000-0000-0000-0000-000000000001".into(),
+                    fields: vec!["transform.position".into()],
+                    faces: vec![],
+                    cadence: Cadence::Hz { hz: 10 },
+                }],
+                duration_ms: 1000,
+                start_delay_ms: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn writer_indexes_samples_and_recovers_interrupted_sessions_independently() {
+        let root = tempfile::tempdir().expect("root");
+        let mut a = Writer::open(root.path().into(), manifest("rec-abcd")).expect("writer");
+        let b = Writer::open(root.path().into(), manifest("rec-def0")).expect("writer");
+        for sequence in 1..=2 {
+            assert_eq!(
+                a.enqueue(JournalEvent::Sample {
+                    sample: Sample {
+                        timing: Due {
+                            track_id: "track".into(),
+                            configuration_revision: 1,
+                            sequence,
+                            elapsed_us: sequence * 1000,
+                            scheduled_us: sequence * 1000,
+                            missed_intervals: 0
+                        },
+                        payload: Payload::Unavailable {
+                            availability: Availability::Unknown
+                        }
+                    }
+                }),
+                Enqueue::Queued
+            );
+        }
+        a.finish(Terminal {
+            end_us: 3000,
+            reason: "manual".into(),
+        });
+        drop(b);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !a.status().finalized && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(a.status().finalized && a.status().error.is_none());
+        assert_eq!(a.status().samples_written, 2);
+        let journal = fs::read(root.path().join("rec-abcd/journal.jsonl")).expect("journal");
+        let index = fs::read_to_string(root.path().join("rec-abcd/index.jsonl")).expect("index");
+        for line in index.lines() {
+            let entry: IndexEntry = serde_json::from_str(line).expect("entry");
+            let start = entry.journal_offset as usize;
+            let end = start + entry.length as usize;
+            let _: JournalEvent = serde_json::from_slice(&journal[start..end]).expect("indexed event");
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        let all = loop {
+            let sessions = recover(root.path()).expect("recover");
+            if sessions.len() == 2 || Instant::now() >= until {
+                break sessions;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(all.len(), 2);
+        assert!(!all[0].interrupted && all[1].interrupted);
+        assert!(delete(root.path(), "../other").is_err());
+        delete(root.path(), "rec-abcd").expect("delete one");
+        assert!(root.path().join("rec-def0").is_dir());
+    }
+
+    #[test]
+    fn indexed_window_reconstructs_from_prior_keyframe_and_deltas() {
+        use crate::object_properties::{Frame, Freshness, Observation, Snapshot, Source};
+        use crate::recording::Delta;
+        use serde_json::json;
+        use std::collections::BTreeMap;
+        let root = tempfile::tempdir().expect("root");
+        let mut writer = Writer::open(root.path().into(), manifest("rec-1234")).expect("writer");
+        let mut prior = Snapshot {
+            schema_version: 1,
+            object_id: "object".into(),
+            region_handle: 1,
+            sampled_at_unix_ms: 0,
+            revision: "0".into(),
+            fields: BTreeMap::new(),
+            faces: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        };
+        let mut expected = Vec::new();
+        for sequence in 0..5 {
+            let mut snapshot = prior.clone();
+            snapshot.revision = sequence.to_string();
+            snapshot.sampled_at_unix_ms = sequence;
+            snapshot.fields.insert(
+                "transform.position".into(),
+                Observation::available(json!([sequence, 0, 0]), Source::ViewerState, Freshness::Cached, Some(Frame::Region)),
+            );
+            let payload = if sequence == 0 {
+                Payload::Keyframe {
+                    snapshot: snapshot.clone(),
+                }
+            } else {
+                Payload::Delta {
+                    delta: Delta::between(&prior, &snapshot).expect("delta"),
+                }
+            };
+            assert_eq!(
+                writer.enqueue(JournalEvent::Sample {
+                    sample: Sample {
+                        timing: Due {
+                            track_id: "track".into(),
+                            configuration_revision: 1,
+                            sequence,
+                            elapsed_us: sequence * 1000,
+                            scheduled_us: sequence * 1000,
+                            missed_intervals: 0
+                        },
+                        payload
+                    }
+                }),
+                Enqueue::Queued
+            );
+            expected.push(snapshot.clone());
+            prior = snapshot;
+        }
+        writer.finish(Terminal {
+            end_us: 5000,
+            reason: "manual".into(),
+        });
+        let until = Instant::now() + Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let window = read_track_interval(root.path(), "rec-1234", "track", 2000, 4000, 3).expect("window");
+        assert!(!window.truncated);
+        assert_eq!(
+            window.samples.into_iter().filter_map(|sample| sample.snapshot).collect::<Vec<_>>(),
+            expected[2..]
+        );
+        assert!(
+            read_track_interval(root.path(), "rec-1234", "track", 0, 4000, 1)
+                .expect("bounded")
+                .truncated
+        );
+    }
+
+    #[test]
+    fn journal_budget_ends_capture_with_readable_partial_index() {
+        let root = tempfile::tempdir().expect("root");
+        let event = JournalEvent::Sample {
+            sample: Sample {
+                timing: Due {
+                    track_id: "track".into(),
+                    configuration_revision: 1,
+                    sequence: 1,
+                    elapsed_us: 1000,
+                    scheduled_us: 1000,
+                    missed_intervals: 0,
+                },
+                payload: Payload::Unavailable {
+                    availability: Availability::Unknown,
+                },
+            },
+        };
+        let length = serde_json::to_vec(&event).expect("encoded").len() as u64 + 1;
+        let index = IndexEntry {
+            journal_offset: 0,
+            length,
+            sequence: Some(1),
+            elapsed_us: 1000,
+            track_id: Some("track".into()),
+            keyframe: false,
+        };
+        let limit = length + serde_json::to_vec(&index).expect("index").len() as u64 + 1;
+        let writer = Writer::open_bounded(root.path().into(), manifest("rec-9999"), limit).expect("writer");
+        assert_eq!(writer.enqueue(event.clone()), Enqueue::Queued);
+        let _ = writer.enqueue(event);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let status = writer.status();
+        assert!(status.finalized);
+        assert_eq!(status.error.as_deref(), Some("journal_budget_exceeded"));
+        assert_eq!(status.samples_written, 1);
+        assert_eq!(
+            read_track_interval(root.path(), "rec-9999", "track", 0, 2000, 5)
+                .expect("partial")
+                .samples
+                .len(),
+            1
+        );
+    }
+}

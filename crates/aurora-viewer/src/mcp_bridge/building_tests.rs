@@ -1703,3 +1703,93 @@ fn delegated_modify_does_not_grant_restricted_texture_permissions() {
         assert!(run(&mut desk, &world, now).is_none());
     }
 }
+
+#[test]
+fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
+    use folderstorm_mcp_bridge::protocol::recording;
+    let now = Instant::now();
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = DEMO_AGENT;
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    let mut view = ctx(&world);
+    view.viewer_session = Some(session.clone());
+    let config = json!({"tracks":[
+        {"track_id":"fast","object_id":the_box(),"fields":["transform.position"],"cadence":{"mode":"hz","hz":2}},
+        {"track_id":"slow","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":1}}
+    ],"duration_ms":30000});
+    let create_args = json!({"viewer_session":session,"client_request_id":"test-recording","config":config});
+    let (create, answer) = call(recording::CREATE, create_args.clone());
+    desk.take(create, &view, now);
+    let created = answered(&answer).expect("create");
+    assert_eq!(created["phase"], "created");
+    let recording_id = created["recording_id"].clone();
+    let args = json!({"viewer_session":session,"recording_id":recording_id});
+    let (repeat, answer) = call(recording::CREATE, create_args);
+    desk.take(repeat, &view, now);
+    assert_eq!(answered(&answer).expect("idempotent create")["recording_id"], recording_id);
+    let (start, answer) = call(recording::START, args.clone());
+    desk.take(start, &view, now);
+    assert_eq!(answered(&answer).expect("start")["phase"], "running");
+    let (early_delete, answer) = call(recording::DELETE, args.clone());
+    desk.take(early_delete, &view, now);
+    assert_eq!(code(answered(&answer)), ErrorCode::Busy);
+    for step in 0..300 {
+        let instant = now + Duration::from_millis(step * 100);
+        if step == 100 {
+            let (update, answer) = call(
+                recording::UPDATE,
+                json!({"viewer_session":session,"recording_id":recording_id,"track_id":"slow","cadence":{"mode":"hz","hz":2}}),
+            );
+            desk.take(update, &view, instant);
+            assert_eq!(answered(&answer).expect("update")["configuration_revision"], 2);
+        }
+        desk.tick_reads(&world, instant);
+        // Let the background writer drain while advancing the deterministic
+        // demo clock; no MCP reads or requests drive the sampling loop.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let end = now + Duration::from_secs(30);
+    desk.tick_reads(&world, end);
+    let mut last = json!(null);
+    for _ in 0..300 {
+        let (status, answer) = call(recording::STATUS, args.clone());
+        desk.take(status, &view, end);
+        last = answered(&answer).expect("status");
+        if last["storage"]["finalized"] == true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(last["phase"], "stopped");
+    assert_eq!(last["stop_reason"], "duration_complete");
+    assert_eq!(last["tracks"]["fast"]["due"], 60);
+    assert_eq!(last["tracks"]["slow"]["due"], 49);
+    assert_eq!(last["storage"]["finalized"], true);
+    assert!(last["storage"]["error"].is_null());
+    assert_eq!(
+        last["storage"]["samples_written"],
+        last["tracks"]["fast"]["queued"].as_u64().expect("queued") + last["tracks"]["slow"]["queued"].as_u64().expect("queued")
+    );
+    let (stop, answer) = call(recording::STOP, args.clone());
+    desk.take(stop, &view, end);
+    assert_eq!(answered(&answer).expect("repeat stop")["stop_reason"], "duration_complete");
+    let other = format!("vs-{}", Uuid::new_v4().simple());
+    let (wrong, answer) = call(recording::DELETE, json!({"viewer_session":other,"recording_id":recording_id}));
+    desk.take(wrong, &view, end);
+    assert_eq!(code(answered(&answer)), ErrorCode::NotReady);
+    let (delete, answer) = call(recording::DELETE, args.clone());
+    desk.take(delete, &view, end);
+    assert_eq!(answered(&answer).expect("delete request")["deleting"], true);
+    for _ in 0..300 {
+        desk.tick_reads(&world, end);
+        let (delete, answer) = call(recording::DELETE, args.clone());
+        desk.take(delete, &view, end);
+        if answered(&answer).expect("delete progress")["deleted"] == true {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("isolated recording deletion did not finish");
+}

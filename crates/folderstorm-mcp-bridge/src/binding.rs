@@ -80,6 +80,7 @@ pub const PREFERENCES: &str = "preferences";
 /// Folderstorm: file uploads (mcp-uploads.md): the `inventory_upload_*`
 /// tools, `inventory_snapshot_upload` and the `upload` class.
 pub const UPLOADS: &str = "uploads";
+pub const RECORDING: &str = "recording";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -98,10 +99,11 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 4),       // Versioned property catalogue and selective inspection.
-    (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
-    (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
-    (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
+    (RECORDING, 1),
+    (BUILDING, 4),    // Versioned property catalogue and selective inspection.
+    (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
+    (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
+    (CAMERA_READ, 1), // Folderstorm: camera read (mcp-uploads.md)
     (PREFERENCES, 1),
     (UPLOADS, 1), // Folderstorm: file uploads (mcp-uploads.md)
 ];
@@ -427,6 +429,7 @@ mod tests {
                 OBJECTS,
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
+                RECORDING,
                 BUILDING,
                 GESTURES,
                 POSING,
