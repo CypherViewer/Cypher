@@ -187,7 +187,10 @@ pub(super) fn encode(page: Value, format: Format, context: Value) -> std::io::Re
             text
         }
     };
-    let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
+    let digest: String = Sha256::digest(payload.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     Ok(
         json!({"manifest":manifest,"format":match format {Format::Archive=>"archive",Format::Jsonl=>"jsonl",Format::Csv=>"csv"},
         "payload":payload,"sha256":digest,"next_after_sequence":page["next_after_sequence"].as_u64(),"samples":rows.len()}),
@@ -213,7 +216,11 @@ mod tests {
             let result = encode(page.clone(), format, json!({})).expect("export");
             let payload = result["payload"].as_str().expect("payload");
             assert!(!payload.contains(secret));
-            assert_eq!(result["sha256"], format!("{:x}", Sha256::digest(payload.as_bytes())));
+            let expected: String = Sha256::digest(payload.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(result["sha256"], expected);
             assert!(payload.contains("1.25"));
             assert!(payload.contains("unknown"));
         }
