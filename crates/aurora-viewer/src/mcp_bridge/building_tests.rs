@@ -3641,7 +3641,7 @@ fn native_arrangement_verifies_each_rotated_root_and_uses_native_grid() {
     assert!(updates.len() >= 2 && updates.iter().all(|update| update.linked && update.rotation.is_none()));
     let first = BuildCmd::Transform {
         handle: *handle,
-        updates: vec![updates[0].clone()],
+        updates: vec![updates[0]],
     };
     for event in sim.reply(&world, &first) {
         let _ = world.apply(event);
