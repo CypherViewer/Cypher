@@ -111,6 +111,8 @@ macro_rules! field {
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
                 b"geometry.kind" => &["parametric", "sculpt", "mesh"],
                 b"physics.shape" => &["prim", "none", "convex_hull"],
+                b"feature.reflection_probe.shape" => &["box", "sphere"],
+                b"feature.reflection_probe.mode" => &["static", "dynamic", "mirror_environment", "mirror_everything"],
                 _ => &[],
             },
         }
@@ -138,6 +140,15 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         Some("build_object_edit"),
         "Refreshed only with object properties."
+    ),
+    field!(
+        "object.click_action",
+        Integer,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Native CLICK_ACTION code from a full object update."
     ),
     field!(
         "object.root_id",
@@ -504,6 +515,15 @@ pub const FIELDS: &[FieldSpec] = &[
         "Linear RGB and intensity alpha."
     ),
     field!(
+        "feature.light.intensity",
+        Number,
+        "0..1",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native light intensity."
+    ),
+    field!(
         "feature.light.radius",
         Number,
         "m",
@@ -637,6 +657,24 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         Some("build_object_feature"),
         "Native probe shape and update flags."
+    ),
+    field!(
+        "feature.reflection_probe.shape",
+        Enum,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native probe shape flag."
+    ),
+    field!(
+        "feature.reflection_probe.mode",
+        Enum,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_feature"),
+        "Native probe update and mirror flags."
     ),
     field!(
         "feature.animated_mesh.enabled",

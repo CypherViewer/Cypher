@@ -110,7 +110,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_TRIGGERS, 1),
-    (BUILD_FEATURES, 1),
+    (BUILD_FEATURES, 2),
     (BUILDING, 7), // Face masks and PBR override patches.
     (PHYSICS, 1),
     (BUILD_BATCH, 1),
