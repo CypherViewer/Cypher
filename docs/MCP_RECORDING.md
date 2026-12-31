@@ -368,7 +368,7 @@ poses and resume on an authorized reacquisition. The default target-loss
 policy is `target_loss: {"mode":"gap"}`. For a currently authorized target whose fresh camera
 pose is temporarily unavailable, choose `target_loss: {"mode":"hold_last_pose","max_age_ms":2000}` (1–5000 ms).
 The previous pose must remain in the current region and within the camera
-reach limit. Pose metadata includes `held_from_us`, the original elapsed time
+reach limit. Frame metadata includes `held_from_us`, the original elapsed time
 of the last resolved pose. An absent or restricted target invalidates the
 saved pose and produces a gap; no capture or access proceeds without current
 authorization. Each camera view keeps its own last valid pose. Both eye and focus remain within 64 m of the avatar. RLVa camera
@@ -465,8 +465,8 @@ An archive export may explicitly include `include_camera: metadata` or
 viewer rechecks camera target authorization before delivery. Up to four
 committed frames are included from the requested elapsed window, stripped
 of target and region identities. The original frame sequence, request,
-readback and completion times, anonymous pose (including an optional original
-held-pose elapsed time), dimensions and explicit availability are preserved. `camera_after_sequence` independently pages
+readback and completion times, anonymous pose, optional original
+held-pose elapsed time, dimensions and explicit availability are preserved. `camera_after_sequence` independently pages
 camera frames. Encoded images are limited to 256 KiB per page and the total
 archive to 512 KiB; `has_image` remains true if the image itself does not fit.
 Reopening validates dimensions, JPEG bytes and frame ordering locally. No

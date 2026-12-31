@@ -427,9 +427,6 @@ pub struct CameraPose {
     pub fov_degrees: f32,
     pub target_object_id: Option<String>,
     pub target_full_update_serial: Option<u64>,
-    /// Original recording elapsed time of the last authorized resolved pose.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held_from_us: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -442,6 +439,9 @@ pub struct CameraFrame {
     pub readback_us: Option<u64>,
     pub completed_us: Option<u64>,
     pub pose: Option<CameraPose>,
+    /// Original recording elapsed time of the last authorized resolved pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_from_us: Option<u64>,
     pub size: Option<[u32; 2]>,
     pub jpeg_base64: Option<String>,
     pub dropped_reason: Option<String>,

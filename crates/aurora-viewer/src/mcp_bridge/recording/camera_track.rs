@@ -16,6 +16,18 @@ pub struct Capture {
     pub size: [u32; 2],
 }
 
+#[derive(Debug, PartialEq)]
+struct ResolvedPose {
+    pose: CameraPose,
+    held_from_us: Option<u64>,
+}
+
+impl From<CameraPose> for ResolvedPose {
+    fn from(pose: CameraPose) -> Self {
+        Self { pose, held_from_us: None }
+    }
+}
+
 type EncodedImage = Result<([u32; 2], String), &'static str>;
 
 struct PendingFrame {
@@ -176,7 +188,6 @@ fn resolve(world: &World, config: &CameraConfig, elapsed_us: u64, view_index: u8
         fov_degrees: config.fov_degrees,
         target_object_id: target,
         target_full_update_serial: serial,
-        held_from_us: None,
     })
 }
 
@@ -190,7 +201,7 @@ impl Track {
         elapsed: u64,
         view_index: u8,
         authorized: bool,
-    ) -> Result<CameraPose, &'static str> {
+    ) -> Result<ResolvedPose, &'static str> {
         let view = config.view_at(view_index).ok_or("invalid_camera_view")?;
         let last = &mut self.last_resolved[usize::from(view_index - 1)];
         if !authorized {
@@ -201,7 +212,7 @@ impl Track {
             if view.target_id().is_some() && matches!(config.target_loss, CameraTargetLoss::HoldLastPose { .. }) {
                 *last = Some((elapsed, pose.clone()));
             }
-            return Ok(pose);
+            return Ok(pose.into());
         }
         if let CameraTargetLoss::HoldLastPose { max_age_ms } = config.target_loss
             && let Some((valid_at, pose)) = last
@@ -211,9 +222,10 @@ impl Track {
             && Vec3::from_array(pose.position).distance(world.agent.position) <= 64.0
             && Vec3::from_array(pose.focus).distance(world.agent.position) <= 64.0
         {
-            let mut held = pose.clone();
-            held.held_from_us = Some(*valid_at);
-            return Ok(held);
+            return Ok(ResolvedPose {
+                pose: pose.clone(),
+                held_from_us: Some(*valid_at),
+            });
         }
         *last = None;
         Err("invalid_or_out_of_range_pose")
@@ -238,7 +250,7 @@ impl Track {
         elapsed >= self.next_us && self.attempted < recording::MAX_CAMERA_FRAMES
     }
 
-    fn begin(&mut self, config: &CameraConfig, writer: &Writer, elapsed: u64, pose: Result<CameraPose, &'static str>) -> Option<Capture> {
+    fn begin(&mut self, config: &CameraConfig, writer: &Writer, elapsed: u64, pose: Result<ResolvedPose, &'static str>) -> Option<Capture> {
         if elapsed < self.next_us || self.attempted >= recording::MAX_CAMERA_FRAMES {
             return None;
         }
@@ -261,17 +273,20 @@ impl Track {
             readback_us: None,
             completed_us: None,
             pose: None,
+            held_from_us: None,
             size: None,
             jpeg_base64: None,
             dropped_reason: None,
         };
         match pose {
-            Ok(pose) => {
+            Ok(resolved) => {
+                let pose = resolved.pose;
                 if config.view_at(view_index).is_some_and(CameraMode::region_local) {
                     self.fixed_regions[usize::from(view_index - 1)] = Some(pose.region_handle);
                 }
                 let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (TAG_BIT - 1));
                 frame.pose = Some(pose.clone());
+                frame.held_from_us = resolved.held_from_us;
                 self.pending = Some(PendingFrame {
                     tag,
                     frame,
@@ -379,14 +394,15 @@ impl Track {
                 .as_ref()
                 .filter(|image| include_images && bytes.saturating_add(image.len()) <= 256 * 1024);
             bytes += image.map_or(0, String::len);
-            let pose = frame.pose.as_ref().map(|p| {
-                let mut value = json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees});
-                if let Some(held_from) = p.held_from_us {
-                    value["held_from_us"] = json!(held_from);
-                }
-                value
-            });
-            rows.push(json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason}));
+            let pose = frame
+                .pose
+                .as_ref()
+                .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees}));
+            let mut row = json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason});
+            if let Some(held_from) = frame.held_from_us {
+                row["held_from_us"] = json!(held_from);
+            }
+            rows.push(row);
         }
         let truncated = matches.next().is_some();
         let next = truncated.then(|| rows.last().and_then(|row| row["sequence"].as_u64())).flatten();
@@ -639,10 +655,10 @@ mod tests {
         set_position(&mut world, 10.0);
         assert!(resolve(&world, &config, 400_000, 1).is_none());
         let held = track.pose_at(&world, &config, 400_000, 1, true).expect("bounded fallback");
-        assert_eq!(held.position, initial.position);
-        assert_eq!(held.focus, initial.focus);
+        assert_eq!(held.pose.position, initial.pose.position);
+        assert_eq!(held.pose.focus, initial.pose.focus);
         assert_eq!(held.held_from_us, Some(200_000));
-        assert_eq!(held.target_full_update_serial, initial.target_full_update_serial);
+        assert_eq!(held.pose.target_full_update_serial, initial.pose.target_full_update_serial);
         assert_eq!(
             track.pose_at(&world, &config, 700_001, 1, true),
             Err("invalid_or_out_of_range_pose")
@@ -651,7 +667,7 @@ mod tests {
         set_position(&mut world, 8.5);
         let recovered = track.pose_at(&world, &config, 800_000, 1, true).expect("reacquired");
         assert_eq!(recovered.held_from_us, None);
-        assert_ne!(recovered.position, initial.position);
+        assert_ne!(recovered.pose.position, initial.pose.position);
         set_position(&mut world, 10.0);
         assert_eq!(
             track.pose_at(&world, &config, 900_000, 1, false),
@@ -788,10 +804,9 @@ mod tests {
             fov_degrees: 45.0,
             target_object_id: None,
             target_full_update_serial: None,
-            held_from_us: None,
         };
         let mut track = Track::default();
-        let initial = track.begin(&camera, &writer, 0, Ok(pose.clone())).expect("first frame");
+        let initial = track.begin(&camera, &writer, 0, Ok(pose.clone().into())).expect("first frame");
         // An encoder that has received readback but cannot yet return a JPEG.
         let (sender, receiver) = mpsc::sync_channel(1);
         let pending = track.pending.as_mut().expect("pending frame");
@@ -799,7 +814,7 @@ mod tests {
         pending.encoding = Some(receiver);
         track.poll(&writer, 400_000, true);
         assert!(track.pending.is_some());
-        assert!(track.begin(&camera, &writer, 500_000, Ok(pose.clone())).is_none());
+        assert!(track.begin(&camera, &writer, 500_000, Ok(pose.clone().into())).is_none());
         assert_eq!(track.busy_drops, 1);
         assert_eq!(track.pending.as_ref().expect("original pending").tag, initial.tag);
 
@@ -807,7 +822,9 @@ mod tests {
         assert!(track.pending.is_none());
         assert_eq!(track.frames[0].dropped_reason.as_deref(), Some("camera_permission_revoked"));
         assert!(sender.send(Err("late result")).is_err());
-        let replacement = track.begin(&camera, &writer, 1_000_000, Ok(pose)).expect("admission after cancel");
+        let replacement = track
+            .begin(&camera, &writer, 1_000_000, Ok(pose.into()))
+            .expect("admission after cancel");
         assert_ne!(initial.tag, replacement.tag);
         track.cancel(&writer, "user_cancelled");
         assert_eq!(track.frames.len(), 2);
