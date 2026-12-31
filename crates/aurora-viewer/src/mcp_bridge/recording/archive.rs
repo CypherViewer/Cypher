@@ -295,6 +295,9 @@ impl Recordings {
             }
             "close" => {
                 let id = request.archive_id.ok_or_else(|| invalid("archive_id required"))?;
+                if self.replay.as_ref().is_some_and(|replay| replay.references(&id)) {
+                    self.replay = None;
+                }
                 if self.archives.remove(&id).is_none() {
                     return Err(err(ErrorCode::NotFound, "archive not open"));
                 }

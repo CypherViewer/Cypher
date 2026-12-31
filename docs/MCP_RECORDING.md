@@ -360,3 +360,20 @@ vectors and `spatial.terrain_probes` to display the received terrain observation
 signed clearance and normals. Missing ground observations display the probe
 origin only. Child velocity without known region frame is not drawn as a world
 vector. Paths retain the region and hierarchy discontinuities.
+
+
+### Replay a portable archive locally
+
+Open a validated portable page with `recording_archive`, then use
+`recording_replay` with `action: "open_archive"`, up to four `archives` selectors,
+`local_origin: [x,y,z]`, `start_offset_us`, `duration_us`, `max_gap_us`, and
+`stream: "stored"` or `"predicted"`. Each selector has `archive_id` and an
+optional `anchor_us` or `marker_sequence`. The original anchor pose is mapped
+to the explicitly selected current-region point, within 64 metres of the avatar.
+Subsequent observed displacements and rotations render as an anonymous local
+ghost. The archive does not restore a live object, its region identity or its
+parent hierarchy; consequently trails are omitted when continuity cannot be
+established. Missing samples remain gaps. The same play, pause, seek and step
+controls apply. Original authorized JPEG frames remain synchronized at their
+archived timestamps when Camera access is available. Closing an archive also
+closes any replay using it.

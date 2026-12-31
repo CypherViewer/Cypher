@@ -60,8 +60,10 @@ fn cadence() -> Value {
 }
 fn replay_schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["viewer_session","action"],"properties":{
-        "viewer_session":session(),"action":{"enum":["open","status","play","pause","seek","step","speed","loop","close"]},
+        "viewer_session":session(),"action":{"enum":["open","open_archive","status","play","pause","seek","step","speed","loop","close"]},
         "tracks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["recording_id","track_id"],"properties":{"recording_id":id(),"track_id":{"type":"string"},"anchor_us":{"type":"integer","minimum":0},"marker_sequence":{"type":"integer","minimum":1}}}},
+        "archives":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["archive_id"],"properties":{"archive_id":{"type":"string"},"anchor_us":{"type":"integer","minimum":0},"marker_sequence":{"type":"integer","minimum":1}}}},
+        "local_origin":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Current region point at which anonymous archive poses are aligned; no original world identity is restored."},
         "start_offset_us":{"type":"integer"},"duration_us":{"type":"integer","minimum":1,"maximum":120000000},"max_gap_us":{"type":"integer","minimum":50000,"maximum":5000000},"stream":{"enum":["stored","predicted"]},
         "offset_us":{"type":"integer","minimum":0},"reverse":{"type":"boolean"},"multiplier":{"type":"number","minimum":-4,"maximum":4},"enabled":{"type":"boolean"}
     }})

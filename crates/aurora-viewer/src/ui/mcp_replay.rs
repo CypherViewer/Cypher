@@ -110,7 +110,9 @@ pub fn show(ctx: &egui::Context, p: &Palette, cam: &Cam, world: &World, replay: 
             }
         }
         if let Some(screen) = project(center + Vec3::Z * (half.z + 0.15)) {
-            let label = if ghost.bounds_known {
+            let label = if track.archived {
+                aurora_i18n::tr!("fs-mcp-replay-archive-ghost", track = (index + 1).to_string())
+            } else if ghost.bounds_known {
                 aurora_i18n::tr!("fs-mcp-replay-ghost", track = (index + 1).to_string())
             } else {
                 aurora_i18n::tr!("fs-mcp-replay-placeholder", track = (index + 1).to_string())
