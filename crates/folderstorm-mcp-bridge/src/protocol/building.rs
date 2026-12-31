@@ -516,7 +516,7 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         TRANSFORM,
-        "Move, turn or resize one rezzed prim (child position and rotation are parent local) you own, may modify and may move, not physical, at its revision: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
+        "Move, turn or resize one rezzed prim (child position and rotation are parent local) with effective native Move rights, at its revision; physical roots may move or turn without resizing or changing physics: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
         Class::Build,
         transform_schema,
     ),

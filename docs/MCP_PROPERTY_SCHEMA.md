@@ -41,7 +41,7 @@ This initial matrix is based on the native Build modules and existing MCP action
 |---|---|---|
 | General: name, description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_get`, `build_object_edit` name/description | `object.name`, `object.description`; refreshed properties when requested |
 | General: owner/group, deed, sale, click action, search, permission masks | Read and set next owner only; inventory permissions tools | Base/owner/next owner CMT, effective move/modify/copy/transfer flags and action eligibility; sale/click/search/group edits remain #51 |
-| Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported, physical manipulation #54 |
+| Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported; root move/rotation on physical objects uses native permissions (#54) |
 | Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases | Root, parent and loaded member UUIDs; complete linkset inspection #50 |
 | Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
 | Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; `build_object_shape` edits existing standard parametric prims | Numeric UI controls and normalized inspection; type conversion, flex and unusual primitives remain #51 |
@@ -181,3 +181,13 @@ observed post-edit value, or link topology changed, restoration is refused. The
 restore uses the same bounded, verified path and preserves unrelated channels.
 Tolerance is 0.01 m for position, 0.1 degrees for rotation, texture-entry wire
 quantization for colors/glow and the native physics/transform readback tolerances.
+
+### Physical root movement
+
+`build_object_transform` permits direct root position and rotation changes on a
+physical linkset with current native Move rights, a fresh revision and ordinary
+region and location checks. It emits one native transform without a local
+preview, physics toggle or stand command. Resize and child edits of physical
+linksets remain excluded. The result reports `physical_motion.momentum` as
+`unknown` because actual simulator momentum is not guaranteed by the command.
+Confirm the observed pose and seat separately before starting a trial.

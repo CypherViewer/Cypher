@@ -432,24 +432,74 @@ fn transforms_are_checked_against_the_object_and_the_limits() {
     object_mut(&mut moved).position.x += 1.0;
     let args = json!({"object_id": the_box().to_string(), "revision": rev, "position": [p.x, p.y, p.z + 0.1], "client_request_id": "x-2"});
     assert_eq!(code(plan(&mut desk, &moved, TRANSFORM, args, now)), ErrorCode::Stale);
-    // physical, or not movable: refused
-    for change in [building_flags::PHYSICAL, building_flags::NO_MOVE] {
-        let mut world = plaza();
-        let mut desk = desk_with(allow_all());
-        let rev = revision(&mut desk, &world, now);
-        match change {
-            building_flags::PHYSICAL => object_mut(&mut world).update_flags |= crate::build::edits::FLAGS_USE_PHYSICS,
-            _ => object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MOVE,
-        }
-        let args =
-            json!({"object_id": the_box().to_string(), "revision": rev, "position": [p.x, p.y, p.z + 0.1], "client_request_id": "x-3"});
-        assert_eq!(code(plan(&mut desk, &world, TRANSFORM, args, now)), ErrorCode::NotAllowed);
-    }
+    // Effective Move must still be checked when a new flag arrives.
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let rev = revision(&mut desk, &world, now);
+    object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MOVE;
+    let args = json!({"object_id": the_box(), "revision": rev, "position": [p.x, p.y, p.z + 0.1], "client_request_id": "x-3"});
+    assert_eq!(code(plan(&mut desk, &world, TRANSFORM, args, now)), ErrorCode::NotAllowed);
 }
 
-mod building_flags {
-    pub const PHYSICAL: u8 = 0;
-    pub const NO_MOVE: u8 = 1;
+#[test]
+fn physical_root_moves_with_native_permissions_without_changing_occupant_or_physics() {
+    use crate::build::edits::FLAGS_USE_PHYSICS;
+    let now = Instant::now();
+    for occupied in [false, true] {
+        let mut world = plaza();
+        let region = world.main_region.expect("region");
+        let position = position(&world);
+        object_mut(&mut world).update_flags |= FLAGS_USE_PHYSICS;
+        object_mut(&mut world).velocity = Vec3::X;
+        if occupied {
+            let size = object_mut(&mut world).scale;
+            for event in crate::demo::sit_on_prim(BOX_LOCAL, the_box(), size) {
+                let _ = world.apply(event);
+            }
+        }
+        assert_eq!(world.main_region, Some(region));
+        let occupant = world
+            .objects
+            .index_of_uuid(&DEMO_AGENT)
+            .and_then(|idx| world.objects.get(idx))
+            .map(|avatar| (avatar.parent_id, avatar.position, avatar.rotation));
+        assert_eq!(occupant.is_some_and(|(parent, _, _)| parent == BOX_LOCAL), occupied);
+        let flags = object_mut(&mut world).update_flags;
+        let mut desk = desk_with(allow_all());
+        let read = read(&mut desk, &world, now).expect("physical read");
+        let rev = read["revision"].clone();
+        let args = json!({"object_id":the_box(),"revision":rev,"scale":[1,1,1],"client_request_id":"physical-scale"});
+        assert_eq!(code(plan(&mut desk, &world, TRANSFORM, args, now)), ErrorCode::NotAllowed);
+        let target = position + Vec3::Z;
+        let rotation = glam::Quat::from_rotation_z(0.6);
+        let (change, answer) = call(
+            TRANSFORM,
+            json!({"object_id":the_box(),"revision":rev,"position":target.to_array(),"rotation":rotation.to_array(),"client_request_id":"physical-root"}),
+        );
+        desk.take(change, &ctx(&world), now);
+        let sent = sent(run(&mut desk, &world, now));
+        assert!(
+            matches!(&sent.command, BuildCmd::Transform { updates, .. } if updates.len()==1 && updates[0].linked && updates[0].scale.is_none())
+        );
+        assert_eq!(object_mut(&mut world).position, position);
+        assert_eq!(object_mut(&mut world).velocity, Vec3::X);
+        assert!(answer.try_recv().is_err());
+        echo(&mut world, &sent.command);
+        desk.tick_reads(&world, now);
+        let result = answered(&answer).expect("observed physical movement");
+        assert_eq!(result["done"], true);
+        assert_eq!(result["physical_motion"]["momentum"], "unknown");
+        assert_eq!(object_mut(&mut world).position, target);
+        assert_eq!(object_mut(&mut world).update_flags, flags);
+        assert_eq!(
+            world
+                .objects
+                .index_of_uuid(&DEMO_AGENT)
+                .and_then(|idx| world.objects.get(idx))
+                .map(|avatar| (avatar.parent_id, avatar.position, avatar.rotation)),
+            occupant
+        );
+    }
 }
 
 #[test]
