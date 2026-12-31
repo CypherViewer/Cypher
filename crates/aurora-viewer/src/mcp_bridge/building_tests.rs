@@ -1972,6 +1972,7 @@ fn duplicate_uses_native_copy_permission_and_reports_new_unconfirmed_root() {
 
 #[test]
 fn native_pivot_rotation_keeps_the_cut_prim_edge_fixed() {
+    use glam::Quat;
     let mut world = plaza();
     let mut desk = desk_with(allow_all());
     let now = Instant::now();
