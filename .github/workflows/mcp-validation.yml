@@ -1,0 +1,43 @@
+name: MCP validation
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mcp-validation.yml
+      - .github/actions/rust-cache/**
+      - crates/aurora-viewer/src/mcp_bridge/**
+      - crates/folderstorm-mcp-bridge/**
+      - crates/folderstorm-mcp/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mcp:
+    name: MCP bridge, binding and Build integration tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Rust stable
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: ./.github/actions/rust-cache
+        with:
+          name: tests
+      - name: MCP bridge tests
+        run: cargo test --profile ci --locked -p folderstorm-mcp-bridge
+      - name: MCP sidecar binding tests
+        run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
+      - name: Viewer Build MCP integration tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
