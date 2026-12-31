@@ -1024,6 +1024,9 @@ mod tests {
             tracks: vec![source, target],
             duration_ms: 1000,
             start_delay_ms: 0,
+            capture_controls: false,
+            camera: None,
+            script_diagnostics: Vec::new(),
         };
         assert!(config.validate().is_ok());
         let encoded = serde_json::to_value(&config).expect("config");
