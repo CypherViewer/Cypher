@@ -42,12 +42,12 @@ pub fn show(ctx: &egui::Context, p: &Palette, active: bool) -> bool {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return false;
     }
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("mcp_activity_perimeter")));
+    let painter = ctx.layer_painter(egui::LayerId::unique(egui::Order::Foreground, Id::unique("mcp_activity_perimeter")));
     painter.add(egui::Shape::mesh(perimeter(rect, p.success)));
     painter.rect_stroke(rect, 0.0, Stroke::new(2.0, p.success), StrokeKind::Inside);
     let top = (crate::ui::layout::work_area(ctx).top() - rect.top()).max(0.0) + 10.0;
     let mut cancelled = false;
-    egui::Area::new(Id::new("mcp_activity_banner"))
+    egui::Area::new(Id::unique("mcp_activity_banner"))
         .order(egui::Order::Foreground)
         .fade_in(false)
         .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))
@@ -57,7 +57,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, active: bool) -> bool {
                 ui.horizontal_wrapped(|ui| {
                     widgets::glyph(ui, "circle-filled", p.success, 12.0);
                     ui.label(RichText::new(aurora_i18n::tr!("fs-mcp-automation-active")).strong().color(p.ink));
-                    cancelled = widgets::flat_button(ui, p, &aurora_i18n::tr!("fs-mcp-automation-cancel")).clicked();
+                    cancelled = widgets::flat_button(ui, p, aurora_i18n::tr!("fs-mcp-automation-cancel")).clicked();
                 });
             });
         });
@@ -77,7 +77,7 @@ mod tests {
         assert!(mesh.vertices[..4].iter().all(|v| v.color.a() > 0));
         assert!(mesh.vertices[4..].iter().all(|v| v.color.a() == 0));
         assert_eq!(mesh.vertices[4].pos, rect.shrink(GRADIENT_WIDTH).min);
-        for triangle in mesh.indices.chunks_exact(3) {
+        for triangle in mesh.indices.as_chunks::<3>().0 {
             assert!(triangle.iter().any(|&index| index < 4));
             assert!(triangle.iter().any(|&index| index >= 4));
         }
