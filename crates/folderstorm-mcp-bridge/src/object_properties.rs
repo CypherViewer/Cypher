@@ -66,6 +66,7 @@ pub enum ValueKind {
     Rights,
     EffectiveRights,
     ActionDecisions,
+    ShapeControls,
     Enum,
 }
 
@@ -107,6 +108,7 @@ macro_rules! field {
             enum_values: match $path.as_bytes() {
                 b"face.texture_kind" => &["default", "blank", "transparent", "other"],
                 b"geometry.kind" => &["parametric", "sculpt", "mesh"],
+                b"physics.shape" => &["prim", "none", "convex_hull"],
                 _ => &[],
             },
         }
@@ -370,6 +372,15 @@ pub const FIELDS: &[FieldSpec] = &[
         false,
         None,
         "Parametric, sculpt or mesh; no asset identity."
+    ),
+    field!(
+        "geometry.native_controls",
+        ShapeControls,
+        "native UI units",
+        ViewerState,
+        false,
+        Some("build_object_shape"),
+        "Native numeric controls for canonical non-flexible parametric primitives, including degrees and hollow percent."
     ),
     field!(
         "geometry.profile_curve",
@@ -698,6 +709,123 @@ pub const FIELDS: &[FieldSpec] = &[
         "Main agent count in the matching main-region report."
     ),
     field!(
+        "physics.shape",
+        Enum,
+        "",
+        Received,
+        false,
+        Some("build_object_physics"),
+        "Simulator-reported physics shape type for this exact prim."
+    ),
+    field!(
+        "physics.density",
+        Number,
+        "kg/m^3",
+        Received,
+        false,
+        Some("build_object_physics"),
+        "Configured density; not measured mass."
+    ),
+    field!(
+        "physics.friction",
+        Number,
+        "ratio",
+        Received,
+        false,
+        Some("build_object_physics"),
+        "Configured friction when present in the capability response."
+    ),
+    field!(
+        "physics.restitution",
+        Number,
+        "ratio",
+        Received,
+        false,
+        Some("build_object_physics"),
+        "Configured restitution when present in the capability response."
+    ),
+    field!(
+        "physics.gravity_multiplier",
+        Number,
+        "ratio",
+        Received,
+        false,
+        Some("build_object_physics"),
+        "Configured gravity multiplier when present in the capability response."
+    ),
+    field!(
+        "physics.revision",
+        Text,
+        "",
+        Calculated,
+        false,
+        None,
+        "Complete fresh simulator physics baseline token for guarded per-link changes."
+    ),
+    field!(
+        "physics.data_age",
+        Number,
+        "s",
+        Calculated,
+        false,
+        None,
+        "Local elapsed time since the matching GetObjectPhysicsData reply."
+    ),
+    field!(
+        "physics.material_code",
+        Integer,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_physics"),
+        "Material preset from the object's native material update."
+    ),
+    field!(
+        "physics.linkset_physical",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_physics"),
+        "Physical flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.linkset_phantom",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_physics"),
+        "Phantom flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.linkset_temporary",
+        Bool,
+        "",
+        ViewerState,
+        false,
+        Some("build_object_physics"),
+        "Temporary flag of the currently observed linkset root."
+    ),
+    field!(
+        "physics.mass_kg",
+        Number,
+        "kg",
+        Received,
+        false,
+        None,
+        "Unavailable from the current native capability; no geometry-derived mass."
+    ),
+    field!(
+        "physics.mass",
+        Number,
+        "kg",
+        Received,
+        false,
+        None,
+        "Unsupported until actual simulator mass is available; never substitute density or zero."
+    ),
+    field!(
         "face.color",
         Rgba,
         "0..1",
@@ -768,33 +896,6 @@ pub const FIELDS: &[FieldSpec] = &[
         true,
         Some("build_object_material"),
         "Presence of material, no protected ID or override data."
-    ),
-    field!(
-        "physics.mass",
-        Number,
-        "kg",
-        Received,
-        false,
-        None,
-        "Unsupported until actual simulator mass is available; never substitute density or zero."
-    ),
-    field!(
-        "physics.shape",
-        Enum,
-        "",
-        Received,
-        false,
-        None,
-        "Native Physics panel support is tracked separately."
-    ),
-    field!(
-        "physics.density",
-        Number,
-        "kg/m^3",
-        Received,
-        false,
-        None,
-        "Native Physics panel support is tracked separately."
     ),
 ];
 

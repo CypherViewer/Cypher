@@ -19,6 +19,13 @@ pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
+pub const SHAPE: &str = "build_object_shape";
+pub const PHYSICS: &str = "build_object_physics";
+pub const BATCH_PREVIEW: &str = "build_batch_preview";
+pub const BATCH_START: &str = "build_batch_start";
+pub const BATCH_STATUS: &str = "build_batch_status";
+pub const BATCH_CANCEL: &str = "build_batch_cancel";
+pub const BATCH_RESTORE: &str = "build_batch_restore_preview";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
 pub const REZ_PRIMITIVE: &str = "build_rez_primitive";
@@ -55,7 +62,15 @@ pub fn is_change(tool: &str) -> bool {
     handles(tool)
         && !matches!(
             tool,
-            OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT
+            OBJECT_GET
+                | PERMISSIONS_GET
+                | PROPERTY_CATALOGUE
+                | OBJECT_INSPECT
+                | LINKSET_INSPECT
+                | BATCH_PREVIEW
+                | BATCH_STATUS
+                | BATCH_CANCEL
+                | BATCH_RESTORE
         )
 }
 
@@ -254,8 +269,54 @@ fn transform_schema() -> Value {
     })
 }
 
+fn shape_schema() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["object_id","revision","changes"],
+        "properties":{
+            "object_id":id(OBJECT_ID), "revision":id(EDIT_REVISION),
+            "changes":{"type":"object","minProperties":1,"additionalProperties":false,
+                "properties":{
+                    "cut":vector(2,0.0,1.0,"Native cut begin/end."),
+                    "slice":vector(2,0.0,1.0,"Native advanced cut begin/end."),
+                    "hollow":vector(1,0.0,95.0,"Hollow percent."),
+                    "hole":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"integer","enum":[0,16,32,48]}},
+                    "twist":vector(2,-360.0,360.0,"Begin/end in degrees; linear shapes use ±180."),
+                    "top":vector(2,-1.0,1.0,"Native top size/hole size; valid range depends on the shape."),
+                    "shear":vector(2,-0.5,0.5,"Native top shear."),
+                    "taper":vector(2,-1.0,1.0,"Native taper."),
+                    "skew":vector(1,-0.95,0.95,"Native skew."),
+                    "radius":vector(1,-1.0,1.0,"Native radius offset."),
+                    "turns":vector(1,1.0,4.0,"Native revolutions.")
+                }
+            }
+        }
+    })
+}
+
 fn face() -> Value {
     json!({"type": "integer", "minimum": 0, "maximum": FACES_MAX - 1, "description": "The face number, from build_object_get."})
+}
+
+fn batch_preview_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["tool","arguments"],"properties":{"tool":{"enum":[TRANSFORM,SURFACE,PHYSICS]},"arguments":{"type":"object","description":"Ordinary Build arguments including object_id and current revision; no client_request_id or asset-changing edits."}}}}}})
+}
+fn batch_plan_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"}}})
+}
+fn batch_restore_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"},"indices":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":0}}}})
+}
+
+fn physics_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{
+        "object_id":id(OBJECT_ID),"revision":id(REVISION),"physics_revision":id("Fresh physics.revision from a refreshed complete per-link inspection."),
+        "params":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+            "shape":{"enum":["prim","none","convex_hull"]},"density":{"type":"number","minimum":1,"maximum":22587},
+            "friction":{"type":"number","minimum":0,"maximum":255},"restitution":{"type":"number","minimum":0,"maximum":1},"gravity_multiplier":{"type":"number","minimum":-1,"maximum":28}}},
+        "flags":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{"physical":{"type":"boolean"},"phantom":{"type":"boolean"},"temporary":{"type":"boolean"}}},
+        "material_code":{"type":"integer","minimum":0,"maximum":6}
+    },"oneOf":[{"required":["params","physics_revision"]},{"required":["flags"]},{"required":["material_code"]}]})
 }
 
 fn surface_schema() -> Value {
@@ -356,6 +417,61 @@ fn object_next_owner_schema() -> Value {
 
 /// The building tools.
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_PREVIEW,
+            "Preview up to sixteen reversible native Build steps with exact object revisions, selected before-values and topology. No grid changes.",
+            batch_preview_schema,
+            GET_WAIT,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        also: Some(Class::Read),
+        ..change(
+            BATCH_START,
+            "Start a confirmed Build batch plan exactly once. Each step is rechecked and submitted through ordinary Build permissions and its own receipt. Poll build_batch_status for progress.",
+            Class::Build,
+            batch_plan_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_STATUS,
+            "Read batch per-step status, observed values and individual receipts.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_CANCEL,
+            "Stop unsent batch steps; any already sent operation may settle. Existing results remain available.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_RESTORE,
+            "Preview selective restoration of confirmed batch steps in reverse order, refusing changed fields or topology.",
+            batch_restore_schema,
+            GET_WAIT,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::PHYSICS,
+        ..change(
+            PHYSICS,
+            "Patch native per-link physics parameters with a complete refreshed physics_revision, change root flags, or select a native material preset. Provide one operation at a fresh object revision. Unrelated physics parameters and root flags are preserved; simulator readback verifies outcomes.",
+            Class::Build,
+            physics_schema,
+        )
+    },
     read(
         PROPERTY_CATALOGUE,
         "Discover supported versioned object property field paths, types, units, sources and edit commands. Reads no object or asset.",
@@ -403,6 +519,12 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
         "Move, turn or resize one rezzed prim (child position and rotation are parent local) you own, may modify and may move, not physical, at its revision: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
         Class::Build,
         transform_schema,
+    ),
+    change(
+        SHAPE,
+        "Edit native numeric shape controls on one standard non-flexible parametric prim with effective Modify permission. Read build_object_get with permissions=true first; geometry_controls shows the current native UI values. Face topology may change; reinspect after confirmation. Needs a client_request_id.",
+        Class::Build,
+        shape_schema,
     ),
     change(
         SURFACE,
@@ -462,7 +584,8 @@ mod tests {
             assert!(super::super::TOOLS.iter().all(|other| other.name != t.name), "{} unique", t.name);
             assert!(t.bound(), "{} bound to one login", t.name);
             match t.name {
-                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT => {
+                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT | BATCH_PREVIEW | BATCH_STATUS
+                | BATCH_CANCEL | BATCH_RESTORE => {
                     assert_eq!(t.class, Some(Class::Read), "{}", t.name);
                     assert!(!t.changes() && !needs_client_request_id(t.name) && !is_change(t.name));
                 }
@@ -489,7 +612,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 15);
+        assert_eq!(BUILDING_TOOLS.len(), 22);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
@@ -543,6 +666,7 @@ mod tests {
             LINK,
             UNLINK,
             TRANSFORM,
+            SHAPE,
             SURFACE,
             MATERIAL,
             REZ_PRIMITIVE,

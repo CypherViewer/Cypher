@@ -567,6 +567,19 @@ impl DemoSim {
                 }
                 Vec::new()
             }
+            BuildCmd::SetShape { handle, local_ids, shape } => {
+                let objects = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id).and_then(|i| world.objects.get(i)))
+                    .map(|object| {
+                        let mut update = super::replace::demo_update(object);
+                        update.volume = shape.to_params();
+                        update.volume.sculpt = object.volume.sculpt;
+                        update
+                    })
+                    .collect();
+                vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
+            }
             BuildCmd::SetTextures {
                 handle,
                 local_id,

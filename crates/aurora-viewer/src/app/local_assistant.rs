@@ -181,6 +181,9 @@ impl App {
         for want in mcp_bridge::object_wants() {
             self.local_assistant_object_want(want);
         }
+        for command in mcp_bridge::physics_wants() {
+            self.send(NetCommand::Build(command));
+        }
         // Folderstorm: scripts inside objects (mcp-task-scripts.md)
         self.local_assistant_task_script_frame();
         // Folderstorm: the test run's steps (mcp-script-testing.md)

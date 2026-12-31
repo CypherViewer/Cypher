@@ -67,6 +67,9 @@ pub const SCRIPT_TESTING: &str = "script_testing";
 /// Folderstorm: building (mcp-building.md): the `build_*` tools, the
 /// inventory permission tools and the `build` class.
 pub const BUILDING: &str = "building";
+/// Guarded per-link physics writes.
+pub const PHYSICS: &str = "physics";
+pub const BUILD_BATCH: &str = "build_batch";
 /// Folderstorm: gestures (mcp-gestures.md): the `gesture_*` tools and the
 /// `gestures` class.
 pub const GESTURES: &str = "gestures";
@@ -100,7 +103,9 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
     (RECORDING, 7),
-    (BUILDING, 5),    // Versioned property catalogue and selective inspection.
+    (BUILDING, 6), // Shared native primitive shape edits.
+    (PHYSICS, 1),
+    (BUILD_BATCH, 1),
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
     (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
     (CAMERA_READ, 1), // Folderstorm: camera read (mcp-uploads.md)
@@ -133,6 +138,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         crate::protocol::recording::CAMERA_FRAMES => 6,
         crate::protocol::recording::REPLAY => 7,
         crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
+        building::SHAPE => 6,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -364,7 +370,13 @@ mod tests {
     #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 5);
+        assert_eq!(current[BUILDING], 6);
+        let mut v5 = current.clone();
+        v5.insert(BUILDING.to_owned(), 5);
+        let shape = protocol::tool(building::SHAPE).expect("listed");
+        assert!(supports(&current, shape));
+        assert!(!supports(&v5, shape));
+        assert!(supports(&v5, protocol::tool(building::LINKSET_INSPECT).expect("listed")));
         let mut v4 = current.clone();
         v4.insert(BUILDING.to_owned(), 4);
         let page = protocol::tool(building::LINKSET_INSPECT).expect("listed");
@@ -493,6 +505,8 @@ mod tests {
                 SCRIPT_TESTING,
                 RECORDING,
                 BUILDING,
+                PHYSICS,
+                BUILD_BATCH,
                 GESTURES,
                 POSING,
                 CAMERA_READ,

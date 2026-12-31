@@ -44,9 +44,9 @@ This initial matrix is based on the native Build modules and existing MCP action
 | Object: position, rotation, size (`build/ui/object.rs`) | `build_object_transform`; root and child transforms, guarded by current revision | `transform.*`; local frame explicitly reported, physical manipulation #54 |
 | Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases | Root, parent and loaded member UUIDs; complete linkset inspection #50 |
 | Object: rez, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` delete/return | Existing receipt and confirmation rules; no property value inferred from a rez or deletion |
-| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; no complete editing or inspection of native parameters | #50 inspection, #51 edit parity |
+| Object: full shape parameters, mesh/sculpt, taper, cuts, hollow, twist, shear, path and profile | Primitive rez supports four base shapes; `build_object_shape` edits existing standard parametric prims | Numeric UI controls and normalized inspection; type conversion, flex and unusual primitives remain #51 |
 | Features: physical, phantom, temporary, flex, light, projector, animated mesh, materials | Existing flags read only; no complete feature edit parity | `flags.*` only; #51 feature editing, #54 physical interaction |
-| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | No current MCP per-link physics read/edit | Mass, shape and density explicitly unsupported until sourced; #52. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
+| Physics: shape, friction, density, gravity multiplier, restitution, physical material and collision display (`build/ui/features.rs`) | Selective per-link read from GetObjectPhysicsData | Explicit shape and material fields when returned, no mass estimate; #52 guarded writes and remaining diagnostics. No fabricated collision dimensions or mass. Native collision visualization is viewer-local |
 | Texture: color/opacity, glow, fullbright, legacy UV transform (`build/ui/texture`) | `build_object_surface` with existing permissions; refuses PBR face | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` |
 | Texture: texture selection, normal/specular materials, bump/shiny/media, alpha modes, PBR materials and overrides | Texture selection via eligible inventory item; `build_object_material` applies a full-rights material and clears overrides | Safe texture classification and PBR presence only; #53 full face/material/override inspection and edit parity |
 | Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools | Contents are a separate snapshot with independent rights; #50 integrates selectors; no protected asset IDs |
@@ -87,3 +87,97 @@ not exact mesh bounds or physics hulls. Motion is the last stored report with
 no inferred timing or coordinate frame for ambiguous simulator fields.
 Protected asset identifiers remain absent. The collision shape/material
 inspection and full contents metadata remain tracked under #52 and #50.
+
+## Native numeric shape editing (Build capability v6)
+
+Read an exact prim with `build_object_get` and `permissions=true` to obtain
+a guarded revision and `geometry_controls` (also `geometry.native_controls` in selective inspection) expressed in the native Build UI's
+units. Standard non-flexible parametric box, cylinder, prism, sphere, torus,
+tube and ring shapes are eligible when the existing effective Modify,
+rezzed, region, RLVa and physical-state guards permit the edit. Use the
+`action_permissions.shape` result and the command-specific validation.
+
+```json
+{"object_id":"00000000-0000-0000-0000-000000000001","revision":"rev-example","changes":{"cut":[0.15,0.9],"hollow":[25],"twist":[0,36],"slice":[0,0.75]},"client_request_id":"shape-trial-1"}
+```
+
+`build_object_shape` accepts native `cut` and `slice` pairs, `hollow`
+percent, `hole` code (0, 16, 32 or 48), begin/end `twist` in degrees,
+`top`, `shear`, `taper`, `skew`, `radius`, and `turns`. The
+single-number controls use one-element arrays just as the browser's native
+numeric editor does. The UI conversion determines which of path/profile
+cut is shown as cut or slice and which shape-specific numeric limits apply.
+The separate `geometry.*` inspection values retain their normalized
+data units. The response describes the expected packed-then-decoded geometry
+and computed face count; confirmation requires a later full object update
+showing the packed shape.
+
+A changed shape invalidates older edit revisions, including for face
+operations. Reinspect the object and affected faces before editing textures
+or materials. Server face remapping is not inferred, and the offline
+simulator fixture verifies shape readback without emulating server texture
+remapping. Base-type conversion, flexible, sculpted, mesh and noncanonical
+shape editing remain outside this initial #51 delivery.
+
+## Per-link physics inspection
+
+Request `build_object_inspect` or `build_linkset_inspect` with
+`refresh=true` and selected fields such as `physics.shape`,
+`physics.density`, `physics.friction`, `physics.restitution`,
+`physics.gravity_multiplier` and `physics.data_age`. One native
+GetObjectPhysicsData capability request covers the permitted prims in a
+page. The reply is associated with exact object UUID, observed root,
+region and local ID, independent of the native Build selection. It is
+ignored when it no longer matches the target. Shape-only reports do
+not produce zero or assumed material values, and malformed numeric
+fields are unknown. Without a refresh, retained reports are labelled
+cached and values older than 120 seconds are stale.
+
+`physics.linkset_physical`, `physics.linkset_phantom` and
+`physics.linkset_temporary` read the root's current flags for a child.
+`physics.material_code` describes the prim's existing material preset.
+`physics.mass_kg` is explicitly unsupported because the capability does
+not report mass. Geometry-derived mass, inertia, collision contacts,
+per-link physics mutation and recording refresh cadence remain open in
+#52/#57. The native panel uses the same optional-field parser so a
+shape-only response preserves its existing material settings.
+
+### Guarded physics writes
+
+`build_object_physics` accepts one of three operations at a current object
+revision: `params` (shape, density, friction, restitution, gravity multiplier),
+root `flags` (physical, phantom, temporary), or a native `material_code` (0–6).
+For parameter patches, refresh `physics.revision` together with the desired
+physics fields using `build_object_inspect`. The token is issued only for a fresh,
+complete per-link capability response. A shape-only report cannot authorize an
+ExtraPhysics message that would guess other material parameters. Root shape None
+and unverified mesh prim-shape changes are refused. Parameter edits preserve all
+unrequested values and the current root flags, even when a child's flag copy is
+stale. Full simulator readback must match the expected complete parameter set.
+Root flags and material codes require a subsequent full object update. Enabling
+physics may change simulator motion. Refresh the materials after a preset change.
+
+### Reversible Build batches
+
+`build_batch_preview` takes up to 16 ordered steps using ordinary
+`build_object_transform`, `build_object_surface` or `build_object_physics`
+arguments and current object revisions. It validates each action, captures
+selected before-values and current link relationships, and returns a five-minute
+plan with normalized requests. Asset-changing, material-preset and topology
+changes are excluded because their previous state may not be safely restorable.
+Use one patch per operation and target (one per face for surface edits).
+
+`build_batch_start` takes the plan ID and a request ID. Steps run sequentially
+through the ordinary Build permission and receipt path, with fresh revisions and
+a check that the selected before-values and link topology still match. Poll
+`build_batch_status` for individual operation IDs, observed values, and refused or
+unconfirmed steps. A failure stops the remaining steps; the simulator does not
+provide atomic transactions. `build_batch_cancel` cancels unsent steps and
+preserves the report of already sent operations.
+
+`build_batch_restore_preview` creates a fresh reverse-order plan for observed
+steps. Optionally select step indices. If a selected field no longer matches its
+observed post-edit value, or link topology changed, restoration is refused. The
+restore uses the same bounded, verified path and preserves unrelated channels.
+Tolerance is 0.01 m for position, 0.1 degrees for rotation, texture-entry wire
+quantization for colors/glow and the native physics/transform readback tolerances.

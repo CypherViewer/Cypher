@@ -60,7 +60,7 @@ use folderstorm_mcp_bridge::protocol::{self, ASK_TIMEOUT, BAKE_WAIT_DEFAULT, BAK
 use folderstorm_mcp_bridge::receipts::{self, Admission, Late, Ledger, Receipt, State, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
 use folderstorm_mcp_bridge::server::VIEWER_TIMEOUT;
-use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Permissions, ToolError, binding};
+use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Level, Permissions, ToolError, binding};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -234,6 +234,7 @@ pub struct Desk {
     /// Folderstorm: this login's object revisions, edits and rezzes.
     building: Building,
     recordings: super::recording::Recordings,
+    build_batches: building::batch::Batches,
     /// Folderstorm: this login's gesture reads and the assistant's playback.
     gestures: Gestures,
     /// Folderstorm: the assistant's pose session, presets and saves.
@@ -720,6 +721,59 @@ impl Desk {
                 Err(e) => return call.answer(Err(e)),
             }
         }
+        // Reversible Build batch commands retain their own plan lifecycle, while
+        // every actual world change enters the ordinary receipt and permission path.
+        if matches!(
+            call.tool.as_str(),
+            build_tool::BATCH_PREVIEW
+                | build_tool::BATCH_START
+                | build_tool::BATCH_STATUS
+                | build_tool::BATCH_CANCEL
+                | build_tool::BATCH_RESTORE
+        ) {
+            let result = match call.tool.as_str() {
+                build_tool::BATCH_PREVIEW => self.build_batches.preview(&self.building, &self.objects, cx, &call.arguments, now),
+                build_tool::BATCH_RESTORE => self
+                    .build_batches
+                    .restore(&mut self.building, &self.objects, cx, &call.arguments, now),
+                _ => {
+                    let Some(id) = call.arguments["plan_id"].as_str().map(str::to_owned) else {
+                        return call.answer(Err(ToolError::new(ErrorCode::InvalidArguments, "plan_id required")));
+                    };
+                    if call
+                        .arguments
+                        .as_object()
+                        .is_none_or(|args| args.keys().any(|key| key != "plan_id"))
+                    {
+                        return call.answer(Err(ToolError::new(ErrorCode::InvalidArguments, "unknown batch argument")));
+                    }
+                    match call.tool.as_str() {
+                        build_tool::BATCH_START if self.permissions.level(Class::Build) == Level::Never => {
+                            Err(ToolError::new(ErrorCode::PermissionDenied, "Build access required"))
+                        }
+                        build_tool::BATCH_START => self.build_batches.start(&id, now),
+                        build_tool::BATCH_CANCEL => match self.build_batches.cancel(&id) {
+                            Ok(request) => {
+                                if let Some(request) = request {
+                                    let operation = self.receipts.with(|ledger| {
+                                        ledger
+                                            .find_request(self.session.as_deref(), &request)
+                                            .map(|receipt| receipt.operation_id.clone())
+                                    });
+                                    if let Some(operation) = operation {
+                                        let _ = self.cancel(&operation, false);
+                                    }
+                                }
+                                self.build_batches.status(&id)
+                            }
+                            Err(error) => Err(error),
+                        },
+                        _ => self.build_batches.status(&id),
+                    }
+                }
+            };
+            return call.answer(result);
+        }
         // Folderstorm: an object change is planned against its snapshot
         let planned = if objects::handles(&call.tool) {
             self.objects.plan(&call, cx, now, false)
@@ -1143,6 +1197,7 @@ impl Desk {
         // Folderstorm: the old login's receipts and plans go (Activity
         // lines stay)
         self.plans = Plans::default();
+        self.build_batches = Default::default();
         self.late.clear();
         self.receipts.with(receipts::Store::clear);
         self.content.clear(&refusal); // Folderstorm: content editing
@@ -1231,6 +1286,7 @@ impl Desk {
             || self.testing.automation_in_progress()
             || self.held_input.active(Instant::now())
             || self.recordings.automation_in_progress()
+            || self.build_batches.busy()
     }
 
     fn end_activity(&mut self, refusal: ToolError) {
@@ -1279,6 +1335,8 @@ impl Desk {
             old.recordings.stop_all(now, "access_off");
         }
         self.recordings = old.recordings;
+        old.build_batches.close();
+        self.build_batches = old.build_batches;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay
         old.gestures.clear(&refusal);
@@ -1751,6 +1809,23 @@ impl Desk {
 
     /// Folderstorm: once per frame, the reads that wait or follow the
     /// inventory (phase 3).
+    pub(crate) fn build_batch_busy(&self) -> bool {
+        self.build_batches.busy()
+    }
+
+    pub(crate) fn tick_build_batch(&mut self, cx: &Ctx, now: Instant) {
+        if let Some(call) = self.build_batches.tick(
+            &mut self.building,
+            &self.objects,
+            cx,
+            now,
+            self.permissions.level(Class::Build),
+            self.permissions.check(Class::Read).is_ok(),
+        ) {
+            self.take(call, cx, now);
+        }
+    }
+
     pub fn tick_reads(&mut self, world: &crate::world::World, now: Instant) {
         self.journal.follow(&world.inventory, now);
         landmark::tick(&mut self.landmarks, world, now);

@@ -146,7 +146,7 @@ pub struct VolumeParams {
 }
 
 /// Raw quantized shape fields as sent in the full `ObjectUpdate` message.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct RawShape {
     pub path_curve: u8,
     pub profile_curve: u8,

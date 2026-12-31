@@ -121,6 +121,7 @@ mod linking;
 pub mod manip;
 mod material_preview;
 pub mod mesh_physics;
+pub(crate) mod shape_edit;
 use material_preview::MaterialTabKey;
 pub mod materials;
 mod new_defaults;
