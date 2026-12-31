@@ -304,7 +304,7 @@ impl Recordings {
             let source = Uuid::parse_str(&track.object_id).map_err(|_| invalid("invalid recorded diagnostic source"))?;
             let diagnostic_source = run.diagnostics.selected(source).then_some(source);
             if let Some(source) = diagnostic_source {
-                super::super::objects::diagnostic_owner(world, source)?;
+                objects.diagnostic_owner(&cx.objects, source)?;
             }
             let storage = run.writer.status();
             if let Some(context) = &mut context {
@@ -376,9 +376,15 @@ impl Recordings {
                     let result = camera_access
                         .and_then(|()| query.tracks.iter().try_for_each(|track| authorize(objects, world, track, now)))
                         .and_then(|()| {
-                            query
-                                .diagnostic_source
-                                .map_or(Ok(()), |source| super::super::objects::diagnostic_owner(world, source))
+                            query.diagnostic_source.map_or(Ok(()), |source| {
+                                objects.diagnostic_owner(
+                                    &super::super::objects::Scene {
+                                        world: Some(world),
+                                        props: &[],
+                                    },
+                                    source,
+                                )
+                            })
                         })
                         .and_then(|()| result.map_err(|_| err(ErrorCode::Internal, "could not reconstruct recorded window")));
                     call.answer(result);

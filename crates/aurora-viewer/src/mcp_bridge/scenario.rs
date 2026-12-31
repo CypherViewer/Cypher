@@ -144,12 +144,18 @@ impl Run {
             }
         })
     }
-    fn finish_trial(&mut self, recordings: &mut Recordings, lease: &mut held_input::Lease, cx: &Ctx, now: Instant) {
+    fn finish_trial(&mut self, recordings: &mut Recordings, lease: &mut held_input::Lease, cx: &Ctx, objects: &Objects, now: Instant) {
         lease.clear();
         let id = self.recording_id.take();
         let storage = id.as_ref().and_then(|id| {
             recordings
-                .call(tools::STOP, &json!({"viewer_session":self.session,"recording_id":id}), cx, now)
+                .call(
+                    tools::STOP,
+                    &json!({"viewer_session":self.session,"recording_id":id}),
+                    cx,
+                    objects,
+                    now,
+                )
                 .ok()
         });
         let trial = &self.plan.trials[self.trial];
@@ -430,7 +436,7 @@ impl Runner {
             if let Some(id) = run.applied_batches.last() {
                 let _ = batches.cancel(id);
             }
-            run.finish_trial(recordings, lease, cx, now);
+            run.finish_trial(recordings, lease, cx, objects, now);
             return;
         }
         let pose = match target_pose(objects, cx, &run.plan, run.target) {
@@ -440,7 +446,7 @@ impl Runner {
                     let _ = batches.cancel(id);
                 }
                 run.fail(reason);
-                run.finish_trial(recordings, lease, cx, now);
+                run.finish_trial(recordings, lease, cx, objects, now);
                 return;
             }
         };
@@ -449,7 +455,7 @@ impl Runner {
                 let _ = batches.cancel(id);
             }
             run.fail("build_permission_revoked");
-            run.finish_trial(recordings, lease, cx, now);
+            run.finish_trial(recordings, lease, cx, objects, now);
             return;
         }
         if !run.setup_complete {
@@ -458,7 +464,7 @@ impl Runner {
                 run.setup_complete = true;
             } else if !may_build {
                 run.fail("build_permission_revoked");
-                run.finish_trial(recordings, lease, cx, now);
+                run.finish_trial(recordings, lease, cx, objects, now);
                 return;
             } else if let Some(id) = &run.setup_batch {
                 match batches.status(id) {
@@ -469,7 +475,7 @@ impl Runner {
                     }
                     _ => {
                         run.fail("scenario_setup_partial");
-                        run.finish_trial(recordings, lease, cx, now);
+                        run.finish_trial(recordings, lease, cx, objects, now);
                         return;
                     }
                 }
@@ -487,7 +493,7 @@ impl Runner {
                     }
                     Err(_) => run.fail("scenario_setup_preview_refused"),
                 }
-                run.finish_trial(recordings, lease, cx, now);
+                run.finish_trial(recordings, lease, cx, objects, now);
                 return;
             }
         }
@@ -499,12 +505,18 @@ impl Runner {
             if !settled {
                 run.settled_since = None;
             } else if now.saturating_duration_since(*run.settled_since.get_or_insert(now)) >= Duration::from_millis(initial.settle_ms) {
-                let create=recordings.call(tools::CREATE,&json!({"viewer_session":run.session,"client_request_id":format!("{}-{}-{}",run.id,run.trial,run.repetition),"config":run.plan.capture}),cx,now);
+                let create=recordings.call(tools::CREATE,&json!({"viewer_session":run.session,"client_request_id":format!("{}-{}-{}",run.id,run.trial,run.repetition),"config":run.plan.capture}),cx,objects,now);
                 let id = create.ok().and_then(|result| result["recording_id"].as_str().map(str::to_owned));
                 if let Some(id) = id {
                     run.recording_id = Some(id.clone());
                     if recordings
-                        .call(tools::START, &json!({"viewer_session":run.session,"recording_id":id}), cx, now)
+                        .call(
+                            tools::START,
+                            &json!({"viewer_session":run.session,"recording_id":id}),
+                            cx,
+                            objects,
+                            now,
+                        )
                         .is_ok()
                     {
                         let forward = pose.rotation * Vec3::X;
@@ -531,12 +543,12 @@ impl Runner {
                     }
                 }
                 run.fail("capture_start_failed");
-                run.finish_trial(recordings, lease, cx, now);
+                run.finish_trial(recordings, lease, cx, objects, now);
                 return;
             }
             if now.saturating_duration_since(run.waiting_since) >= Duration::from_millis(initial.timeout_ms) {
                 run.fail("initial_pose_did_not_settle");
-                run.finish_trial(recordings, lease, cx, now);
+                run.finish_trial(recordings, lease, cx, objects, now);
             }
             return;
         }
@@ -559,7 +571,7 @@ impl Runner {
         }
         run.last = Some(pose);
         let Some(step) = run.plan.trials[run.trial].steps.get(run.step).cloned() else {
-            run.finish_trial(recordings, lease, cx, now);
+            run.finish_trial(recordings, lease, cx, objects, now);
             return;
         };
         let first = run.step_since.is_none();
@@ -632,7 +644,7 @@ impl Runner {
                         elapsed_us: trial_time,
                     });
                 }
-                if recordings.call(tools::MARK,&json!({"viewer_session":run.session,"recording_id":run.recording_id,"client_request_id":format!("step-{}",run.step),"text":label,"tags":["scenario"]}),cx,now).is_err(){run.fail("marker_failed");}
+                if recordings.call(tools::MARK,&json!({"viewer_session":run.session,"recording_id":run.recording_id,"client_request_id":format!("step-{}",run.step),"text":label,"tags":["scenario"]}),cx,objects,now).is_err(){run.fail("marker_failed");}
                 true
             }
         };
@@ -646,7 +658,7 @@ impl Runner {
             run.step_since = None;
         }
         if run.stop_requested {
-            run.finish_trial(recordings, lease, cx, now);
+            run.finish_trial(recordings, lease, cx, objects, now);
         }
     }
 }

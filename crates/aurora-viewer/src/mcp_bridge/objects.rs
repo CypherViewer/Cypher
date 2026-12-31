@@ -435,26 +435,6 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
     }
 }
 
-/// Strict current-world authorization for opt-in script diagnostics. Unlike
-/// ordinary cached Build reads, the source must have a confirmed personal
-/// owner in the current received linkset (including the root) on every read.
-pub(super) fn diagnostic_owner(world: &World, object: Uuid) -> Result<(), ToolError> {
-    if world.rlva.has("showloc") || world.agent_id.is_nil() {
-        return Err(not_allowed("current privacy restriction prevents script diagnostics"));
-    }
-    let Found::Ok(target) = target(world, None, object, None, Access::Owner)? else {
-        return Err(err(ErrorCode::NotReady, "script diagnostic source ownership is unknown"));
-    };
-    if world
-        .objects
-        .get(target.root_idx)
-        .is_none_or(|root| root.owner_id != world.agent_id)
-    {
-        return Err(not_allowed("script diagnostic source root must have current personal ownership"));
-    }
-    Ok(())
-}
-
 /// The task item's rights for the agent, as the Contents tab reads them.
 pub(super) fn rights(item: &TaskItem, agent: Uuid) -> (bool, bool, bool) {
     let mask = actions::task_agent_mask(item, agent);
@@ -1736,6 +1716,33 @@ impl Objects {
                     .or_else(|| (!root.owner_id.is_nil()).then_some(root.owner_id))
                     == Some(world.agent_id)
         })
+    }
+
+    /// Confirm a selected script diagnostic source via the shared native
+    /// ownership path. Simulator updates may omit owner UUIDs; a received
+    /// ObjectProperties owner supplies that identity while current root flags,
+    /// region and RLVa checks continue to gate every capture and retrieval.
+    pub(super) fn diagnostic_owner(&self, scene: &Scene, object: Uuid) -> Result<(), ToolError> {
+        let world = scene
+            .world
+            .ok_or_else(|| err(ErrorCode::NotReady, "script diagnostic world is not ready"))?;
+        if world.rlva.has("showloc") || world.agent_id.is_nil() {
+            return Err(not_allowed("current privacy restriction prevents script diagnostics"));
+        }
+        let target = self.prim(scene, world, object)?;
+        let conflicting_owner = [target.idx, target.root_idx].into_iter().any(|idx| {
+            world
+                .objects
+                .get(idx)
+                .is_some_and(|prim| !prim.owner_id.is_nil() && prim.owner_id != world.agent_id)
+        });
+        if conflicting_owner
+            || self.owner(scene, target.root, None).is_some_and(|owner| owner != world.agent_id)
+            || !self.personal_build_owner(scene, world, &target)
+        {
+            return Err(not_allowed("script diagnostic source must have current personal ownership"));
+        }
+        Ok(())
     }
 
     /// None while an object's claimed personal ownership is unknown; the
