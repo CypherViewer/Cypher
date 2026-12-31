@@ -3195,6 +3195,34 @@ fn scenario_repeats_matched_passive_trials_and_releases_controls_on_cancel() {
     desk.close();
 }
 
+fn scenario_view<'a>(world: &'a World, session: &str) -> Ctx<'a> {
+    let mut view = ctx(world);
+    view.viewer_session = Some(session.to_owned());
+    view.nav.in_world = true;
+    view.nav.world = Some(world);
+    view
+}
+
+fn scenario_frame(desk: &mut Desk, world: &mut World, session: &str, t: Instant) {
+    desk.tick_reads(world, t);
+    let view = scenario_view(world, session);
+    desk.tick_scenario(&view, t);
+    desk.tick_build_batch(&view, t);
+    if let Some(pending) = desk.tick(&IDLE, t).into_iter().next() {
+        let login = desk.login();
+        let pending = desk
+            .recheck(pending, login, Some(session.to_owned()), &view, t)
+            .expect("scenario native send recheck");
+        let planned = desk.building_plan(&pending, &view, t).expect("native build plan");
+        let Work::Build(send) = planned.work else {
+            panic!("expected native setup command")
+        };
+        desk.build_sending(pending, &send, planned.reply, world, t);
+        echo(world, &send.command);
+        desk.tick_reads(world, t);
+    }
+}
+
 #[test]
 fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
     use folderstorm_mcp_bridge::protocol::recording::SCENARIO;
@@ -3216,32 +3244,6 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
         "initial":{"position":position,"rotation":rotation,"position_tolerance_m":0.1,"rotation_tolerance_rad":0.1,"max_speed_mps":0.1,"settle_ms":100,"timeout_ms":1500},
         "capture":{"tracks":[{"track_id":"box","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":5}}],"duration_ms":3000},
         "trials":[{"id":"baseline","repetitions":1,"setup":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"scale":configured_scale.to_array()}}],"steps":[{"kind":"wait","duration_ms":500}],"assertions":[{"metric":"travel","min":0,"max":0.1}]}]});
-    fn view_of<'a>(world: &'a World, session: &str) -> Ctx<'a> {
-        let mut view = ctx(world);
-        view.viewer_session = Some(session.to_owned());
-        view.nav.in_world = true;
-        view.nav.world = Some(world);
-        view
-    }
-    let frame = |desk: &mut Desk, world: &mut World, t: Instant| {
-        desk.tick_reads(world, t);
-        let view = view_of(world, &session);
-        desk.tick_scenario(&view, t);
-        desk.tick_build_batch(&view, t);
-        if let Some(pending) = desk.tick(&IDLE, t).into_iter().next() {
-            let login = desk.login();
-            let pending = desk
-                .recheck(pending, login, Some(session.clone()), &view, t)
-                .expect("scenario native send recheck");
-            let planned = desk.building_plan(&pending, &view, t).expect("native build plan");
-            let Work::Build(send) = planned.work else {
-                panic!("expected native setup command")
-            };
-            desk.build_sending(pending, &send, planned.reply, world, t);
-            echo(world, &send.command);
-            desk.tick_reads(world, t);
-        }
-    };
     for (case, (recorded_build, conflict)) in [(false, false), (true, false), (false, true)].into_iter().enumerate() {
         let start = now + Duration::from_secs(case as u64 * 5);
         let mut trial_plan = plan.clone();
@@ -3253,12 +3255,12 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
             ]);
         }
         let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":trial_plan}));
-        desk.take(request, &view_of(&world, &session), start);
+        desk.take(request, &scenario_view(&world, &session), start);
         assert_eq!(answered(&answer).expect("scenario start")["phase"], "settling");
         let mut injected = false;
         for i in 1..70 {
             let t = start + Duration::from_millis(i * 50);
-            frame(&mut desk, &mut world, t);
+            scenario_frame(&mut desk, &mut world, &session, t);
             if conflict && !injected && i >= 8 && object_mut(&mut world).scale.distance(configured_scale) < 0.01 {
                 object_mut(&mut world).scale = configured_scale * 1.1;
                 injected = true;
@@ -3269,7 +3271,7 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let (report, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
-        desk.take(report, &view_of(&world, &session), start + Duration::from_secs(4));
+        desk.take(report, &scenario_view(&world, &session), start + Duration::from_secs(4));
         let result = answered(&answer).expect("report");
         if conflict {
             assert!(injected);
@@ -3295,6 +3297,72 @@ fn scenario_restores_confirmed_setup_and_reports_external_conflict() {
             }
         }
     }
+    desk.close();
+}
+
+#[test]
+fn scenario_repeats_platform_cycle_and_distinguishes_short_travel_from_missing_data() {
+    use folderstorm_mcp_bridge::protocol::recording::SCENARIO;
+    let mut world = plaza();
+    let now = Instant::now();
+    let object = object_mut(&mut world);
+    object.owner_id = DEMO_AGENT;
+    object.velocity = Vec3::ZERO;
+    let initial = object.position;
+    let rotation = object.rotation.to_array();
+    let region = object.key.region;
+    let mut desk = desk_with(allow_all());
+    let session = format!("vs-{}", Uuid::new_v4().simple());
+    desk.set_login(1, Some(session.clone()));
+    revision(&mut desk, &world, now);
+    let cycle = |id: &str, repetitions: u32, height: f32| {
+        json!({"id":id,"repetitions":repetitions,"steps":[
+            {"kind":"build","patches":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"position":(initial+Vec3::Z*height).to_array()}}],"timeout_ms":750},
+            {"kind":"wait","duration_ms":600},
+            {"kind":"mark","label":"open"},
+            {"kind":"build","patches":[{"tool":"build_object_transform","arguments":{"object_id":the_box(),"position":initial.to_array()}}],"timeout_ms":750},
+            {"kind":"wait","duration_ms":250}
+        ],"assertions":[{"metric":"path_distance","min":1.9,"max":2.1}]})
+    };
+    let plan = json!({"version":1,"fixture_id":"platform-cycle","mode":"demo","target":the_box(),"expected_region":region,
+        "initial":{"position":initial.to_array(),"rotation":rotation,"position_tolerance_m":0.1,"rotation_tolerance_rad":0.1,"max_speed_mps":0.1,"settle_ms":100,"timeout_ms":1500},
+        "capture":{"tracks":[{"track_id":"platform","object_id":the_box(),"fields":["transform.position","motion.speed"],"cadence":{"mode":"hz","hz":5}}],"duration_ms":4000},
+        "trials":[cycle("matched",2,1.0),cycle("regression",1,0.5),cycle("missing",1,1.0)]});
+    let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"start","plan":plan}));
+    desk.take(request, &scenario_view(&world, &session), now);
+    assert_eq!(answered(&answer).expect("platform scenario start")["phase"], "settling");
+    let mut tick = now;
+    let mut injected_gap = false;
+    let mut result = Value::Null;
+    for _ in 0..300 {
+        tick += Duration::from_millis(50);
+        scenario_frame(&mut desk, &mut world, &session, tick);
+        let (request, answer) = call(SCENARIO, json!({"viewer_session":session,"action":"report"}));
+        desk.take(request, &scenario_view(&world, &session), tick);
+        result = answered(&answer).expect("platform report");
+        if !injected_gap && result["phase"] == "running" && result["trial_index"] == 2 && result["step"] == 1 {
+            // Delay the next observation past the trace continuity bound.
+            tick += Duration::from_millis(400);
+            injected_gap = true;
+        }
+        if !desk.scenario_busy() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(injected_gap);
+    assert_eq!(result["phase"], "complete", "{result}");
+    let reports = result["reports"].as_array().expect("four platform cycles");
+    assert_eq!(reports.len(), 4);
+    for (report, expected) in reports.iter().zip(["pass", "pass", "fail", "inconclusive"]) {
+        assert_eq!(report["outcome"], expected, "{report}");
+        assert_eq!(report["cleanup"]["world_restore"]["state"], "restored");
+        assert_eq!(report["cleanup"]["controls_released"], true);
+        assert!(report["recording_id"].is_string());
+    }
+    assert_eq!(reports[3]["assertions"][0]["observed"], Value::Null);
+    assert!(position(&world).distance(initial) < 0.01);
+    assert!(desk.held_input_frame(true, tick).is_empty());
     desk.close();
 }
 
