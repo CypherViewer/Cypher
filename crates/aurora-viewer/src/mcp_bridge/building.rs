@@ -259,6 +259,12 @@ fn pbr(world: &World, idx: usize, face: u8) -> Option<Uuid> {
 /// rotation, scale, flags, linked prims, faces, PBR materials.
 pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
     let mut h = DefaultHasher::new();
+    // A role or active-group change can revoke a grant before the next
+    // object update arrives. Never use an earlier revision across it.
+    world.groups.active.hash(&mut h);
+    for membership in &world.groups.groups {
+        (membership.id, membership.powers).hash(&mut h);
+    }
     if let Some(o) = world.objects.get(idx) {
         for v in [o.position.to_array(), o.scale.to_array()] {
             v.iter().for_each(|c| c.to_bits().hash(&mut h));
@@ -277,6 +283,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
                     p.key.local_id,
                     p.parent_id,
                     p.update_flags,
+                    p.owner_id,
                     p.extra.extended_mesh_flags,
                 )
                     .hash(&mut h);
@@ -409,10 +416,89 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
     })
 }
 
+/// Permission-level eligibility, recomputed from the same native guards at
+/// commit. An eligible action still has to pass its operation-specific checks.
+fn action_permissions(world: &World, target: &Target, personal: bool, props: Option<&aurora_net::build::ObjectProps>) -> Value {
+    let root_flags = world.objects.get(target.root_idx).map_or(0, |root| root.update_flags);
+    let rezzed = crate::build::contents_drop::linkset(world, target.idx).is_some_and(|(_, worn)| !worn);
+    let editable = rezzed && root_flags & FLAGS_USE_PHYSICS == 0;
+    let modify = crate::build::can_modify(world, target.idx);
+    let root_move = root_flags & flags::OBJECT_MOVE != 0;
+    let move_native = crate::build::can_transform(world, target.idx, target.idx != target.root_idx, crate::build::EditMode::Move);
+    let resize_native = crate::build::can_transform(world, target.idx, target.idx != target.root_idx, crate::build::EditMode::Stretch)
+        && (target.idx != target.root_idx || linked(world, target.idx) == 0);
+    let decision = |eligible: bool, reason: &str| json!({"eligible":eligible,"reason":if eligible {"permission_granted"} else {reason}});
+    let edit = |allowed| {
+        decision(
+            editable && allowed,
+            if editable { "native_permission_denied" } else { "physical_or_worn" },
+        )
+    };
+    let owner_edit = decision(
+        personal && editable && modify && root_move,
+        if personal {
+            "native_permission_denied"
+        } else {
+            "personal_owner_required"
+        },
+    );
+    json!({
+        "move":edit(move_native),
+        "rotate":edit(move_native),
+        "resize":edit(resize_native),
+        "surface":edit(modify),
+        "material":edit(modify),
+        "name":edit(modify),
+        "description":edit(modify),
+        "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
+        "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
+        "delete":owner_edit,
+        "return":owner_edit,
+        "contents":decision(personal && modify, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "take":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "copy":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx && root_flags & flags::OBJECT_COPY != 0, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "next_owner":decision(personal && modify && rezzed && target.idx == target.root_idx && props.is_some_and(|p|p.owner_id == world.agent_id && p.owner_mask & actions::TRANSFER != 0), if personal {"fresh_owner_transfer_permission_required"} else {"personal_owner_required"}),
+        "export_asset":decision(false,"asset_specific_permission_required")
+    })
+}
+
 fn new_revision_id() -> Result<String, ToolError> {
     receipts::new_operation_id()
         .map(|id| id.replacen("op-", "rev-", 1))
         .map_err(|e| err(ErrorCode::Internal, e.to_string()))
+}
+
+/// Each action asks only for its own native permissions. Personal ownership
+/// remains required for operations which remove or transfer an object.
+#[derive(Clone, Copy)]
+enum EditAuthority {
+    Owner,
+    Transform,
+    Modify,
+    Link,
+}
+
+/// The server properties relevant to a fresh guarded edit. Raw permission
+/// masks are retained only internally for the revision check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PermissionStamp {
+    owner: Uuid,
+    group: Uuid,
+    masks: [u32; 5],
+}
+
+impl PermissionStamp {
+    fn from_props(p: &aurora_net::build::ObjectProps) -> Self {
+        Self {
+            owner: p.owner_id,
+            group: p.group_id,
+            masks: [p.base_mask, p.owner_mask, p.group_mask, p.everyone_mask, p.next_owner_mask],
+        }
+    }
+
+    fn principal(self) -> Uuid {
+        if self.owner.is_nil() { self.group } else { self.owner }
+    }
 }
 
 /// An object read, for the changes that name it.
@@ -421,7 +507,7 @@ struct Revision {
     id: String,
     object: Uuid,
     fingerprint: u64,
-    permissions: Option<[u32; 3]>,
+    permissions: Option<PermissionStamp>,
     taken: Instant,
     edits: u64,
 }
@@ -439,6 +525,7 @@ enum Expect {
     Text {
         description: bool,
         value: String,
+        permission_stamp: PermissionStamp,
     },
     Linkset(linksets::Topology),
     Removed(u64),
@@ -779,8 +866,7 @@ impl Building {
             Some(
                 objects
                     .permissions(t.object)
-                    .filter(|p| p.owner_id == world.agent_id)
-                    .ok_or_else(|| not_allowed("the server did not confirm your ownership"))?,
+                    .ok_or_else(|| not_allowed("the server did not return fresh object properties"))?,
             )
         } else {
             None
@@ -793,7 +879,7 @@ impl Building {
             id: id.clone(),
             object: t.object,
             fingerprint: fingerprint(world, t.idx),
-            permissions: props.map(|p| [p.base_mask, p.owner_mask, p.next_owner_mask]),
+            permissions: props.map(PermissionStamp::from_props),
             taken: now,
             edits: self.edits.get(&t.object).copied().unwrap_or(0),
         });
@@ -810,13 +896,26 @@ impl Building {
         {
             answer["attachment_point"] = json!(root.attachment_point());
         }
+        let personal = objects.personal_build_owner(scene, world, t);
+        let root_flags = world.objects.get(t.root_idx).map_or(0, |root| root.update_flags);
+        answer["effective_rights"] = json!({
+            "personal_owner":personal,
+            "group_owned":root_flags & flags::OBJECT_GROUP_OWNED != 0,
+            "move":root_flags & flags::OBJECT_MOVE != 0,
+            "modify":root_flags & flags::OBJECT_MODIFY != 0,
+            "copy":root_flags & flags::OBJECT_COPY != 0,
+            "transfer":root_flags & flags::OBJECT_TRANSFER != 0
+        });
+        answer["action_permissions"] = action_permissions(world, t, personal, props);
         if let Some(p) = props {
             answer["name"] = json!(shown(world, &p.name));
             answer["description"] = json!(shown(world, &p.description));
-            answer["base"] = rights(p.base_mask);
-            answer["owner"] = rights(p.owner_mask);
-            answer["next_owner"] = rights(p.next_owner_mask);
-            answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
+            if personal && p.owner_id == world.agent_id {
+                answer["base"] = rights(p.base_mask);
+                answer["owner"] = rights(p.owner_mask);
+                answer["next_owner"] = rights(p.next_owner_mask);
+                answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
+            }
         }
         answer["revision"] = json!(id);
         answer["revision_seconds"] = json!(REVISION_SECONDS);
@@ -887,13 +986,17 @@ impl Building {
         &self,
         objects: &Objects,
         cx: &Ctx,
-        world: &World,
         args: &Map<String, Value>,
         now: Instant,
         at_send: bool,
+        authority: EditAuthority,
     ) -> Result<Target, ToolError> {
+        let world = world(cx)?;
         let object = uuid(args, "object_id")?;
-        let t = objects.prim(&cx.objects, world, object)?;
+        let t = match authority {
+            EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
+            EditAuthority::Transform | EditAuthority::Modify | EditAuthority::Link => objects.build_prim(&cx.objects, world, object)?,
+        };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
         }
@@ -901,8 +1004,31 @@ impl Building {
             .objects
             .get(t.root_idx)
             .ok_or_else(|| err(ErrorCode::NotFound, "no such object"))?;
-        if root.update_flags & flags::OBJECT_MOVE == 0 {
-            return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
+        match authority {
+            EditAuthority::Owner if root.update_flags & flags::OBJECT_MOVE == 0 => {
+                return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
+            }
+            EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
+                return Err(not_allowed("the native linked edit permission rules refuse this object"));
+            }
+            EditAuthority::Modify if !crate::build::can_modify(world, t.idx) => {
+                return Err(not_allowed("the simulator does not grant effective Modify on this object"));
+            }
+            EditAuthority::Transform
+                if !crate::build::can_transform(
+                    world,
+                    t.idx,
+                    t.idx != t.root_idx,
+                    if args.contains_key("scale") {
+                        crate::build::EditMode::Stretch
+                    } else {
+                        crate::build::EditMode::Move
+                    },
+                ) =>
+            {
+                return Err(not_allowed("the native Build transform rules forbid this move or resize"));
+            }
+            _ => {}
         }
         if root.update_flags & FLAGS_USE_PHYSICS != 0 {
             return Err(not_allowed("this object is physical: an assistant does not edit it"));
@@ -959,19 +1085,27 @@ impl Building {
                 "use value for text edits, children for selected links, or all=true to unlink an entire linkset",
             ));
         }
+        let authority = match action {
+            "name" | "description" => EditAuthority::Modify,
+            "link" | "unlink" => EditAuthority::Link,
+            "delete" | "return" => EditAuthority::Owner,
+            _ => return Err(invalid("unknown edit action")),
+        };
         let checked = |args: &Map<String, Value>| {
-            let t = self.editable(objects, cx, world, args, now, at_send)?;
+            let t = self.editable(objects, cx, args, now, at_send, authority)?;
             let rev = text(args, "revision")?;
             // RequestObjectProperties returns a family reply on the grid. Its owner
             // and masks are authoritative; full replies additionally carry inventory data.
             let props = objects
                 .permissions(t.object)
-                .filter(|p| p.owner_id == world.agent_id)
                 .ok_or_else(|| stale("read build_object_get with permissions=true first"))?;
+            if matches!(authority, EditAuthority::Owner) && props.owner_id != world.agent_id {
+                return Err(not_allowed("personally owned object required"));
+            }
             if !self
                 .revisions
                 .iter()
-                .any(|r| r.id == rev && r.permissions == Some([props.base_mask, props.owner_mask, props.next_owner_mask]))
+                .any(|r| r.id == rev && r.permissions == Some(PermissionStamp::from_props(props)))
             {
                 return Err(stale("request a fresh revision with permissions=true"));
             }
@@ -1011,6 +1145,7 @@ impl Building {
                     Expect::Text {
                         description,
                         value: value.into(),
+                        permission_stamp: PermissionStamp::from_props(props),
                     },
                 )
             }
@@ -1022,11 +1157,20 @@ impl Building {
                         .filter(|items| (1..LINK_MAX).contains(&items.len()))
                         .ok_or_else(|| invalid("provide one to 255 selected prims"))?;
                     for item in list {
-                        targets.push(checked(known(item, &["object_id", "revision"])?)?.0);
+                        let (target, child_props) = checked(known(item, &["object_id", "revision"])?)?;
+                        if action == "link" {
+                            let principal = PermissionStamp::from_props(props).principal();
+                            if principal.is_nil() || PermissionStamp::from_props(child_props).principal() != principal {
+                                return Err(not_allowed(
+                                    "linking requires the same confirmed owner or deeded group for every root",
+                                ));
+                            }
+                        }
+                        targets.push(target);
                     }
                 }
                 let (command, expect) = linksets::plan(world, &t, action == "link", args.contains_key("all"), &targets, &|id| {
-                    objects.prim(&cx.objects, world, id)
+                    objects.build_prim(&cx.objects, world, id)
                 })?;
                 if let Expect::Linkset(change) = &expect {
                     let affected: HashSet<_> = change.affected().collect();
@@ -1109,7 +1253,7 @@ impl Building {
     fn plan_transform(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
         let args = known(args, &["object_id", "revision", "position", "rotation", "scale"])?;
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
+        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Transform)?;
         let position = if t.idx == t.root_idx {
             place(world, args)?
         } else if let Some(offset) = numbers::<3>(args, "position", -REACH, REACH)? {
@@ -1255,7 +1399,7 @@ impl Building {
                 "give at least one of color, glow, fullbright, uv_scale, uv_offset, uv_rotation, texture_item",
             ));
         }
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
+        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
         let (face, mut te) = Self::face(world, &t, args)?;
         if pbr(world, t.idx, face).is_some() {
             return Err(not_allowed(
@@ -1306,7 +1450,7 @@ impl Building {
         let world = world(cx)?;
         let args = known(args, &["object_id", "revision", "face", "material_item"])?;
         let item = uuid(args, "material_item")?;
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
+        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
         let (face, _) = Self::face(world, &t, args)?;
         let asset = asset_item(cx, world, item, AT_MATERIAL, "material")?;
         let material = cx.inv.items.get(&item).map(|it| shown(world, &it.name)).unwrap_or_default();
@@ -1485,7 +1629,7 @@ impl Building {
         let p = objects
             .permissions(object)
             .ok_or_else(|| stale("read build_object_get with permissions=true"))?;
-        if masks != Some([p.base_mask, p.owner_mask, p.next_owner_mask]) {
+        if masks != Some(PermissionStamp::from_props(p)) {
             return Err(stale("permissions changed or missing: read build_object_get with permissions=true"));
         }
         if p.owner_id != world.agent_id || p.owner_mask & actions::TRANSFER == 0 {
@@ -1674,9 +1818,13 @@ impl Building {
         for mut sent in std::mem::take(&mut self.sent) {
             let visible = match sent.expect {
                 Expect::Removed(region) => world.main_region == Some(region) && world.objects.index_of_uuid(&sent.object).is_none(),
-                Expect::Text { description, ref value } => objects
-                    .permissions(sent.object)
-                    .is_some_and(|p| p.owner_id == world.agent_id && (if description { &p.description } else { &p.name }) == value),
+                Expect::Text {
+                    description,
+                    ref value,
+                    permission_stamp,
+                } => objects.permissions(sent.object).is_some_and(|p| {
+                    PermissionStamp::from_props(p) == permission_stamp && (if description { &p.description } else { &p.name }) == value
+                }),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
                     .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == wanted),

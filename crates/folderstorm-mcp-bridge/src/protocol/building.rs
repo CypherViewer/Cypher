@@ -85,7 +85,7 @@ const fn change(name: &'static str, description: &'static str, class: Class, sch
 }
 
 const OBJECT_ID: &str =
-    "The exact prim's UUID of an object you own and may modify (from world_nearby_objects): never a name or a local id.";
+    "The exact prim's UUID of an object you are permitted to work with (from world_nearby_objects): never a name or a local id.";
 const REVISION: &str = "The revision of a fresh build_object_get of this object (120 seconds).";
 const EDIT_REVISION: &str = "Revision from build_object_get with permissions=true on this exact prim, valid for 120 seconds.";
 
@@ -311,25 +311,25 @@ fn object_next_owner_schema() -> Value {
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
     read(
         OBJECT_GET,
-        "Read one prim you own and may modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
+        "Read one personally owned prim or a prim for which the simulator grants effective Move or Modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
         object_get_schema,
         GET_WAIT,
     ),
     change(
         EDIT,
-        "Edit owned, movable, modifiable rezzed prims. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
+        "Edit eligible rezzed prims using effective native permissions; delete and return require personal ownership. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
         Class::Build,
         edit_schema,
     ),
     change(
         LINK,
-        "Join owned, movable, modifiable rezzed objects into one linkset. Give the destination root as object_id and one or more other independent roots as children. Existing linksets merge under the destination root, up to 256 prims in total. Use fresh build_object_get revisions with permissions=true for every named object and a new client_request_id. Read again to verify.",
+        "Join movable, modifiable rezzed objects with the same confirmed owner or deeded group into one linkset. Give the destination root as object_id and one or more other independent roots as children. Existing linksets merge under the destination root, up to 256 prims in total. Use fresh build_object_get revisions with permissions=true for every named object and a new client_request_id. Read again to verify.",
         Class::Build,
         link_schema,
     ),
     change(
         UNLINK,
-        "Detach owned, movable, modifiable rezzed prims. For one child give its object_id alone with revision and client_request_id. For a group give the root and children to detach. To dissolve the whole linkset give the root and all=true. Never combine all with children. Read build_object_get with permissions=true for each named prim first and verify membership after the change.",
+        "Detach rezzed prims with effective linked Move and Modify permissions. For one child give its object_id alone with revision and client_request_id. For a group give the root and children to detach. To dissolve the whole linkset give the root and all=true. Never combine all with children. Read build_object_get with permissions=true for each named prim first and verify membership after the change.",
         Class::Build,
         unlink_schema,
     ),

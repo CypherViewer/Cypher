@@ -318,11 +318,7 @@ impl BuildTool {
     /// Children inherit their linkset root's right, independently of OwnerID
     /// and the owner's permission mask in ObjectProperties.
     pub fn can_modify(&self, world: &World, idx: usize) -> bool {
-        !super::worn_by_other(world, idx)
-            && world
-                .objects
-                .get(super::root_of(world, idx))
-                .is_some_and(|root| root.update_flags & crate::ui::context::flags::OBJECT_MODIFY != 0)
+        super::can_modify(world, idx)
     }
 
     /// LLPanelVolume::getState (indra/newview/llpanelvolume.cpp): the

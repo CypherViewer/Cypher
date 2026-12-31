@@ -290,7 +290,7 @@ fn a_read_asks_the_owner_then_answers_the_object_with_a_revision() {
 }
 
 #[test]
-fn only_owned_modifiable_roots_are_read() {
+fn build_reads_confirm_personal_ownership_and_require_effective_rights_for_others() {
     let now = Instant::now();
     // someone else's (or a group's, as the server's owner says)
     let world = plaza();
@@ -299,11 +299,12 @@ fn only_owned_modifiable_roots_are_read() {
     desk.take(c, &ctx(&world), now);
     serve(&mut desk, &world, STRANGER, now);
     assert_eq!(code(answered(&answer)), ErrorCode::NotAllowed);
-    // no modify flag
+    // An owned no-modify object remains readable and reports its denied Modify.
     let mut world = plaza();
     object_mut(&mut world).update_flags &= !crate::ui::context::flags::OBJECT_MODIFY;
     let mut desk = desk_with(allow_all());
-    assert_eq!(code(read(&mut desk, &world, now)), ErrorCode::NotAllowed);
+    let owned = read(&mut desk, &world, now).expect("owned no-mod read");
+    assert_eq!(owned["effective_rights"]["modify"], false);
     // an unknown object
     let world = plaza();
     let mut desk = desk_with(allow_all());
@@ -1371,4 +1372,141 @@ fn the_demo_recipe_reads_moves_rezzes_and_asks_for_the_next_owner() {
     // the demo's box, notecard and parcel are there
     assert!(building::demo::ready(&world));
     let _: Option<InvItem> = None;
+}
+
+#[test]
+fn effective_build_rights_distinguish_move_modify_group_and_unrelated_ownership() {
+    use crate::ui::context::flags::*;
+    let cases = [
+        (OBJECT_MOVE, true, false),
+        (OBJECT_MODIFY, false, true),
+        (OBJECT_MOVE | OBJECT_MODIFY, true, true),
+        (OBJECT_GROUP_OWNED | OBJECT_MOVE | OBJECT_MODIFY, true, true),
+        (OBJECT_COPY | OBJECT_TRANSFER, false, false),
+        (0, false, false),
+    ];
+    for (bits, move_allowed, modify_allowed) in cases {
+        let now = Instant::now();
+        let mut world = plaza();
+        let object = object_mut(&mut world);
+        object.update_flags = OBJECT_ANY_OWNER | bits;
+        object.owner_id = STRANGER;
+        let mut desk = desk_with(allow_all());
+        let (get, answer) = call(OBJECT_GET, json!({"object_id":the_box(), "permissions":true}));
+        desk.take(get, &ctx(&world), now);
+        serve(&mut desk, &world, STRANGER, now);
+        let result = answered(&answer);
+        assert_eq!(result.is_ok(), move_allowed || modify_allowed, "flags {bits:#x}");
+        let Ok(row) = result else { continue };
+        assert_eq!(row["effective_rights"]["personal_owner"], false);
+        assert_eq!(row["effective_rights"]["move"], move_allowed);
+        assert_eq!(row["effective_rights"]["modify"], modify_allowed);
+        assert_eq!(row["action_permissions"]["move"]["eligible"], move_allowed);
+        assert_eq!(row["action_permissions"]["surface"]["eligible"], modify_allowed);
+        assert_eq!(row["action_permissions"]["delete"]["reason"], "personal_owner_required");
+        assert!(row.get("owner").is_none() && row.get("base").is_none(), "no owner's raw masks");
+        no_asset_ids(&row, &world);
+        let to = position(&world) + Vec3::Z * 0.2;
+        let transform = plan(
+            &mut desk,
+            &world,
+            TRANSFORM,
+            json!({"object_id":the_box(),"revision":row["revision"],"position":to.to_array(),"client_request_id":"effective-move"}),
+            now,
+        );
+        assert_eq!(transform.is_ok(), move_allowed, "native move flag {bits:#x}");
+        let surface = plan(
+            &mut desk,
+            &world,
+            SURFACE,
+            json!({"object_id":the_box(),"revision":row["revision"],"face":0,"glow":0.02,"client_request_id":"effective-surface"}),
+            now,
+        );
+        assert_eq!(surface.is_ok(), modify_allowed, "native modify flag {bits:#x}");
+        let destroy = plan(
+            &mut desk,
+            &world,
+            folderstorm_mcp_bridge::protocol::building::EDIT,
+            json!({"action":"delete","object_id":the_box(),"revision":row["revision"],"client_request_id":"delete"}),
+            now,
+        );
+        assert_eq!(code(destroy), ErrorCode::NotAllowed);
+    }
+}
+
+#[test]
+fn delegated_move_revoked_before_send_never_mutates() {
+    use crate::ui::context::flags::*;
+    let now = Instant::now();
+    let mut world = plaza();
+    let object = object_mut(&mut world);
+    object.update_flags = OBJECT_MOVE | OBJECT_ANY_OWNER;
+    object.owner_id = STRANGER;
+    let mut desk = desk_with(allow_all());
+    let (get, answer) = call(OBJECT_GET, json!({"object_id":the_box()}));
+    desk.take(get, &ctx(&world), now);
+    let row = answered(&answer).expect("delegated read");
+    let (change, answer) = call(
+        TRANSFORM,
+        json!({"object_id":the_box(),"revision":row["revision"],"position":(position(&world)+Vec3::Z*0.2).to_array(),"client_request_id":"revoked"}),
+    );
+    desk.take(change, &ctx(&world), now);
+    assert!(answer.try_recv().is_err(), "movement queued");
+    object_mut(&mut world).update_flags &= !OBJECT_MOVE;
+    assert!(run(&mut desk, &world, now).is_none());
+    assert_eq!(code(answered(&answer)), ErrorCode::NotAllowed);
+}
+
+#[test]
+fn delegated_group_link_requires_matching_confirmed_group_principals() {
+    use crate::ui::context::flags::*;
+    use folderstorm_mcp_bridge::protocol::building::LINK;
+    let now = Instant::now();
+    let mut world = plaza();
+    let ids = demo_roots(&mut world, 2);
+    for id in &ids {
+        let index = world.objects.index_of_uuid(id).expect("prim");
+        let prim = world.objects.get_mut(index).expect("prim");
+        prim.owner_id = Uuid::nil();
+        prim.update_flags = OBJECT_ANY_OWNER | OBJECT_GROUP_OWNED | OBJECT_MOVE | OBJECT_MODIFY;
+    }
+    let group = Uuid::from_u128(5001);
+    for same_group in [false, true] {
+        let mut desk = desk_with(allow_all());
+        let mut refs = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            let (get, answer) = call(OBJECT_GET, json!({"object_id":id,"permissions":true}));
+            desk.take(get, &ctx(&world), now);
+            for want in desk.objects().wanted() {
+                if let Want::Properties { object, .. } = want {
+                    desk.objects().observe(
+                        &NetEvent::ObjectProperties(vec![ObjectProps {
+                            object_id: object,
+                            group_id: if same_group || i == 0 { group } else { Uuid::from_u128(5002) },
+                            name: "Deeded prim".into(),
+                            ..Default::default()
+                        }]),
+                        now,
+                    );
+                }
+            }
+            desk.tick_reads(&world, now);
+            let row = answered(&answer).expect("group read");
+            assert_eq!(row["effective_rights"]["group_owned"], true);
+            assert!(row.get("owner").is_none());
+            refs.push(json!({"object_id":id,"revision":row["revision"]}));
+        }
+        let (edit, answer) = call(
+            LINK,
+            json!({"object_id":refs[0]["object_id"],"revision":refs[0]["revision"],"children":[refs[1]],"client_request_id":"group-link"}),
+        );
+        desk.take(edit, &ctx(&world), now);
+        if same_group {
+            let cmd = sent(run(&mut desk, &world, now)).command;
+            assert!(matches!(cmd, BuildCmd::Link { .. }));
+        } else {
+            assert_eq!(code(answered(&answer)), ErrorCode::NotAllowed);
+            assert!(run(&mut desk, &world, now).is_none());
+        }
+    }
 }
