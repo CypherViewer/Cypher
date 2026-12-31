@@ -2113,6 +2113,7 @@ fn reversible_build_batch_applies_restores_and_refuses_stale_selected_values() {
     );
     desk.take(inspect, &ctx(&world), clock.get());
     serve(&mut desk, &world, DEMO_AGENT, clock.get());
+    serve(&mut desk, &world, DEMO_AGENT, clock.get());
     let requests = desk.objects().physics_wants();
     let [BuildCmd::Cap { tag, .. }] = requests.as_slice() else {
         panic!("physics baseline")
