@@ -3956,6 +3956,7 @@ impl std::ops::DerefMut for EguiSlot {
 struct SecondView {
     backend: Backend,
     target: Option<crate::second_view::Target>,
+    capture_target: Option<wgpu::Texture>,
     /// When to try the picture's texture again at a size it refused (a
     /// smaller size is tried at once).
     target_backoff: crate::gpu_alloc::Backoff,
@@ -14919,23 +14920,7 @@ impl Backend {
             size: self.second_budget.within(job.size),
             ..job
         };
-        let mut second = crate::second_view::packet(packet, &job);
-        if let Some(tag) = job.capture_tag {
-            second.capture = Some(Capture::Film(
-                tag,
-                Some(SnapshotSpec {
-                    width: job.size[0],
-                    height: job.size[1],
-                    interface: false,
-                    huds: false,
-                    photo: (job.size[0], job.size[1]),
-                    cube: None,
-                    id: 0,
-                }),
-                None,
-            ));
-        }
-        Some(second)
+        Some(crate::second_view::packet(packet, &job))
     }
 
     /// The video memory refused the second view (`what`) at `size`: its
@@ -15005,6 +14990,7 @@ impl Backend {
                     self.second = Some(Box::new(SecondView {
                         backend,
                         target: None,
+                        capture_target: None,
                         target_backoff: Default::default(),
                         idle: 0,
                     }));
@@ -15024,17 +15010,35 @@ impl Backend {
         let second = self.second.as_mut()?;
         second.idle = 0;
         let size = [packet.surface.width, packet.surface.height];
-        // A recording frame uses the existing asynchronous offscreen-film
-        // target, without replacing the secondary UI texture or presenting.
-        if matches!(packet.capture, Some(Capture::Film(..))) {
-            if second.backend.probes.share_cubes(&self.probes) {
-                second.backend.remake_frame_groups();
-            }
-            let result = second.backend.render_view(packet);
-            return Some(result.films);
-        }
         let now = Instant::now();
-        if second.target.as_ref().is_none_or(|t| t.size != size) {
+        let recording = matches!(packet.capture, Some(Capture::Film(..)));
+        // Use the native second-view output path and read back its actual
+        // color texture asynchronously. No photo context or UI registration
+        // is needed for a recording.
+        if recording {
+            let format = self.config.format;
+            if second
+                .capture_target
+                .as_ref()
+                .is_none_or(|t| [t.width(), t.height()] != size || t.format() != format)
+            {
+                second.capture_target = None;
+                if !self.second_budget.refused_size(size) || second.target_backoff.ready(now) {
+                    match crate::second_view::picture_texture(&self.device, format, size, "recording camera") {
+                        Ok((texture, _)) => {
+                            second.capture_target = Some(texture);
+                            second.target_backoff.succeeded();
+                        }
+                        Err(e) => {
+                            log::warn!("recording camera: picture {}x{} refused: {e}", size[0], size[1]);
+                            second.target_backoff.failed_try(now);
+                            self.second_view_refused("its recording picture", size);
+                            return None;
+                        }
+                    }
+                }
+            }
+        } else if second.target.as_ref().is_none_or(|t| t.size != size) {
             // (the interface drawn with the old picture is already submitted)
             if let Some(old) = second.target.take() {
                 self.egui.free_texture(&old.id);
@@ -15056,7 +15060,11 @@ impl Backend {
         }
         let second = self.second.as_mut()?;
         // (no picture to draw into: nothing drawn, nothing shown)
-        let output = second.target.as_ref().map(|t| t.texture.clone())?;
+        let output = if recording {
+            second.capture_target.clone()?
+        } else {
+            second.target.as_ref().map(|t| t.texture.clone())?
+        };
         packet.output = Some(output);
         // the window's reflection probes, captured by this renderer: the
         // second one's own stay empty, and without them the ambient light
@@ -22857,14 +22865,16 @@ impl Backend {
         if wanted == Some(Capture::Scene) {
             let source = self.ui_blur.as_ref().map_or(surface_tex.texture(), |blur| &blur.source);
             capture = self.encode_capture(&mut encoder, source, false);
-        } else if matches!(wanted, Some(Capture::Film(_, None, _))) && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+        } else if matches!(wanted, Some(Capture::Film(_, None, _))) {
             // a live film's frame: the same view, read back without a wait
             let source = self.ui_blur.as_ref().map_or(surface_tex.texture(), |blur| &blur.source);
             let bgra = matches!(
                 source.format(),
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             );
-            self.film_reads.encode(&self.device, &mut encoder, source, bgra, f.cutout);
+            if source.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+                self.film_reads.encode(&self.device, &mut encoder, source, bgra, f.cutout);
+            }
         }
         // the Director's keyframe thumbnail: the same view, read back later
         if let Some(tag) = thumbnail
