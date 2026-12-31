@@ -63,6 +63,8 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::script_feed::tests::'
       - name: MCP recording budget tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::tests::'
+      - name: Committed recording motion-analysis tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::summary::'
       - name: Recording camera pose tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_track::tests::'
       - name: Historical replay discontinuity tests

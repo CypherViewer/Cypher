@@ -135,8 +135,11 @@ impl Recordings {
             ));
         }
         let spec = field_spec(&request.field)
-            .filter(|spec| !spec.face && matches!(spec.kind, ValueKind::Integer | ValueKind::Number))
-            .ok_or_else(|| invalid("comparison requires a recorded scalar, non-face field"))?;
+            .filter(|spec| {
+                !spec.face
+                    && (matches!(spec.kind, ValueKind::Integer | ValueKind::Number) || trial_comparison::vector_position_field(spec.path))
+            })
+            .ok_or_else(|| invalid("comparison requires a recorded scalar or a supported region/global position field"))?;
         let alignment = Alignment {
             start_offset_us: request.start_offset_us,
             step_us: request.step_us,

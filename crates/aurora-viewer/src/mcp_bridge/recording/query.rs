@@ -281,7 +281,7 @@ impl Recordings {
                 ));
             }
             summary.validate(&track, request.start_us, request.end_us)?;
-            track.fields = vec![summary.field.clone()];
+            track.fields = summary.required_fields();
             if let Some(face) = summary.face {
                 track.faces = vec![face];
             }

@@ -735,3 +735,71 @@ evicted marker returns its original sequence and an eviction indication.
 Trigger windows may reference prehistory that has since expired, so consult
 their retained coverage before treating a window as complete. Exports and
 restart recovery respect the cutoff and omit evicted evidence.
+
+### Derived motion analysis of committed observations
+
+The existing `recording_query` summary supports `motion_metric` on a recorded
+vector or quaternion field. For example:
+
+```json
+{"viewer_session":"vs-example","recording_id":"rec-example","track_id":"root","start_us":1000000,"end_us":1500000,"summary":{"field":"transform.region_position","motion_metric":"path_distance","max_gap_us":200000}}
+```
+
+`component_x`, `component_y`, `component_z` and `magnitude` summarize a
+three-component observation, such as reported velocity. `displacement` is
+the straight-line distance from the first observed position of the current
+continuous segment, and `path_distance` accumulates the chords between its
+observed positions. Neither is a claim about an unobserved trajectory.
+`curvature` uses the circumcircle through three nondegenerate consecutive
+positions (Menger curvature, 1/m). `relative_speed` uses the change in a
+child's parent-local `transform.position` over the actual observation
+interval. `angular_speed` uses the shortest quaternion arc over that
+interval, treating opposite quaternion signs as the same rotation.
+
+`jerk` uses differences of `motion.acceleration`, and
+`angular_acceleration` uses differences of `motion.angular_velocity`. These
+report-based derivatives require recorded `timing.update_serial`,
+`timing.update_age` and `object.parent_id`. Native received-event provenance
+supplies the exact receipt offset; periodic capture uses the recorded
+update age to recover the local receipt time and skips repeated reports.
+A native event sequence gap resets the derivative. Periodic derivatives
+estimate the average change over the observed reports, regardless of
+unobserved intermediate reports. They are not simulator solver quantities.
+
+Record `object.parent_id` alongside parent-relative or raw/predicted local
+pose fields to separate reparenting. Temporal metrics reset across missing,
+excluded, filtered, stale, or incompatible coordinate samples, missed
+intervals, or gaps above `max_gap_us` (1,000–5,000,000, default 500,000).
+A missing native received-report serial also resets a temporal analysis; raw received pose estimates use receipt time. Region-coordinate motion resets on a region change; global-coordinate
+motion can continue across a matching permitted UUID when observations remain
+continuous. A segment begins at a known zero distance, and a derivative
+without enough compatible observations is unavailable. Every returned
+extremum and bucket point carries the original elapsed time, sequence,
+`window_start_us` and `measurement_interval_us` of its supporting evidence.
+The summary includes explicit discontinuity and repeated-report counts,
+retained history information, and original observation coverage.
+
+For two separately authorized targets, `recording_compare` accepts the
+recorded `transform.region_position`, `transform.global_position` or
+`motion.rendered_position` field. Set both anchors to the same elapsed
+instant in the same recording for relative motion. Its rows include the
+original nearest observations and alignment errors, the candidate-minus-
+baseline `delta_vector`, and the vector's length as `delta` (tolerance in
+metres). Region-frame positions in different regions are incompatible;
+resolved global positions can compare across regions. No interpolated
+observations are inserted. Existing scalar comparison remains unchanged.
+
+The property catalogue also exposes stored texture animation parameters,
+particle configuration, attached-sound request state, media presence,
+bound and pending native geometry LOD, and direct known seated-avatar
+counts. These describe received configuration or existing viewer state;
+they do not claim audible playback, particle visibility, precise LOD
+pixel visibility or authoritative occupancy. Protected textures, sounds,
+particle target identities and media URLs are never returned. Select
+`contents.item_count`, `contents.script_count`, `contents.snapshot_age` and
+`contents.inventory_serial` only on an owner-permitted prim with an existing
+`object_contents_list` snapshot. The existing 10,000-item listing cap and
+120-second freshness limit apply. A changed inventory serial invalidates
+the metadata and passive capture does not issue any contents or asset
+requests. Actual simulator center of mass and inertia are explicitly
+unsupported, alongside measured mass and solver contacts.

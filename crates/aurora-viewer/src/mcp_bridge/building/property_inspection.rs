@@ -557,6 +557,61 @@ fn environment_observation(world: &World, region_handle: u64, position: Option<g
     Observation::available(value, spec.source, Freshness::Cached, frame)
 }
 
+fn contents_observations(
+    objects: &Objects,
+    scene: &super::super::objects::Scene,
+    world: &World,
+    target: &Target,
+    fields: &[String],
+    now: Instant,
+) -> Value {
+    if !fields.iter().any(|field| field.starts_with("contents.")) {
+        return Value::Null;
+    }
+    let metadata = objects.recording_contents_metadata(scene, world, target.object, now);
+    let mut result = Map::new();
+    for name in fields.iter().filter(|field| field.starts_with("contents.")) {
+        let observation = match metadata {
+            Ok((count, scripts, age, serial)) => {
+                let value = match name.as_str() {
+                    "contents.item_count" => Some(json!(count)),
+                    "contents.script_count" => Some(json!(scripts)),
+                    "contents.snapshot_age" => Some(json!(age)),
+                    "contents.inventory_serial" => serial.map(|serial| json!(serial)),
+                    _ => None,
+                };
+                value.map_or_else(
+                    || Observation::unavailable(Availability::Unknown),
+                    |value| {
+                        Observation::available(
+                            value,
+                            field_spec(name).map_or(Source::ViewerState, |spec| spec.source),
+                            Freshness::Cached,
+                            None,
+                        )
+                    },
+                )
+            }
+            Err(availability) => Observation::unavailable(availability),
+        };
+        result.insert(name.clone(), json!(observation));
+    }
+    Value::Object(result)
+}
+
+fn geometry_lod(key: crate::scene::GeomKey) -> Option<u8> {
+    use crate::scene::GeomKey;
+    match key {
+        GeomKey::Prim { lod, .. }
+        | GeomKey::Flexible { lod, .. }
+        | GeomKey::Sculpt { lod, .. }
+        | GeomKey::SculptPlaceholder { lod, .. }
+        | GeomKey::Mesh { lod, .. }
+        | GeomKey::Tree { lod, .. } => Some(lod),
+        _ => None,
+    }
+}
+
 fn sample(
     world: &World,
     target: &Target,
@@ -647,6 +702,43 @@ fn sample(
         } else {
             let observation = match spec {
                 None => Observation::unavailable(Availability::Unsupported),
+                Some(_) if path == "object.seated_avatar_count" => Observation::available(
+                    json!(
+                        world
+                            .objects
+                            .children_of(&o.key)
+                            .iter()
+                            .filter(|&&child| world.objects.get(child).is_some_and(|child| child.is_avatar()))
+                            .count()
+                    ),
+                    Source::Calculated,
+                    Freshness::Cached,
+                    None,
+                ),
+                Some(_) if path.starts_with("contents.") => serde_json::from_value(legacy["contents_fields"][path].clone())
+                    .unwrap_or_else(|_| Observation::unavailable(Availability::Unknown)),
+                Some(spec)
+                    if matches!(
+                        path.as_str(),
+                        "geometry.bound_lod" | "geometry.pending_lod" | "geometry.render_placeholder"
+                    ) =>
+                {
+                    let value = match path.as_str() {
+                        "geometry.bound_lod" => o.render.geom.and_then(geometry_lod).map(|lod| json!(lod)),
+                        "geometry.pending_lod" => o.render.pending_geom.and_then(geometry_lod).map(|lod| json!(lod)),
+                        _ => o
+                            .render
+                            .geom
+                            .map(|key| json!(matches!(key, crate::scene::GeomKey::SculptPlaceholder { .. }))),
+                    };
+                    value.map_or_else(
+                        || Observation::unavailable(Availability::Unknown),
+                        |value| Observation::available(value, spec.source, Freshness::Cached, None),
+                    )
+                }
+                Some(_) if matches!(path.as_str(), "physics.center_of_mass" | "physics.inertia") => {
+                    Observation::unavailable(Availability::Unsupported)
+                }
                 Some(_) if path == "object.parent_id" => {
                     if o.parent_id == 0 {
                         // Explicitly distinguish no parent from an unresolved parent.
@@ -854,6 +946,9 @@ impl Building {
             revision,
             Some(&track.fields),
         );
+        if track.fields.iter().any(|path| path.starts_with("contents.")) {
+            legacy["contents_fields"] = contents_observations(objects, &scene, world, &target, &track.fields, now);
+        }
         if track.fields.iter().any(|path| path.starts_with("physics.")) {
             legacy["physics_fields"] = json!(objects.physics_fields(world, &target, None, now));
         }
@@ -1048,6 +1143,9 @@ impl Building {
                     .and_then(|mut legacy| {
                         let physics_tag = refresh_physics.then_some(request.physics_tag.unwrap_or(u64::MAX));
                         legacy["physics_fields"] = json!(objects.physics_fields(world, &target, physics_tag, now));
+                        if request.fields.iter().any(|path| path.starts_with("contents.")) {
+                            legacy["contents_fields"] = contents_observations(objects, scene, world, &target, &request.fields, now);
+                        }
                         sample(
                             world,
                             &target,

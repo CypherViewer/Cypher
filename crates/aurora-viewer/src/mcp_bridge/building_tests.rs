@@ -1790,7 +1790,7 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let mut view = ctx(&world);
     view.viewer_session = Some(session.clone());
     let config = json!({"tracks":[
-        {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.full_update_serial","object.parent_id","object.root_id","transform.region_position","transform.region_rotation","transform.scale"],"cadence":{"mode":"hz","hz":2}},
+        {"track_id":"fast","object_id":the_box(),"fields":["transform.position","motion.reported_position","motion.predicted_position","motion.speed","motion.velocity","motion.full_update_serial","object.parent_id","object.root_id","transform.region_position","transform.region_rotation","transform.scale"],"cadence":{"mode":"hz","hz":2}},
         {"track_id":"slow","object_id":the_box(),"fields":["transform.scale"],"cadence":{"mode":"hz","hz":1}}
     ],"duration_ms":30000,"capture_controls":true});
     let create_args = json!({"viewer_session":session,"client_request_id":"test-recording","config":config});
@@ -2060,6 +2060,18 @@ fn mcp_recording_runs_without_polling_updates_cadence_and_finalizes_in_demo() {
     let filtered = request_page(&mut desk, summary_args);
     assert_eq!(filtered["summary"]["count"], 0);
     assert_eq!(filtered["summary"]["coverage"]["filtered"], window.samples.len() - excluded);
+    let components = request_page(
+        &mut desk,
+        json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":0,"end_us":30_000_000,"summary":{"field":"motion.velocity","motion_metric":"component_x"}}),
+    );
+    assert_eq!(components["summary"]["motion_analysis"]["source"], "calculated");
+    assert_eq!(components["summary"]["minimum"]["value"], json!(3.0));
+    assert_eq!(components["summary"]["maximum"]["value"], json!(3.0));
+    assert_eq!(components["summary"]["units"], "m/s");
+    let invalid_summary = json!({"viewer_session":session,"recording_id":recording_id,"track_id":"fast","start_us":0,"end_us":30_000_000,"summary":{"field":"motion.velocity","motion_metric":"jerk"}});
+    let (request, answer) = call(recording::QUERY, invalid_summary);
+    desk.take(request, &view, end);
+    assert_eq!(code(answered(&answer)), ErrorCode::InvalidArguments);
 
     let first = request_page(&mut desk, query_args.clone());
     assert_eq!(first["truncated"], true);
@@ -4712,4 +4724,260 @@ fn native_received_cadence_records_full_and_terse_reports_before_the_next_frame(
     let (delete, answer) = call(recording::DELETE, args);
     desk.take(delete, &view, end);
     assert!(answered(&answer).is_ok());
+}
+
+#[test]
+fn recording_observes_specialist_object_state_and_only_authorized_contents_aggregates() {
+    use aurora_net::{
+        build::TaskItem,
+        objects::{AttachedSound, TextureAnim},
+    };
+    use folderstorm_mcp_bridge::object_properties::Availability;
+    use folderstorm_mcp_bridge::protocol::objects::LIST;
+    use folderstorm_mcp_bridge::recording::{Cadence, TrackConfig};
+    let now = Instant::now();
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let protected = Uuid::from_u128(0xABCD_1234);
+    let mut particle_bytes = vec![0; aurora_prim::particles::PS_LEGACY_DATA_BLOCK_SIZE];
+    particle_bytes[0] = 1; // Nonzero CRC is necessary for a source block.
+    let expected_particles = aurora_prim::particles::parse(&particle_bytes).expect("decoded source fixture");
+    let prim = object_mut(&mut world);
+    prim.owner_id = DEMO_AGENT;
+    prim.tex_anim = Some(TextureAnim {
+        mode: TextureAnim::ON | TextureAnim::LOOP,
+        face: 2,
+        size_x: 4,
+        size_y: 2,
+        start: 0.0,
+        length: 8.0,
+        rate: 3.0,
+    });
+    prim.particles = Some(particle_bytes);
+    prim.sound = AttachedSound {
+        id: protected,
+        gain: 0.25,
+        flags: 1,
+        radius: 6.0,
+    };
+    prim.media_url = "https://invalid.example/private-test-url".into();
+    prim.render.geom = Some(crate::scene::GeomKey::Mesh {
+        id: protected,
+        lod: 2,
+        alt: 0,
+    });
+    prim.render.pending_geom = Some(crate::scene::GeomKey::Mesh {
+        id: protected,
+        lod: 3,
+        alt: 0,
+    });
+    read(&mut desk, &world, now).expect("owner properties");
+    let track = TrackConfig {
+        track_id: "specialist".into(),
+        object_id: the_box().to_string(),
+        fields: [
+            "feature.texture_animation.enabled",
+            "feature.texture_animation.rate",
+            "feature.particles.present",
+            "feature.particles.burst_interval",
+            "feature.sound.requested",
+            "feature.sound.gain",
+            "feature.media.present",
+            "geometry.bound_lod",
+            "geometry.pending_lod",
+            "contents.item_count",
+            "contents.script_count",
+            "contents.inventory_serial",
+            "contents.snapshot_age",
+            "physics.center_of_mass",
+            "physics.inertia",
+            "object.seated_avatar_count",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        probes: vec![],
+        cadence: Cadence::Hz { hz: 2 },
+    };
+    let snapshot = |desk: &mut Desk, world: &World, at| {
+        building::Building::recording_snapshot(desk.objects(), world, &track, "specialist", 1, at).expect("object state")
+    };
+    let before = snapshot(&mut desk, &world, now);
+    assert_eq!(before.fields["feature.texture_animation.enabled"].value, Some(json!(true)));
+    assert_eq!(before.fields["feature.texture_animation.rate"].value, Some(json!(3.0)));
+    assert_eq!(
+        before.fields["feature.particles.burst_interval"].value,
+        Some(json!(expected_particles.burst_rate))
+    );
+    assert_eq!(before.fields["feature.sound.gain"].value, Some(json!(0.25)));
+    assert_eq!(before.fields["feature.media.present"].value, Some(json!(true)));
+    assert_eq!(before.fields["geometry.bound_lod"].value, Some(json!(2)));
+    assert_eq!(before.fields["geometry.pending_lod"].value, Some(json!(3)));
+    assert_eq!(before.fields["contents.item_count"].availability, Availability::Unknown);
+    assert_eq!(before.fields["physics.center_of_mass"].availability, Availability::Unsupported);
+    assert_eq!(before.fields["physics.inertia"].availability, Availability::Unsupported);
+    assert!(!serde_json::to_string(&before).unwrap().contains(&protected.to_string()));
+    assert!(!serde_json::to_string(&before).unwrap().contains("private-test-url"));
+    let (list, answer) = call(LIST, json!({"object_id":the_box()}));
+    desk.take(list, &ctx(&world), now);
+    for _ in 0..4 {
+        for want in desk.objects().wanted() {
+            let event = match want {
+                Want::Properties { object, .. } => NetEvent::ObjectProperties(vec![ObjectProps {
+                    object_id: object,
+                    owner_id: DEMO_AGENT,
+                    ..Default::default()
+                }]),
+                Want::Contents { object, .. } => NetEvent::TaskInventory {
+                    object,
+                    serial: Some(4),
+                    result: Ok(vec![
+                        TaskItem {
+                            item_id: Uuid::from_u128(101),
+                            asset_type: 10,
+                            asset_id: protected,
+                            owner_id: DEMO_AGENT,
+                            name: "protected-script-name".into(),
+                            ..Default::default()
+                        },
+                        TaskItem {
+                            item_id: Uuid::from_u128(102),
+                            asset_type: 7,
+                            owner_id: DEMO_AGENT,
+                            ..Default::default()
+                        },
+                    ]),
+                },
+            };
+            desk.objects().observe(&event, now);
+        }
+        desk.tick_reads(&world, now);
+    }
+    answered(&answer).expect("authorized contents listing");
+    let sampled = snapshot(&mut desk, &world, now + Duration::from_secs(1));
+    assert_eq!(sampled.fields["contents.item_count"].value, Some(json!(2)));
+    assert_eq!(sampled.fields["contents.script_count"].value, Some(json!(1)));
+    assert_eq!(sampled.fields["contents.inventory_serial"].value, Some(json!(4)));
+    assert_eq!(sampled.fields["contents.snapshot_age"].value, Some(json!(1.0)));
+    assert!(!serde_json::to_string(&sampled).unwrap().contains("protected-script-name"));
+    assert!(!serde_json::to_string(&sampled).unwrap().contains(&protected.to_string()));
+    assert!(desk.objects().wanted().is_empty(), "passive sample requests no contents or assets");
+    desk.objects().observe(
+        &NetEvent::TaskInventory {
+            object: the_box(),
+            serial: Some(5),
+            result: Ok(vec![]),
+        },
+        now + Duration::from_secs(2),
+    );
+    let stale = snapshot(&mut desk, &world, now + Duration::from_secs(2));
+    assert_eq!(stale.fields["contents.item_count"].availability, Availability::Stale);
+    let prim = object_mut(&mut world);
+    prim.update_flags &= !crate::ui::context::flags::OBJECT_YOU_OWNER;
+    prim.update_flags |= crate::ui::context::flags::OBJECT_MOVE | crate::ui::context::flags::OBJECT_MODIFY;
+    prim.owner_id = STRANGER;
+    let denied = snapshot(&mut desk, &world, now + Duration::from_secs(2));
+    assert_eq!(denied.fields["contents.item_count"].availability, Availability::PermissionDenied);
+}
+
+#[test]
+fn recorded_link_pose_uses_uuid_across_region_rekey_and_starts_new_keyframe() {
+    use folderstorm_mcp_bridge::object_properties::Frame;
+    use folderstorm_mcp_bridge::recording::{Cadence, Delta, TrackConfig};
+    let mut world = plaza();
+    let now = Instant::now();
+    let original_region = world.main_region.expect("demo region");
+    let (x, y) = aurora_net::handle_to_origin(original_region);
+    let destination = aurora_net::origin_to_handle(x + 256, y);
+    let mut root = crate::build::replace::demo_update(world.objects.get(index(&world)).expect("template"));
+    root.local_id = 1_840_001;
+    root.full_id = prim_id(root.local_id);
+    root.parent_id = 0;
+    root.owner_id = DEMO_AGENT;
+    root.position = Vec3::new(255.7, 20.0, 30.0);
+    root.rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let mut child = root.clone();
+    child.local_id = 1_840_002;
+    child.full_id = prim_id(child.local_id);
+    child.parent_id = root.local_id;
+    child.position = Vec3::new(0.0, 0.5, 0.0);
+    child.rotation = glam::Quat::from_rotation_x(0.3);
+    world.apply(NetEvent::ObjectUpdates {
+        handle: original_region,
+        objects: vec![root.clone(), child.clone()],
+    });
+    let mut desk = desk_with(allow_all());
+    link_read(&mut desk, &world, child.full_id, now);
+    let track = TrackConfig {
+        track_id: "child".into(),
+        object_id: child.full_id.to_string(),
+        fields: [
+            "object.parent_id",
+            "object.root_id",
+            "transform.position",
+            "transform.rotation",
+            "transform.region_position",
+            "transform.global_position",
+            "transform.region_rotation",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        faces: vec![],
+        probes: vec![],
+        cadence: Cadence::Hz { hz: 5 },
+    };
+    let before =
+        building::Building::recording_snapshot(desk.objects(), &world, &track, "before", 1, now).expect("initial linked child pose");
+    assert_eq!(before.fields["object.parent_id"].value, Some(json!(root.full_id)));
+    assert_eq!(before.fields["transform.position"].frame, Some(Frame::Parent));
+    world.apply(NetEvent::MainRegionChanged { handle: destination });
+    root.local_id += 100;
+    root.position.x = 0.2;
+    child.local_id += 100;
+    child.parent_id = root.local_id;
+    world.apply(NetEvent::ObjectUpdates {
+        handle: destination,
+        objects: vec![root.clone(), child.clone()],
+    });
+    link_read(&mut desk, &world, child.full_id, now + Duration::from_millis(200));
+    let after = building::Building::recording_snapshot(desk.objects(), &world, &track, "after", 2, now + Duration::from_millis(200))
+        .expect("rekeyed linked child pose");
+    assert_eq!(before.object_id, after.object_id);
+    assert_eq!(after.region_handle, destination);
+    assert_eq!(after.fields["object.root_id"].value, Some(json!(root.full_id)));
+    assert_eq!(before.fields["transform.position"].value, after.fields["transform.position"].value);
+    assert_eq!(after.fields["transform.position"].frame, Some(Frame::Parent));
+    let global_x = |snapshot: &folderstorm_mcp_bridge::object_properties::Snapshot| {
+        snapshot.fields["transform.global_position"]
+            .value
+            .as_ref()
+            .expect("global position")[0]
+            .as_f64()
+            .expect("coordinate")
+    };
+    assert!((global_x(&after) - global_x(&before) - 0.5).abs() < 0.001);
+    assert!(Delta::between(&before, &after).is_none(), "crossing needs an independent keyframe");
+}
+
+#[test]
+fn unsupported_specialist_build_writes_are_refused_before_any_send() {
+    use folderstorm_mcp_bridge::protocol::building::{EDIT, FEATURE, SHAPE};
+    let world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let revision = link_read(&mut desk, &world, the_box(), now)["revision"].clone();
+    for action in ["sale", "group_deed", "search_visibility"] {
+        let args = json!({"object_id":the_box(),"revision":revision,"action":action,"value":true,"client_request_id":format!("unsupported-{action}")});
+        assert_eq!(code(plan(&mut desk, &world, EDIT, args, now)), ErrorCode::InvalidArguments);
+    }
+    for kind in ["particles", "media", "sound"] {
+        let args = json!({"object_id":the_box(),"revision":revision,"kind":kind,"changes":{"enabled":true},"client_request_id":format!("unsupported-{kind}")});
+        assert_eq!(code(plan(&mut desk, &world, FEATURE, args, now)), ErrorCode::InvalidArguments);
+    }
+    let args =
+        json!({"object_id":the_box(),"revision":revision,"changes":{"base_type":"mesh"},"client_request_id":"unsupported-mesh-conversion"});
+    assert_eq!(code(plan(&mut desk, &world, SHAPE, args, now)), ErrorCode::InvalidArguments);
+    assert!(run(&mut desk, &world, now).is_none());
 }
