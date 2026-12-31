@@ -79,12 +79,14 @@ try {
     $sidecarArguments = @('--viewer-pid', [string]$viewer.Id, '--discovery', $discovery)
     $deadline = [DateTime]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
     $diagnosis = $null
+    $lastSession = 'discovery not available'
     do {
         if ($viewer.HasExited) { throw "Demo viewer exited with code $($viewer.ExitCode)." }
         if (Test-Path -LiteralPath (Join-Path $discovery "cypher-mcp-$($viewer.Id).json")) {
             $raw = & $sidecarPath '--diagnose' @sidecarArguments
             if ($LASTEXITCODE -eq 0) {
                 $diagnosis = $raw | ConvertFrom-Json
+                $lastSession = "session=$($diagnosis.session), login_bound=$($diagnosis.login_bound), inventory_usable=$($diagnosis.inventory_usable)"
                 if ($diagnosis.ok -and $diagnosis.viewer_pid -eq $viewer.Id -and
                     $diagnosis.profile -eq $profile -and $diagnosis.session -eq $expectedSession -and
                     $diagnosis.login_bound -and $diagnosis.inventory_usable -and
@@ -96,7 +98,7 @@ try {
         $diagnosis = $null
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $diagnosis) { throw 'Timed out waiting for the matching isolated MCP session.' }
+    if (-not $diagnosis) { throw "Timed out waiting for the matching isolated MCP session ($lastSession)." }
 
     $request = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"viewer_status","arguments":{}}}'
     $reply = $request | & $sidecarPath @sidecarArguments | ConvertFrom-Json
