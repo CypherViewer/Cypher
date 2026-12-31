@@ -188,18 +188,23 @@ impl Recordings {
         {
             return Err(invalid("invalid recording query window or page limit"));
         }
-        let run = self
-            .runs
-            .get(&request.recording_id)
-            .ok_or_else(|| err(ErrorCode::NotFound, "recording not found in this viewer session"))?;
-        if run.deletion.is_some() || !run.writer.status().ready {
-            return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
-        }
-        let mut track = run
-            .timeline
-            .track(&request.track_id)
-            .cloned()
-            .ok_or_else(|| err(ErrorCode::NotFound, "recording track not found"))?;
+        let (root, mut track, finalized) = if let Some(run) = self.runs.get(&request.recording_id) {
+            if run.deletion.is_some() || !run.writer.status().ready {
+                return Err(err(ErrorCode::Busy, "recording storage is not ready to query"));
+            }
+            let track = run
+                .timeline
+                .track(&request.track_id)
+                .cloned()
+                .ok_or_else(|| err(ErrorCode::NotFound, "recording track not found"))?;
+            let root = self
+                .root
+                .clone()
+                .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
+            (root, track, run.writer.status().finalized)
+        } else {
+            self.recovery.query_source(&request.recording_id, &request.track_id)?
+        };
         if let Some(fields) = &request.fields {
             if fields.is_empty()
                 || fields.len() > recording::MAX_FIELDS
@@ -224,11 +229,6 @@ impl Recordings {
         }
         let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "viewer world not ready"))?;
         authorize(objects, world, &track, now)?;
-        let root = self
-            .root
-            .clone()
-            .ok_or_else(|| err(ErrorCode::Internal, "missing recording root"))?;
-        let finalized = run.writer.status().finalized;
         let recording_id = request.recording_id.clone();
         let worker_track = track.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
