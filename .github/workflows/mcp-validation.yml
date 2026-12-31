@@ -6,6 +6,7 @@ on:
       - .github/workflows/mcp-validation.yml
       - .github/actions/rust-cache/**
       - crates/aurora-viewer/src/mcp_bridge/**
+      - crates/aurora-viewer/src/ui/mcp_activity.rs
       - crates/folderstorm-mcp-bridge/**
       - crates/folderstorm-mcp/**
       - Cargo.toml
@@ -41,3 +42,5 @@ jobs:
         run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
       - name: Viewer Build MCP integration tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
+      - name: MCP activity overlay tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'ui::mcp_activity::'
