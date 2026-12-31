@@ -280,3 +280,19 @@ in-memory `archive_id` and the validated historical page; `get` retrieves it and
 `close` releases it. The page contains no link to live object or asset identities.
 The importer accepts at most four open pages, 16 observations per page and a
 512 KiB payload. No filesystem path or network resource is opened.
+
+
+### Triggered capture windows
+
+`recording_triggers` arms up to eight rules on a created or running recording.
+Each has up to four predicates selecting a recorded track, exact field and optional
+face. Conditions are numeric `above`/`below` with hysteresis, numeric `change`,
+and `missing`; combine with `all` or `any`. Specify `debounce_us`, `cooldown_us`,
+`max_age_us`, `pre_us` and `post_us` explicitly. Pre/post and freshness are limited
+to 60 seconds. Status returns the original elapsed-time window, available history
+boundary, post-window elapsed coverage and marker queue status. Trigger markers are
+committed to the normal journal. Query each relevant track for the returned interval,
+retaining gaps and actual marker/sample commit status. Overlapping windows reference
+the same bounded recording and do not duplicate observations. The frame-side ring
+holds up to 5,000 queued sample references; original values remain in the existing
+bounded journal. `disarm` disables new triggers without erasing committed evidence.
