@@ -121,7 +121,7 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
         def sample():
             self.fleet.metrics = {"free": 9000, "cpu": 10}
         async def execute(*args, **kwargs):
-            self.assertEqual(args[-1], "main")
+            self.assertEqual(args, ("systemctl", "--user", "start", "cypher-promote@main.service"))
             self.worker.update(phase="idle", instance="new", desktop=True)
         self.enterContext(patch.object(server, "credential", cred))
         self.enterContext(patch.object(server, "execute", execute))

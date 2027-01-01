@@ -533,9 +533,11 @@ class Fleet:
             self.status[name] = {"phase": "restarting"}
             try:
                 await execute(
-                    str(Path.home() / ".local/bin/cypher-promote-viewer"),
-                    name,
-                    timeout=420,
+                    "systemctl",
+                    "--user",
+                    "start",
+                    "cypher-promote@" + name + ".service",
+                    timeout=440,
                 )
                 fresh = await self.inspect(name)
                 if not fresh.get("desktop"):

@@ -1,0 +1,17 @@
+[Unit]
+Description=Cypher full viewport handoff for %i
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/cypher-promote-viewer %i
+TimeoutStartSec=420
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/systemd/user %t
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
