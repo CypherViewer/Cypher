@@ -168,6 +168,8 @@ pub(crate) struct FramePacket {
     pub thumbnail: Option<u64>,
     /// The second camera's view, drawn after this frame (second_view.rs).
     pub second_view: Option<crate::second_view::SecondViewJob>,
+    /// Independent diagnostic raster; a separately tagged asynchronous readback.
+    pub diagnostic_tag: Option<u64>,
     /// The window's present gate, sent once (present_gate.rs).
     pub present_gate: Option<Box<dyn crate::present_gate::PresentGate>>,
     /// Start the motion history again (`Renderer::cut_motion_history`).

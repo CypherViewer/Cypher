@@ -14899,12 +14899,15 @@ impl Backend {
         self.poll_shader_reload();
         let mut packet = packet;
         let tag = packet.second_view.and_then(|job| job.capture_tag);
+        let diagnostic = packet.second_view.and_then(|job| job.diagnostic_tag);
         let second = self.second_view_packet(&mut packet);
         let mut result = self.render_view(packet);
         if let Some(frames) = self.render_second_view(second) {
             result.films.extend(frames);
-        } else if let Some(tag) = tag {
-            result.films.push(crate::FilmFrame { tag, pixels: None });
+        } else {
+            for tag in [tag, diagnostic].into_iter().flatten() {
+                result.films.push(crate::FilmFrame { tag, pixels: None });
+            }
         }
         if let Some(second) = self.second.as_mut() {
             if second.backend.film_reads.busy() {
@@ -15284,6 +15287,7 @@ impl Backend {
             thumbnail,
             // (taken by `render_frame` before the frame)
             second_view: _,
+            diagnostic_tag,
             // (taken by `render` before the frame)
             present_gate: _,
             motion_cut,
@@ -15298,6 +15302,7 @@ impl Backend {
             Some(Capture::Film(tag, _, shutter)) if shutter.is_none_or(|s| s.last()) => Some(tag),
             _ => None,
         });
+        self.film_reads.begin_diagnostic(diagnostic_tag);
         self.shutter_now = match wanted {
             Some(Capture::Film(_, Some(_), Some(shutter))) => Some(shutter),
             _ => None,
@@ -17009,6 +17014,21 @@ impl Backend {
             u.tex_lod[1] = 0.0;
             u.view_proj = (narrow * main_vp).to_cols_array_2d();
             u.eye_view_proj = (narrow * Mat4::from_cols_array_2d(&main.eye_view_proj)).to_cols_array_2d();
+            self.queue.write_buffer(&self.refl_buffers[6], 0, bytemuck::bytes_of(&u));
+        }
+        if diagnostic_tag.is_some() {
+            // The diagnostic view preserves the independent pose without the
+            // colour pass's temporal jitter. Its depth is the rasterized
+            // geometry depth, including the existing layer depth bias.
+            let mut u = main;
+            u.soft[0] = 0.0;
+            u.soft[3] = 0.0;
+            u.view_proj = unjittered_vp.to_cols_array_2d();
+            u.eye_view_proj = if eye_relative_enabled() {
+                eye_view_proj(f.proj, f.view, f.camera_pos, true).to_cols_array_2d()
+            } else {
+                u.view_proj
+            };
             self.queue.write_buffer(&self.refl_buffers[6], 0, bytemuck::bytes_of(&u));
         }
         if let Some(view) = lists.hud_view {
@@ -21663,6 +21683,105 @@ impl Backend {
             && !mode.through_ignored()
         {
             draw_pick(&mut encoder, mode);
+        }
+        if let Some(tag) = diagnostic_tag {
+            // Use the existing native alpha-tested pick pipelines for a
+            // bounded independent geometric raster, not the clickable
+            // 2x2 texture or the colour image. Exclude interaction-only
+            // transparent overlays and HUDs. Terrain is included.
+            let width = self.config.width;
+            let height = self.config.height;
+            let extent = wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
+            let make = |label, format, usage, texel_bytes| {
+                let desc = wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: extent,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                };
+                crate::gpu_alloc::try_texture(
+                    &self.device,
+                    &desc,
+                    &Default::default(),
+                    u64::from(width) * u64::from(height) * texel_bytes,
+                    false,
+                )
+            };
+            let target = (width <= 128 && height <= 128 && width > 0 && height > 0)
+                .then(|| {
+                    let color = make(
+                        "recording diagnostic raster",
+                        crate::drawn_pick::FORMAT,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                        16,
+                    )
+                    .ok()?;
+                    let depth = make(
+                        "recording diagnostic depth",
+                        DEPTH_FORMAT,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        4,
+                    )
+                    .ok()?;
+                    Some((color, depth))
+                })
+                .flatten();
+            if let Some(((color, view), (_depth, depth_view))) = target {
+                {
+                    let draws = [
+                        (&self.pipelines.pick_terrain, rg.terrain, None),
+                        (&self.pipelines.pick_terrain, rg.terrain_pbr, None),
+                        (&self.pipelines.pick_terrain_mask, rg.terrain_mask, None),
+                        (&self.pipelines.pick, rg.opaque, Some(0)),
+                        (&self.pipelines.pick_2s, rg.opaque_2s, Some(1)),
+                        (&self.pipelines.pick, rg.mask, Some(2)),
+                        (&self.pipelines.pick_2s, rg.mask_2s, Some(3)),
+                        (&self.pipelines.pick_visible, rg.blend, None),
+                        (&self.pipelines.pick_visible, rg.blend_under, None),
+                    ];
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("recording diagnostic raster"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bind_mesh(&mut pass, &self.groups.refl[6]);
+                    for (pipe, range, bin) in draws {
+                        draw(&mut pass, pipe, range);
+                        if let Some(bin) = bin {
+                            draw_bin(&mut pass, Some(pipe), bin, bin);
+                        }
+                    }
+                }
+                self.film_reads.encode_diagnostic(&self.device, &mut encoder, &color, tag);
+            } else {
+                self.film_reads.refused_diagnostic(tag);
+            }
         }
         // depth under the cursor, read back in a later frame, with the
         // still camera: the hover's caches compare this point from frame to

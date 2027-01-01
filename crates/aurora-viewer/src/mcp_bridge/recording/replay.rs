@@ -569,6 +569,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                         held_from_us: row["held_from_us"].as_u64(),
                         size: serde_json::from_value(row["size"].clone()).ok(),
                         jpeg_base64: row["jpeg_base64"].as_str().map(str::to_owned),
+                        diagnostic_images: Vec::new(),
                         dropped_reason: row["dropped_reason"].as_str().map(str::to_owned),
                     })
                 })

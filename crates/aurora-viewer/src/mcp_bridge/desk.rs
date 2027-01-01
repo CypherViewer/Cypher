@@ -611,6 +611,11 @@ impl Desk {
                 .start_query(call, &mut self.objects, cx, now, self.permissions.check(Class::Camera).is_ok());
             return;
         }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::VIDEO_EXPORT {
+            self.recordings
+                .start_video_export(call, &mut self.objects, cx, now, self.permissions.check(Class::Camera).is_ok());
+            return;
+        }
         if call.tool == folderstorm_mcp_bridge::protocol::recording::COMPARE {
             self.recordings.start_comparison(call, &mut self.objects, cx, now);
             return;
@@ -1307,6 +1312,13 @@ impl Desk {
     ) -> Option<super::recording::camera_track::Capture> {
         let permit = self.permissions.check(Class::Camera).is_ok() && self.permissions.check(Class::Read).is_ok();
         self.recordings.camera_due(&mut self.objects, world, now, permit, available)
+    }
+
+    pub fn recording_camera_object_ids(&self, tag: u64) -> Vec<uuid::Uuid> {
+        self.recordings.camera_object_ids(tag)
+    }
+    pub fn recording_camera_record_map(&mut self, tag: u64, records: Vec<(u32, u8)>) {
+        self.recordings.camera_record_map(tag, records);
     }
 
     pub fn recording_camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {

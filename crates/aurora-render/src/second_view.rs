@@ -38,6 +38,8 @@ pub struct SecondViewJob {
     pub fall_seen: f32,
     /// Optional asynchronous film readback of this independent view.
     pub capture_tag: Option<u64>,
+    /// Additional native diagnostic geometry raster, requested only for a capture.
+    pub diagnostic_tag: Option<u64>,
 }
 
 impl SecondViewJob {
@@ -310,6 +312,7 @@ pub(crate) fn packet(main: &FramePacket, job: &SecondViewJob) -> FramePacket {
         histogram: None,
         thumbnail: None,
         second_view: None,
+        diagnostic_tag: job.diagnostic_tag,
         present_gate: None,
         motion_cut: main.motion_cut,
         // (each renderer moves its weather memory once, the window's from
@@ -409,6 +412,7 @@ mod tests {
             size: [256, 144],
             fall_seen: 0.0,
             capture_tag: None,
+            diagnostic_tag: None,
         };
         assert_eq!(job.capture(), None);
         job.capture_tag = Some(42);

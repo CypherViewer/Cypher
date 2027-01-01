@@ -1,11 +1,14 @@
 //! Bounded secondary-view camera tracks on the recording's monotonic clock.
 use super::*;
 use base64::Engine as _;
-use folderstorm_mcp_bridge::recording::{CameraConfig, CameraFrame, CameraMode, CameraPose, CameraTargetLoss};
+use folderstorm_mcp_bridge::recording::{
+    CameraConfig, CameraDiagnostic, CameraFrame, CameraMode, CameraPass, CameraPose, CameraTargetLoss,
+};
 use glam::{Quat, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const TAG_BIT: u64 = 1 << 62;
+const DIAGNOSTIC_BIT: u64 = 1 << 61;
 static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
 const ENCODE_LIMIT: usize = 128 * 1024;
 const TIMEOUT_US: u64 = 5_000_000;
@@ -14,6 +17,7 @@ pub struct Capture {
     pub tag: u64,
     pub pose: CameraPose,
     pub size: [u32; 2],
+    pub diagnostic_tag: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -28,12 +32,19 @@ impl From<CameraPose> for ResolvedPose {
     }
 }
 
-type EncodedImage = Result<([u32; 2], String), &'static str>;
+type ImagePixels = (u32, u32, Vec<u8>);
+type EncodedImage = Result<([u32; 2], Option<String>, Vec<CameraDiagnostic>), &'static str>;
 
 struct PendingFrame {
     tag: u64,
     frame: CameraFrame,
     jpeg_quality: u8,
+    passes: Vec<CameraPass>,
+    object_ids: Vec<String>,
+    records: Vec<(u32, u8)>,
+    aspect: f32,
+    rgba: Option<ImagePixels>,
+    raw: Option<ImagePixels>,
     encoding: Option<mpsc::Receiver<EncodedImage>>,
 }
 
@@ -107,6 +118,22 @@ pub(super) fn config_access(objects: &mut Objects, world: &World, config: &Camer
     target_access(objects, world, &config.view, now)?;
     if let Some(view) = &config.secondary_view {
         target_access(objects, world, view, now)?;
+    }
+    selected_access(objects, world, config, now)?;
+    Ok(())
+}
+
+fn selected_access(objects: &mut Objects, world: &World, config: &CameraConfig, now: Instant) -> Result<(), ToolError> {
+    for id in &config.object_ids {
+        let track = recording::TrackConfig {
+            track_id: "camera-id".into(),
+            object_id: id.clone(),
+            fields: vec!["transform.position".into()],
+            faces: vec![],
+            probes: vec![],
+            cadence: recording::Cadence::Hz { hz: 1 },
+        };
+        super::query::authorize(objects, world, &track, now)?;
     }
     Ok(())
 }
@@ -342,7 +369,9 @@ impl Track {
     fn commit(&mut self, frame: CameraFrame, writer: &Writer) {
         if writer.enqueue(JournalEvent::Camera { frame: frame.clone() }) == Enqueue::Queued {
             self.accepted_frames = self.accepted_frames.saturating_add(1);
-            self.accepted_images = self.accepted_images.saturating_add(u64::from(frame.jpeg_base64.is_some()));
+            self.accepted_images = self
+                .accepted_images
+                .saturating_add(u64::from(frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty()));
             if let Some(count) = frame
                 .view_index
                 .checked_sub(1)
@@ -394,6 +423,7 @@ impl Track {
             held_from_us: None,
             size: None,
             jpeg_base64: None,
+            diagnostic_images: Vec::new(),
             dropped_reason: None,
         };
         match pose {
@@ -402,19 +432,26 @@ impl Track {
                 if config.view_at(view_index).is_some_and(CameraMode::region_local) {
                     self.fixed_regions[usize::from(view_index - 1)] = Some(pose.region_handle);
                 }
-                let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (TAG_BIT - 1));
+                let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (DIAGNOSTIC_BIT - 1));
                 frame.pose = Some(pose.clone());
                 frame.held_from_us = resolved.held_from_us;
                 self.pending = Some(PendingFrame {
                     tag,
                     frame,
                     jpeg_quality: config.jpeg_quality,
+                    passes: config.passes.clone(),
+                    object_ids: config.object_ids.clone(),
+                    records: Vec::new(),
+                    aspect: config.width as f32 / config.height as f32,
+                    rgba: None,
+                    raw: None,
                     encoding: None,
                 });
                 Some(Capture {
                     tag,
                     pose,
                     size: [config.width, config.height],
+                    diagnostic_tag: config.diagnostics().then_some(tag | DIAGNOSTIC_BIT),
                 })
             }
             Err(reason) => {
@@ -425,35 +462,76 @@ impl Track {
         }
     }
 
-    fn drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>, writer: &Writer, elapsed: u64) {
+    fn drawn(&mut self, tag: u64, pixels: Option<ImagePixels>, writer: &Writer, elapsed: u64) {
+        let diagnostic = tag & DIAGNOSTIC_BIT != 0;
         let Some(pending) = self
             .pending
             .as_mut()
-            .filter(|pending| pending.tag == tag && pending.encoding.is_none())
+            .filter(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT) && pending.encoding.is_none())
         else {
             return;
         };
         pending.frame.readback_us = Some(elapsed);
-        let Some((width, height, pixels)) = pixels else {
+        let Some(pixels) = pixels else {
             self.cancel(writer, "render_unavailable");
             return;
         };
+        if diagnostic {
+            pending.raw = Some(pixels);
+        } else {
+            pending.rgba = Some(pixels);
+        }
+        if pending.rgba.is_none() || (pending.passes.iter().any(|pass| *pass != CameraPass::Color) && pending.raw.is_none()) {
+            return;
+        }
+        let Some((width, height, rgba)) = pending.rgba.take() else {
+            return;
+        };
         let quality = pending.jpeg_quality;
+        let passes = pending.passes.clone();
+        let records = std::mem::take(&mut pending.records);
+        let raw = pending.raw.take();
+        let Some(pose) = pending.frame.pose.clone() else {
+            self.cancel(writer, "invalid_diagnostic_pose");
+            return;
+        };
+        let aspect = pending.aspect;
         let (send, receive) = mpsc::sync_channel(1);
-        let worker = std::thread::Builder::new().name("cypher-camera-jpeg".into()).spawn(move || {
+        let worker = std::thread::Builder::new().name("cypher-camera-encode".into()).spawn(move || {
             let result = (|| {
                 if width == 0 || height == 0 || width > recording::MAX_CAMERA_EDGE || height > recording::MAX_CAMERA_EDGE {
                     return Err("image_size_outside_budget");
                 }
-                let image = image::RgbaImage::from_raw(width, height, pixels).ok_or("invalid_image_buffer")?;
-                let mut bytes = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
-                    .encode_image(&image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(image).to_rgb8()))
-                    .map_err(|_| "jpeg_encoding_failed")?;
-                if bytes.len() > ENCODE_LIMIT {
+                let jpeg = if passes.contains(&CameraPass::Color) {
+                    let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid_image_buffer")?;
+                    let mut bytes = Vec::new();
+                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
+                        .encode_image(&image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(image).to_rgb8()))
+                        .map_err(|_| "jpeg_encoding_failed")?;
+                    if bytes.len() > ENCODE_LIMIT {
+                        return Err("encoded_image_budget");
+                    }
+                    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+                } else {
+                    None
+                };
+                let diagnostics = if let Some((rw, rh, raw)) = raw {
+                    if [rw, rh] != [128, 128] {
+                        return Err("diagnostic_size_outside_budget");
+                    }
+                    if [rw, rh] != [width, height] {
+                        return Err("diagnostic_size_mismatch");
+                    }
+                    super::camera_diagnostics::encode(&raw, rw, rh, &pose, aspect, &passes, &records)?
+                } else {
+                    Vec::new()
+                };
+                let encoded_bytes =
+                    jpeg.as_ref().map_or(0, String::len) + diagnostics.iter().map(|image| image.png_base64.len()).sum::<usize>();
+                if encoded_bytes > 220 * 1024 {
                     return Err("encoded_image_budget");
                 }
-                Ok(([width, height], base64::engine::general_purpose::STANDARD.encode(bytes)))
+                Ok(([width, height], jpeg, diagnostics))
             })();
             let _ = send.send(result);
         });
@@ -489,9 +567,10 @@ impl Track {
         };
         pending.frame.completed_us = Some(elapsed);
         match answer {
-            Ok((size, jpeg)) => {
+            Ok((size, jpeg, diagnostics)) => {
                 pending.frame.size = Some(size);
-                pending.frame.jpeg_base64 = Some(jpeg);
+                pending.frame.jpeg_base64 = jpeg;
+                pending.frame.diagnostic_images = diagnostics;
             }
             Err(reason) => pending.frame.dropped_reason = Some(reason.into()),
         }
@@ -511,7 +590,7 @@ impl Track {
         self.frames.retain(|frame| frame.requested_us >= cutoff);
     }
 
-    fn committed_frames(&self, committed: u64) -> impl Iterator<Item = &CameraFrame> {
+    pub(super) fn committed_frames(&self, committed: u64) -> impl Iterator<Item = &CameraFrame> {
         self.frames
             .iter()
             .zip(&self.frame_ordinals)
@@ -546,7 +625,23 @@ impl Track {
                 .pose
                 .as_ref()
                 .map(|p| json!({"position":p.position,"focus":p.focus,"up":p.up,"fov_degrees":p.fov_degrees,"near_clip_m":p.near_clip_m}));
+            let diagnostics = frame
+                .diagnostic_images
+                .iter()
+                .map(|diagnostic| {
+                    let image = if include_images && bytes.saturating_add(diagnostic.png_base64.len()) <= 256 * 1024 {
+                        bytes += diagnostic.png_base64.len();
+                        Some(&diagnostic.png_base64)
+                    } else {
+                        None
+                    };
+                    json!({"pass":diagnostic.pass,"encoding":diagnostic.encoding,"png_base64":image})
+                })
+                .collect::<Vec<_>>();
             let mut row = json!({"sequence":frame.sequence,"view_index":frame.view_index,"scheduled_us":frame.scheduled_us,"requested_us":frame.requested_us,"readback_us":frame.readback_us,"completed_us":frame.completed_us,"pose":pose,"size":frame.size,"has_image":frame.jpeg_base64.is_some(),"jpeg_base64":image,"dropped_reason":frame.dropped_reason});
+            if !diagnostics.is_empty() {
+                row["diagnostic_images"] = json!(diagnostics);
+            }
             if let Some(held_from) = frame.held_from_us {
                 row["held_from_us"] = json!(held_from);
             }
@@ -559,7 +654,7 @@ impl Track {
 
     pub(super) fn status(&self) -> Value {
         json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.accepted_frames,"retained_frames":self.frames.len(),
-            "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some()).count(),"frames_per_view":self.accepted_per_view,"pending":self.pending.is_some()})
+            "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty()).count(),"frames_per_view":self.accepted_per_view,"pending":self.pending.is_some()})
     }
 }
 
@@ -588,7 +683,8 @@ impl Recordings {
                 let access = permit
                     && config
                         .view_at(pending.frame.view_index)
-                        .is_some_and(|view| target_access(objects, world, view, now).is_ok());
+                        .is_some_and(|view| target_access(objects, world, view, now).is_ok())
+                    && selected_access(objects, world, config, now).is_ok();
                 if !access {
                     let slot = usize::from(pending.frame.view_index - 1);
                     run.camera.last_resolved[slot] = None;
@@ -622,7 +718,7 @@ impl Recordings {
             } else if !renderer_available || busy {
                 Err("renderer_or_encoder_busy")
             } else {
-                let authorized = target_access(objects, world, view, now).is_ok();
+                let authorized = target_access(objects, world, view, now).is_ok() && selected_access(objects, world, config, now).is_ok();
                 run.camera.pose_at(world, config, age, view_index, authorized)
             };
             if let Some(job) = run.camera.begin(config, &run.writer, age, pose) {
@@ -633,16 +729,43 @@ impl Recordings {
         capture
     }
 
+    pub(crate) fn camera_object_ids(&self, tag: u64) -> Vec<Uuid> {
+        self.runs
+            .values()
+            .filter_map(|run| run.camera.pending.as_ref())
+            .find(|pending| pending.tag == tag)
+            .map(|pending| {
+                pending
+                    .object_ids
+                    .iter()
+                    .map(|id| Uuid::parse_str(id))
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    }
+    pub(crate) fn camera_record_map(&mut self, tag: u64, records: Vec<(u32, u8)>) {
+        if let Some(pending) = self
+            .runs
+            .values_mut()
+            .filter_map(|run| run.camera.pending.as_mut())
+            .find(|pending| pending.tag == tag)
+        {
+            pending.records = records;
+        }
+    }
+
     pub(crate) fn camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
         let Some(clock) = self.clock.as_ref() else {
             return;
         };
         let elapsed = clock.elapsed(Instant::now());
-        if let Some(run) = self
-            .runs
-            .values_mut()
-            .find(|run| run.camera.pending.as_ref().is_some_and(|pending| pending.tag == tag))
-        {
+        if let Some(run) = self.runs.values_mut().find(|run| {
+            run.camera
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT))
+        }) {
             run.camera.drawn(
                 tag,
                 pixels,
@@ -695,6 +818,7 @@ impl Recordings {
                 config.view_at(frame.view_index).ok_or_else(|| invalid("unknown camera view"))?,
                 now,
             )?;
+            selected_access(objects, world, config, now)?;
             return Ok(json!({"recording_id":args.recording_id,"frame":frame,"retained_start_us":run.retention_start()}));
         }
         if let Some(index) = args.view_index {
@@ -707,6 +831,7 @@ impl Recordings {
         } else {
             config_access(objects, world, config, now)?;
         }
+        selected_access(objects, world, config, now)?;
         let mut matches = run
             .camera
             .committed_frames(committed)
@@ -717,6 +842,18 @@ impl Recordings {
             metadata["has_image"] = json!(frame.jpeg_base64.is_some());
             if let Some(object) = metadata.as_object_mut() {
                 object.remove("jpeg_base64");
+                if !frame.diagnostic_images.is_empty() {
+                    object.insert(
+                        "diagnostic_images".into(),
+                        json!(
+                            frame
+                                .diagnostic_images
+                                .iter()
+                                .map(|image| json!({"pass":image.pass,"encoding":image.encoding,"has_image":true}))
+                                .collect::<Vec<_>>()
+                        ),
+                    );
+                }
             }
             frames.push(metadata);
         }
@@ -753,6 +890,8 @@ mod tests {
                 horizon_lock: true,
             },
             secondary_view: None,
+            passes: recording::default_camera_passes(),
+            object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 1,
@@ -899,6 +1038,8 @@ mod tests {
                 ],
             },
             secondary_view: None,
+            passes: recording::default_camera_passes(),
+            object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 2,
@@ -953,6 +1094,8 @@ mod tests {
                 focus: [8.0, 8.0, 20.0],
             },
             secondary_view: None,
+            passes: recording::default_camera_passes(),
+            object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
             jpeg_quality: 75,
             hz: 2,

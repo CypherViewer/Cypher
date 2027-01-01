@@ -2353,8 +2353,8 @@ impl Renderer {
         }
         self.rt_followed = self.rt_made;
         self.rt_gathered = rt_on;
-        if self.second_view.is_some_and(|job| job.capture_tag.is_some()) {
-            self.films_sent += 1;
+        if let Some(job) = self.second_view {
+            self.films_sent += u64::from(job.capture_tag.is_some()) + u64::from(job.diagnostic_tag.is_some());
         }
         let index = self.frames;
         if crate::renderer::profile() {
@@ -2413,6 +2413,7 @@ impl Renderer {
             histogram: self.histogram_request.take(),
             thumbnail: self.thumbnail_request.take(),
             second_view: self.second_view.take(),
+            diagnostic_tag: None,
             present_gate: self.present_gate.take(),
             motion_cut: std::mem::take(&mut self.motion_cut),
             world_shift: std::mem::take(&mut self.world_shift),

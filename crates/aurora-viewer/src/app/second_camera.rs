@@ -60,6 +60,7 @@ impl App {
                 size: picture.size,
                 fall_seen: self.fall_seen_at(shot.eye),
                 capture_tag: None,
+                diagnostic_tag: None,
             });
         } else {
             self.second_camera.cut();
@@ -86,6 +87,7 @@ impl App {
                 size: job.size,
                 fall_seen: self.fall_seen_at(eye),
                 capture_tag: Some(job.tag),
+                diagnostic_tag: job.diagnostic_tag,
             });
         }
     }

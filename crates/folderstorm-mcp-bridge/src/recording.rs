@@ -381,12 +381,33 @@ impl CameraTargetLoss {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraPass {
+    Color,
+    Depth,
+    Normals,
+    ObjectId,
+}
+
+pub fn default_camera_passes() -> Vec<CameraPass> {
+    vec![CameraPass::Color]
+}
+fn default_passes(passes: &[CameraPass]) -> bool {
+    passes == [CameraPass::Color]
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraConfig {
     pub view: CameraMode,
     #[serde(default)]
     pub secondary_view: Option<CameraMode>,
+    #[serde(default = "default_camera_passes", skip_serializing_if = "default_passes")]
+    pub passes: Vec<CameraPass>,
+    /// Explicitly selected tracked objects; index plus one is the local image ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub object_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "CameraTargetLoss::is_gap")]
     pub target_loss: CameraTargetLoss,
     #[serde(default = "default_jpeg_quality")]
@@ -476,6 +497,9 @@ impl CameraMode {
 }
 
 impl CameraConfig {
+    pub fn diagnostics(&self) -> bool {
+        self.passes.iter().any(|p| *p != CameraPass::Color)
+    }
     pub fn view_count(&self) -> usize {
         1 + usize::from(self.secondary_view.is_some())
     }
@@ -492,6 +516,21 @@ impl CameraConfig {
     }
     pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
         self.view.validate(duration_ms, tracks)
+            && !self.passes.is_empty()
+            && self.passes.len() <= 4
+            && self.passes.iter().enumerate().all(|(i, pass)| !self.passes[..i].contains(pass))
+            && (!self.diagnostics() || (self.width == 128 && self.height == 128))
+            && (if self.passes.contains(&CameraPass::ObjectId) {
+                !self.object_ids.is_empty()
+                    && self.object_ids.len() <= MAX_TRACKS
+                    && self
+                        .object_ids
+                        .iter()
+                        .enumerate()
+                        .all(|(i, id)| !self.object_ids[..i].contains(id) && tracks.iter().any(|t| &t.object_id == id))
+            } else {
+                self.object_ids.is_empty()
+            })
             && self
                 .secondary_view
                 .as_ref()
@@ -532,6 +571,14 @@ pub struct CameraPose {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraDiagnostic {
+    pub pass: CameraPass,
+    pub encoding: String,
+    pub png_base64: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraFrame {
     pub sequence: u64,
     #[serde(default = "first_camera_view")]
@@ -546,6 +593,8 @@ pub struct CameraFrame {
     pub held_from_us: Option<u64>,
     pub size: Option<[u32; 2]>,
     pub jpeg_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostic_images: Vec<CameraDiagnostic>,
     pub dropped_reason: Option<String>,
 }
 
@@ -1437,9 +1486,7 @@ mod tests {
         invalid["view"]["avatar_id"] = json!("00000000-0000-0000-0000-000000000000");
         assert!(!serde_json::from_value::<CameraConfig>(invalid).unwrap().validate(1000, &[]));
         for (name, value) in [
-            ("passes", json!(["depth"])),
-            ("passes", json!(["normals"])),
-            ("passes", json!(["object_id"])),
+            ("passes", json!(["unsupported"])),
             ("include_hud", json!(true)),
             ("include_ui", json!(true)),
             ("depth_of_field", json!(true)),
@@ -1448,6 +1495,22 @@ mod tests {
             unsupported[name] = value;
             assert!(serde_json::from_value::<CameraConfig>(unsupported).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn diagnostic_camera_passes_are_opt_in_bounded_and_object_ids_are_selected() {
+        let tracks = vec![track("root", Cadence::Hz { hz: 1 })];
+        let mut config:CameraConfig=serde_json::from_value(json!({"view":{"mode":"fixed","position":[0,0,0],"focus":[1,0,0]},"hz":1,"width":128,"height":128,"fov_degrees":60,"passes":["color","depth","normals","object_id"],"object_ids":[tracks[0].object_id]})).unwrap();
+        assert!(config.validate(1000, &tracks));
+        config.width = 256;
+        assert!(!config.validate(1000, &tracks));
+        config.width = 128;
+        config.object_ids.clear();
+        assert!(!config.validate(1000, &tracks));
+        config.passes.retain(|pass| *pass != CameraPass::ObjectId);
+        assert!(config.validate(1000, &tracks));
+        config.passes.push(CameraPass::Depth);
+        assert!(!config.validate(1000, &tracks));
     }
 
     #[test]
