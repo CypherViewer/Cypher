@@ -22,6 +22,30 @@ pub(crate) fn geometry(v: &VolumeParams) -> Value {
         "radius":[u.radius],"turns":[u.revolutions]})
 }
 
+/// Native Object panel base-type transition. The caller handles the separate
+/// sculpt parameter block; mesh and flexible conversions are refused there.
+pub(crate) fn convert_sculpt_base(volume: &VolumeParams, base: &str) -> Result<VolumeParams, &'static str> {
+    let mut ui = ui_from_volume(volume);
+    let previous = ui.ty;
+    ui.ty = match base {
+        "box" => 0,
+        "cylinder" => 1,
+        "prism" => 2,
+        "sphere" => 3,
+        "torus" => 4,
+        "tube" => 5,
+        "ring" => 6,
+        "sculpt" => 7,
+        _ => return Err(INVALID),
+    };
+    if previous == ui.ty {
+        return Err("No measurable change.");
+    }
+    let mut result = volume_from_ui(&ui, previous, false).to_raw().to_params();
+    result.constrain();
+    Ok(result)
+}
+
 pub(crate) fn reshape(volume: &VolumeParams, changes: &Value) -> Result<VolumeParams, &'static str> {
     if !normal_prim(volume) {
         return Err(LOCKED);
@@ -123,4 +147,20 @@ pub(crate) fn reshape(volume: &VolumeParams, changes: &Value) -> Result<VolumePa
         return Err(INVALID);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_sculpt_base_transitions_use_the_object_panel_shape_conversion() {
+        let cube = crate::build::shapes::shapes()[0].raw().to_params();
+        let mut sculpt = convert_sculpt_base(&cube, "sculpt").expect("sculpt native shape");
+        sculpt.sculpt = Some(crate::build::edits::SCULPT_DEFAULT);
+        assert_eq!(ui_from_volume(&sculpt).ty, 7);
+        let cylinder = convert_sculpt_base(&sculpt, "cylinder").expect("parametric conversion");
+        assert!(cylinder.sculpt.is_none());
+        assert_eq!(ui_from_volume(&cylinder).ty, 1);
+    }
 }
