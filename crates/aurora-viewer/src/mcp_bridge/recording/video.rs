@@ -100,15 +100,18 @@ fn command(program: &Path) -> Command {
     use std::os::windows::process::CommandExt as _;
     let mut command = Command::new(program);
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    command.stderr(Stdio::null());
     command
 }
 #[cfg(not(windows))]
 fn command(program: &Path) -> Command {
-    Command::new(program)
+    let mut command = Command::new(program);
+    command.stderr(Stdio::null());
+    command
 }
 
 fn run(mut command: Command, deadline: Instant) -> io::Result<bool> {
-    let mut child = command.stdin(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let mut child = command.stdin(Stdio::null()).spawn()?;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
@@ -428,7 +431,9 @@ mod tests {
     }
     #[test]
     fn existing_ffmpeg_encodes_both_timed_formats_when_available() {
+        let required = std::env::var_os("CYPHER_TEST_REQUIRE_FFMPEG").is_some();
         let Some(program) = std::env::var_os("PATH").as_deref().and_then(crate::recorder::find_on_path) else {
+            assert!(!required, "Pinned FFmpeg fixture is missing");
             eprintln!("Optional FFmpeg not installed; timed encoder fixture unavailable");
             return;
         };
@@ -437,6 +442,7 @@ mod tests {
             let frames = vec![frame(1, 0), frame(2, 700_000), frame(3, 1_500_000)];
             let result = bake_in(frames, 0, 2_000_000, 500_000, format, dir.path(), vec![program.clone()]).unwrap();
             if result["reason"] == "compatible_ffmpeg_encoder_unavailable" {
+                assert!(!required, "Pinned {} encoder unavailable", format.mime());
                 eprintln!("Optional {} encoder unavailable", format.mime());
                 continue;
             }
@@ -452,29 +458,50 @@ mod tests {
                 Format::Mp4 => assert_eq!(&bytes[4..8], b"ftyp"),
                 Format::Webm => assert_eq!(&bytes[..4], &[0x1a, 0x45, 0xdf, 0xa3]),
             };
-            if let Some(ffprobe) = program
-                .parent()
-                .map(|path| path.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }))
-                .filter(|path| path.is_file())
-            {
-                let duration_file = dir.path().join("duration.txt");
-                let mut probe = command(&ffprobe);
-                probe
-                    .current_dir(dir.path())
-                    .args([
-                        "-v",
-                        "error",
-                        "-show_entries",
-                        "format=duration",
-                        "-of",
-                        "default=noprint_wrappers=1:nokey=1",
-                        &format!("video.{}", format.recorder().extension()),
-                    ])
-                    .stdout(fs::File::create(&duration_file).unwrap());
-                assert!(run(probe, Instant::now() + Duration::from_secs(10)).unwrap());
-                let actual: f64 = fs::read_to_string(duration_file).unwrap().trim().parse().unwrap();
-                assert!((actual - 2.0).abs() < 0.05, "{} playback duration {actual}", format.mime());
+            // The pinned viewer pack deliberately excludes ffprobe, so
+            // verify actual decoded source frame PTS using the same encoder's
+            // showinfo filter. This exercises real timestamp/container behavior.
+            let readback = dir.path().join("decoded-timing.txt");
+            let mut probe = command(&program);
+            probe
+                .current_dir(dir.path())
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "info",
+                    "-i",
+                    &format!("video.{}", format.recorder().extension()),
+                    "-vf",
+                    "showinfo",
+                    "-an",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&readback).unwrap());
+            assert!(run(probe, Instant::now() + Duration::from_secs(10)).unwrap());
+            let log = fs::read_to_string(readback).unwrap();
+            let times = log
+                .lines()
+                .filter_map(|line| {
+                    line.split_once("pts_time:")
+                        .and_then(|(_, rest)| rest.split_whitespace().next())
+                        .and_then(|v| v.parse::<f64>().ok())
+                })
+                .collect::<Vec<_>>();
+            for expected in [0.0, 0.5, 0.7, 1.2, 1.5, 1.999] {
+                assert!(
+                    times.iter().any(|time| (*time - expected).abs() < 0.005),
+                    "{} missing timestamp {expected}; decoded {times:?}",
+                    format.mime()
+                );
             }
+            println!(
+                "Verified actual {} encoder, bytes {}, decoded frame timestamps {times:?}",
+                format.mime(),
+                bytes.len()
+            );
         }
     }
 }

@@ -16,7 +16,9 @@ fn pixels(raw: &[u8], width: u32, height: u32) -> Option<Vec<Pixel>> {
         return None;
     }
     Some(
-        raw.chunks_exact(16)
+        raw.as_chunks::<16>()
+            .0
+            .iter()
             .map(|p| Pixel {
                 record: u32::from_le_bytes(p[..4].try_into().unwrap_or_default()),
                 depth: f32::from_le_bytes(p[4..8].try_into().unwrap_or_default()),

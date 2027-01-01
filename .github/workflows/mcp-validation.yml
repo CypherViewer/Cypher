@@ -72,8 +72,24 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_track::tests::'
       - name: Native camera diagnostic raster encoding tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_diagnostics::tests::'
+      - name: Prepare immutable existing FFmpeg pack for video fixture
+        shell: pwsh
+        run: |
+          # Same published Windows pack 1 and SHA as aurora-updater/ffmpeg_pack.rs.
+          # Host-only test dependency; never install it on a developer workstation.
+          $archive = Join-Path $env:RUNNER_TEMP 'cypher-video-fixture.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'cypher-video-fixture'
+          Invoke-WebRequest -Uri 'https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download/ffmpeg-1/Aurora-FFmpeg-1-windows-x64.zip' -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne 15218154) { throw 'Unexpected FFmpeg pack size' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '65bb1b3fd6f4c5293c9c1f0192ddd59ced30414ef8e03220cc074203355d819f') { throw 'Unexpected FFmpeg pack digest' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $bin = Join-Path $dir 'Aurora-FFmpeg-1-windows-x64/bin'
+          if (!(Test-Path -LiteralPath (Join-Path $bin 'ffmpeg.exe'))) { throw 'Missing pinned FFmpeg executable' }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Timed camera video export tests
-        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::video::tests::'
+        env:
+          CYPHER_TEST_REQUIRE_FFMPEG: '1'
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::video::tests::' -- --nocapture
       - name: Historical replay discontinuity tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::replay::tests::'
       - name: Isolated demo state root tests
