@@ -1131,10 +1131,38 @@ body.inViewer #viewerMenus summary {
   height: 20px;
 }
 #scene {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
   overflow: auto;
+}
+#mcpActivity {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 30px 7px color-mix(in srgb, var(--accent) 55%, transparent);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.mcpActivityNotice {
+  margin-top: 10px;
+  background: var(--card);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  text-align: center;
+}
+#cancelMcpActivity {
+  display: block;
+  pointer-events: auto;
+  color: var(--green);
+  background: transparent;
+  padding: 4px;
+  text-decoration: underline;
 }
 #scene > canvas {
   display: block;

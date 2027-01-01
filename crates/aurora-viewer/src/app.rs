@@ -13230,6 +13230,7 @@ impl App {
                 "director" => self.hosted_director(args),
                 "notifications" => self.hosted_notifications(args),
                 "window_offer" => Ok(self.window_offer().unwrap_or_default()),
+                "mcp_activity_status" => Ok(serde_json::json!(crate::mcp_bridge::automation_active())),
                 "viewer" => self.hosted_viewer(args),
                 "social" => self.hosted_social(args),
                 "places" => self.hosted_places(args),

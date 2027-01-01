@@ -220,7 +220,27 @@ fn choice_gone(choice: &str) -> ToolError {
     )
 }
 
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.release_activity();
+    }
+}
+
 impl Viewer {
+    /// Close only this sidecar's visual activity when its stdio session ends
+    /// or the client explicitly selects a different viewer. Abrupt termination
+    /// still has the bridge's bounded inactivity expiry.
+    fn release_activity(&self) {
+        if let Some(link) = &self.link
+            && link.capabilities.contains_key(binding::ACTIVITY)
+        {
+            let _ = link.client.clone().with_timeout(Duration::from_millis(250)).call_in(
+                protocol::assistant::ACTIVITY,
+                json!({"action": "disconnect"}),
+                self.pinned.as_deref(),
+            );
+        }
+    }
     /// A sidecar limited to `pid` when given (`--viewer-pid`).
     pub fn new(dir: Option<PathBuf>, pid: Option<u32>) -> Viewer {
         Viewer::scoped(dir, pid.map_or(Scope::Any, Scope::Pid))
@@ -421,6 +441,7 @@ impl Viewer {
         if session.is_some() && !link.binding {
             return Err(ToolError::new(ErrorCode::NotAllowed, "login binding required"));
         }
+        self.release_activity();
         self.exact_login = session.is_some();
         self.selected_pid = Some(found.pid);
         self.choice = Some(profile_of(&found.health).to_owned());

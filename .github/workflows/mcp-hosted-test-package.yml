@@ -1,0 +1,84 @@
+name: Hosted MCP test package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/mcp-hosted-test-package.yml
+      - crates/aurora-viewer/src/mcp_bridge.rs
+      - crates/aurora-viewer/src/mcp_bridge/**
+      - crates/aurora-viewer/src/app.rs
+      - crates/aurora-viewer/src/app/host_viewer.rs
+      - crates/folderstorm-mcp-bridge/**
+      - crates/folderstorm-mcp/**
+      - crates/cypher-headless/**
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-hosted-test-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev
+      - name: Rust stable
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build matching hosted viewer and sidecar
+        run: cargo build --release --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+      - name: Prepare isolated hosted test package
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir pr-test-hosted
+          cp target/release/aurora-viewer pr-test-hosted/cypher-desktop
+          cp target/release/cypher-mcp pr-test-hosted/
+          cp -r assets pr-test-hosted/
+          cp -r crates/cypher-headless/admin pr-test-hosted/
+          cp crates/cypher-headless/deploy/hosted_activity_isolation_smoke.py pr-test-hosted/
+          python3 -c 'import json,os,subprocess; json.dump({"head_sha":os.environ["PR_HEAD"],"build_commit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()},open("pr-test-hosted/pr-build.json","w"))'
+      - name: Upload isolated hosted test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cypher-linux-hosted-pr-test
+          path: pr-test-hosted/
+          if-no-files-found: error
+          compression-level: 3
+          retention-days: 3
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Browser fixture dependencies
+        run: |
+          python3 -m venv .scratch/browser-venv
+          .scratch/browser-venv/bin/pip install playwright
+          .scratch/browser-venv/bin/playwright install --with-deps chromium
+      - name: Hosted browser controls
+        env:
+          CYPHER_ACTIVITY_SMOKE_CAPTURE_DIR: ${{ github.workspace }}/.scratch/browser-captures
+        run: .scratch/browser-venv/bin/python crates/cypher-headless/deploy/browser_smoke.py
+      - name: Upload browser activity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cypher-hosted-activity-captures
+          path: .scratch/browser-captures/
+          if-no-files-found: warn
+          retention-days: 3
