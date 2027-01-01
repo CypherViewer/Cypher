@@ -38,16 +38,19 @@ jobs:
         run: rustup toolchain install --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Build matching hosted viewer and sidecar
-        run: cargo build --release --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+        run: |
+          cargo build --release --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
+          cargo build --release --locked -p cypher-headless --features native-render
       - name: Prepare isolated hosted test package
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           mkdir pr-test-hosted
           cp target/release/aurora-viewer pr-test-hosted/cypher-desktop
-          cp target/release/cypher-mcp pr-test-hosted/
+          cp target/release/cypher-mcp target/release/cypher-headless target/release/cypher-viewport pr-test-hosted/
           cp -r assets pr-test-hosted/
           cp -r crates/cypher-headless/admin pr-test-hosted/
+          cp -r crates/cypher-headless/deploy pr-test-hosted/
           cp crates/cypher-headless/deploy/hosted_activity_isolation_smoke.py pr-test-hosted/
           python3 -c 'import json,os,subprocess; json.dump({"head_sha":os.environ["PR_HEAD"],"build_commit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()},open("pr-test-hosted/pr-build.json","w"))'
       - name: Upload isolated hosted test package

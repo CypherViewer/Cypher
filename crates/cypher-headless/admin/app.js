@@ -45,7 +45,7 @@ $("menuStyle").value =
 $("menuStyle").onchange = () =>
   localStorage.setItem("cypher-menu", $("menuStyle").value);
 let preferences = false,
-  viewportEnabled = false;
+  viewportEnabled = false, pendingViewport = null;
 function showPreferences(open, page) {
   if (
     !open &&
@@ -291,6 +291,7 @@ function home(profiles) {
     profiles.map((p) => [
       p.name,
       p.saved,
+      p.username,
       p.status.avatar,
       p.status.region,
       p.status.phase,
@@ -306,7 +307,7 @@ function home(profiles) {
       const s = p.status;
       const active = selected === p.name;
       card.classList.toggle("active", active);
-      card.querySelector("h2").textContent = s.avatar || p.name;
+      card.querySelector("h2").textContent = s.avatar || p.username || "New account";
       card.querySelector("small span").textContent =
         s.region || "Last visited place";
       card.querySelector(".cardLocation span").textContent = online(p)
@@ -332,7 +333,7 @@ function home(profiles) {
         : p.desired
           ? "View status"
           : !s.instance
-            ? "Start worker"
+            ? "Start account"
             : "Log in";
       button.onclick = (e) => {
         e.stopPropagation();
@@ -1231,11 +1232,24 @@ async function accessOptions() {
 }
 accessOptions().catch(() => notice("Could not read sign-in options."));
 $("enableViewport").onclick = () => {
-  viewportEnabled = true;
-  render(latest);
+  if (current.status.desktop) {
+    viewportEnabled = true;
+    render(latest);
+    return;
+  }
+  run(async () => {
+    pendingViewport = current.name;
+    try {
+      await command("enable_full_viewport");
+    } catch (error) {
+      pendingViewport = null;
+      throw error;
+    }
+  });
 };
 $("disableViewport").onclick = () => {
   viewportEnabled = false;
+  pendingViewport = null;
   desktop.close("move", false);
   desktop.close("camera", false);
   desktop.close("cameraControls", false);
@@ -1323,6 +1337,12 @@ function render(state) {
   )
     clearForms();
   selected = p.name;
+  if (pendingViewport && pendingViewport !== selected) pendingViewport = null;
+  if (pendingViewport === selected && s.desktop && online(p)) {
+    viewportEnabled = true;
+    pendingViewport = null;
+  }
+  if (pendingViewport === selected && p.issue && !p.desired) pendingViewport = null;
   const profileChanged =
     current?.name !== p.name ||
     current?.status.instance !== s.instance ||
@@ -1361,7 +1381,7 @@ function render(state) {
   );
   const listKey = JSON.stringify([
     selected,
-    profiles.map((x) => [x.name, x.status.avatar, x.status.phase]),
+    profiles.map((x) => [x.name, x.username, x.status.avatar, x.status.phase]),
   ]);
   if (lastProfiles !== listKey) {
     lastProfiles = listKey;
@@ -1369,7 +1389,7 @@ function render(state) {
       ...profiles.map((x) => {
         const button = node("button", "");
         button.dataset.profile = x.name;
-        const name = x.status.avatar || x.name;
+        const name = x.status.avatar || x.username || "New account";
         const portrait = $("placePreview")
           .querySelector(".badge")
           .cloneNode(true);
@@ -1378,7 +1398,7 @@ function render(state) {
           node("span", name),
           node("small", pretty(x.status.phase)),
         );
-        button.title = x.status.avatar ? name + " (" + x.name + ")" : name;
+        button.title = name;
         button.append(portrait, detail);
         button.classList.toggle("selected", selected === x.name);
         button.classList.toggle("online", online(x));
@@ -1398,7 +1418,7 @@ function render(state) {
       .querySelector(".selected")
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  put("profile", s.avatar || p.name);
+  put("profile", s.avatar || p.username || "New account");
   $("phase").classList.toggle("online", online(p));
   put("phase", pretty(s.phase));
   $("phase").classList.toggle("error", !!p.issue && !p.desired);
@@ -1435,7 +1455,7 @@ function render(state) {
   put(
     "connectionHint",
     s.phase === "offline"
-      ? "Start this profile to connect the avatar."
+      ? "Start this account to connect the avatar."
       : p.desired
         ? "Waiting for the grid…"
         : pretty(s.phase) + "…",
@@ -1641,11 +1661,10 @@ $("add").onclick = () => $("new").showModal();
 $("cancel").onclick = () => $("new").close();
 $("create").onsubmit = (e) => {
   e.preventDefault();
-  const name = $("create").elements.name.value;
   $("new").close();
   run(async () => {
-    await api("action", { name, op: "create" });
-    selected = name;
+    const result = await api("action", { op: "add_account" });
+    selected = result.name;
     inManager = true;
     $("create").reset();
   });
@@ -1710,9 +1729,9 @@ $("windowLayer").onclick = $("session").onclick = (e) => {
   if (!op) return;
   const question = {
     logout: "Log out this avatar and turn off automatic login?",
-    restart: "Restart this worker? This interrupts any active session.",
-    forget: "Delete the saved login for this profile?",
-    remove: "Remove this profile?",
+    restart: "Restart this account session? This interrupts any active session.",
+    forget: "Delete the saved login for this account?",
+    remove: "Remove this account?",
   }[op];
   if (!question || confirm(question))
     run(async () => {

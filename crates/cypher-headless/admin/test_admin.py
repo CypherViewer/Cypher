@@ -52,6 +52,54 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
             {"instance": "initial", "username": "Example", "password": self.secret},
         )
 
+    async def test_account_name_migration_and_generated_id(self):
+        old = {"account": server.digest("example resident"), "desired": False}
+        self.fleet.profiles["main"] = old.copy()
+        self.fleet.save()
+        async def cred(name):
+            return {"username": "Example"}
+        async def unit(name, op):
+            self.assertEqual(op, "start")
+        self.enterContext(patch.object(server, "credential", cred))
+        self.enterContext(patch.object(server, "unit", unit))
+        await self.fleet.migrate_accounts()
+        self.assertEqual(self.fleet.state()["profiles"][0]["username"], "example resident")
+        self.assertEqual(server.Fleet().profiles["main"]["account"], old["account"])
+        result = await self.fleet.action(None, "add_account", {})
+        self.assertRegex(result["name"], r"^account-[a-f0-9]{20}$")
+        self.assertIn(result["name"], server.Fleet().profiles)
+
+    async def test_promotion_uses_one_account_and_preserves_auto_login(self):
+        self.worker.update(phase="in_world", avatar="Example Resident")
+        p = self.fleet.profiles["main"]
+        p.update(account=server.digest("example resident"), desired=False)
+        self.fleet.profiles["other"] = {"desired": True}
+        async def cred(name):
+            self.assertEqual(name, "main")
+            return {"username": "Example"}
+        def sample():
+            self.fleet.metrics = {"free": 9000, "cpu": 10}
+        async def execute(*args, **kwargs):
+            self.assertEqual(args[-1], "main")
+            self.worker.update(phase="idle", instance="new", desktop=True)
+        self.enterContext(patch.object(server, "credential", cred))
+        self.enterContext(patch.object(server, "execute", execute))
+        self.enterContext(patch.object(self.fleet, "sample", sample))
+        await self.fleet.action("main", "enable_full_viewport", {"instance": "initial"})
+        self.assertTrue(self.fleet.status["main"]["desktop"])
+        self.assertTrue(p["resume"])
+        self.assertFalse(p["desired"])
+        self.assertEqual(self.fleet.profiles["other"], {"desired": True})
+
+    async def test_promotion_refuses_low_memory_before_restart(self):
+        self.worker.update(phase="demo", demo=True)
+        def sample():
+            self.fleet.metrics = {"free": 100, "cpu": 10}
+        self.enterContext(patch.object(self.fleet, "sample", sample))
+        with self.assertRaisesRegex(server.Refused, "memory"):
+            await self.fleet.action("main", "enable_full_viewport", {"instance": "initial"})
+        self.assertEqual(self.worker["instance"], "initial")
+
     async def test_host_route_snapshots_are_private_and_never_execute(self):
         self.worker.update(phase="in_world")
         owner = "agni:example"

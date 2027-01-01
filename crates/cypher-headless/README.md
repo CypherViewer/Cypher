@@ -33,6 +33,8 @@ cargo build --locked -p cypher-headless --features native-render
 cp target/debug/cypher-viewport .scratch/worker-install/
 ```
 
+The dashboard lists accounts by avatar or saved login name and generates an internal ID for new accounts. Existing service IDs, credential files and account data remain in place; saved names are recovered from the encrypted credential store. Enabling a viewport on a connected lightweight account promotes that account to the full hosted renderer and MCP sidecar, using the shared installed binaries. The supervisor resumes the same saved account after the old worker exits. Closing a viewport leaves the full viewer warm to avoid repeated login interruptions. Promotion requires host capacity and an installed desktop and MCP component; each account retains separate runtime, state and cache directories.
+
 The dashboard installer supplies cypher-viewport@.service. Its private
 socket accepts frame requests for the matching profile. Only this
 on-demand process needs access to the GPU.

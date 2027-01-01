@@ -318,6 +318,7 @@ class Fleet:
         self.locks = collections.defaultdict(asyncio.Lock)
         self.interactive = collections.defaultdict(asyncio.Lock)
         self.enrolling = asyncio.Lock()
+        self.promoting = asyncio.Lock()
         self.sessions = {}
         settings = STATE / "options.json"
         self.options = (
@@ -332,6 +333,17 @@ class Fleet:
         self.previous = None
         self.metrics = {}
         self.started = clock()
+
+    async def migrate_accounts(self):
+        for name, p in self.profiles.items():
+            if p.get("account") and not p.get("username"):
+                try:
+                    username = normalize((await credential(name))["username"])
+                    if digest(username) == p["account"]:
+                        p["username"] = username
+                        self.save()
+                except (OSError, ValueError, KeyError, Refused):
+                    self.log(name, "Saved account name unavailable; check credentials")
 
     def save(self):
         write_private(STATE / "profiles.json", json.dumps(self.profiles).encode())
@@ -363,6 +375,7 @@ class Fleet:
 
     def pause(self, name, reason):
         p = self.profiles[name]
+        p.pop("resume", None)
         p.update(desired=False, issue=reason, retry=0, failures=0)
         self.log(name, reason)
         self.save()
@@ -396,7 +409,7 @@ class Fleet:
                 return
             if old != phase:
                 self.log(name, phase.replace("_", " ").capitalize())
-            if not p.get("desired") or not p.get("account"):
+            if not (p.get("desired") or p.get("resume")) or not p.get("account"):
                 return
             if phase in BLOCK:
                 self.pause(
@@ -416,6 +429,8 @@ class Fleet:
                         name, "Different account active. Automatic login paused."
                     )
                     return
+                if p.pop("resume", False):
+                    self.save()
                 if p.get("confirmed") != s["instance"]:
                     receipt = (
                         await command(
@@ -471,7 +486,9 @@ class Fleet:
             },
         )
         fresh = await self.inspect(name)
-        p.update(last=fresh.get("instance"), retry=0, issue="", desired=True)
+        p.update(last=fresh.get("instance"), retry=0, issue="")
+        if not p.get("resume"):
+            p["desired"] = True
         self.save()
         self.log(name, "Login requested")
 
@@ -486,7 +503,51 @@ class Fleet:
                     "Login needs attention. Check the worker and saved credentials.",
                 )
 
+    async def promote(self, name, p, s):
+        if s.get("desktop"):
+            return {}
+        if s.get("phase") not in ("in_world", "demo"):
+            raise Refused("Connect the account before enabling the full viewport.")
+        if not s.get("demo"):
+            if not p.get("account"):
+                raise Refused("Save the account login before enabling the full viewport.")
+            data = await credential(name)
+            if digest(normalize(data["username"])) != p["account"] or digest(normalize(s["avatar"])) != p["account"]:
+                raise Refused("The saved account does not match the connected avatar.")
+        async with self.promoting:
+            self.sample()
+            if self.metrics["free"] < self.options["reserve"] + max(2048, self.options["memory"]):
+                raise Refused("Insufficient available memory for another full viewport.")
+            if self.metrics["cpu"] > 100 - self.options["cpu"]:
+                raise Refused("Host CPU is busy. Try enabling the full viewport again shortly.")
+            if not p.get("desired") and not s.get("demo"):
+                p["resume"] = True
+            p.update(last=None, retry=0, failures=0, issue="")
+            self.save()
+            self.status[name] = {"phase": "restarting"}
+            try:
+                await execute(str(Path.home() / ".local/bin/cypher-promote-viewer"), name, timeout=180)
+                fresh = await self.inspect(name)
+                if not fresh.get("desktop"):
+                    raise Refused("The full viewer did not start.")
+            except (OSError, Refused, TimeoutError):
+                self.log(name, "Full viewport could not start; check host configuration and resources")
+                raise Refused("Full viewport startup failed. The account will reconnect when available.") from None
+            self.log(name, "Full viewport enabled")
+            return {}
+
     async def action(self, name, op, a):
+        if op == "add_account":
+            async with self.enrolling:
+                if name is not None:
+                    raise Refused("An account identifier is assigned automatically.")
+                name = "account-" + secrets.token_hex(10)
+                if name in self.profiles:
+                    raise Refused("Try adding the account again.")
+                await unit(name, "start")
+                self.profiles[name] = {"desired": False}
+                self.save()
+                return {"name": name}
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise Refused("Use 1 to 32 lowercase letters, digits or hyphens.")
         # Keep each ordered input channel independent from background
@@ -539,6 +600,8 @@ class Fleet:
             instance = s.get("instance")
             if a.get("instance") != instance:
                 raise Refused("Session changed. Refresh before retrying.")
+            if op == "enable_full_viewport":
+                return await self.promote(name, p, s)
             if op == "routes":
                 if not instance or s.get("phase") not in ("in_world", "demo"):
                     raise Refused("Connect an avatar before using host copies.")
@@ -690,7 +753,7 @@ class Fleet:
                             {"username": username.strip(), "hash": prepared["hash"]},
                         )
                         p.clear()
-                        p.update(account=account, desired=False)
+                        p.update(account=account, username=normalize(username), desired=False)
                         self.save()
                     if not p.get("account"):
                         raise Refused("Save an account first.")
@@ -756,6 +819,7 @@ class Fleet:
         self.samples.append(cpu)
 
     async def run(self):
+        await self.migrate_accounts()
         while True:
             try:
                 self.sample()
@@ -774,6 +838,7 @@ class Fleet:
                 {
                     "name": name,
                     "saved": bool(p.get("account")),
+                    "username": p.get("username", ""),
                     "desired": p["desired"],
                     "issue": p.get("issue", ""),
                     "retry": max(0, round(p.get("retry", 0) - clock())),

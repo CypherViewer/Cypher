@@ -1,0 +1,42 @@
+#!/bin/sh
+# Promote one existing account in place; the admin supervisor owns re-login.
+set -eu
+umask 077
+case "${1:-}" in ""|*[!a-z0-9-]*) exit 2;; esac
+[ "${#1}" -le 32 ] || exit 2
+exec 9>"${XDG_RUNTIME_DIR:?}/cypher-handoff-$1"
+flock -n 9
+bin="$HOME/.local/bin"
+source="$HOME/.local/share/cypher-admin"
+unit="cypher@$1.service"
+drop="$HOME/.config/systemd/user/$unit.d"
+for f in cypher-desktop cypher-start-desktop cypher-mcp cypher-host-mcp cypher-headless; do
+    test -x "$bin/$f"
+done
+for f in desktop.conf assistant.conf; do
+    test -s "$source/$f"
+    test ! -e "$drop/$f" && test ! -L "$drop/$f"
+done
+test ! -L "$drop"
+mkdir -p "$drop"
+rollback() {
+    rm -f -- "$drop/desktop.conf" "$drop/assistant.conf"
+    systemctl --user daemon-reload || :
+    systemctl --user restart "$unit" || :
+}
+trap rollback EXIT
+# Stop the old process completely before starting the full renderer.
+"$bin/cypher-headless" "$1" logout >/dev/null 2>&1 || :
+sleep 6
+systemctl --user stop "$unit"
+install -m 600 "$source/desktop.conf" "$source/assistant.conf" "$drop/"
+systemctl --user daemon-reload
+systemctl --user start "$unit"
+for _ in $(seq 1 60); do
+    if "$bin/cypher-headless" "$1" status >/dev/null 2>&1; then
+        trap - EXIT
+        exit 0
+    fi
+    sleep 2
+done
+exit 1
