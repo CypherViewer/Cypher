@@ -283,7 +283,7 @@ function home(profiles) {
   show("accounts", !inManager);
   put(
     "version",
-    "Cypher Viewer" +
+    "Cypher Web" +
       (current.status.version ? " v" + current.status.version : ""),
   );
   if (inManager) return;
