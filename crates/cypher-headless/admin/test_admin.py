@@ -115,9 +115,9 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
         p = self.fleet.profiles["main"]
         p.update(account=server.digest("example resident"), desired=False)
         self.fleet.profiles["other"] = {"desired": True}
-        async def cred(name):
+        async def cred(name, data=None):
             self.assertEqual(name, "main")
-            return {"username": "Example"}
+            return {"username": "Example", "hash": self.login_hash}
         def sample():
             self.fleet.metrics = {"free": 9000, "cpu": 10}
         async def execute(*args, **kwargs):
@@ -129,6 +129,15 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
         await self.fleet.action("main", "enable_full_viewport", {"instance": "initial"})
         self.assertTrue(self.fleet.status["main"]["desktop"])
         self.assertTrue(p["resume"])
+        self.assertFalse(p["desired"])
+        self.assertEqual(self.fleet.profiles["other"], {"desired": True})
+        self.assertTrue(server.Fleet().profiles["main"]["resume"])
+        await self.fleet.reconcile("main")
+        self.assertEqual(self.worker["phase"], "logging_in")
+        self.assertFalse(p["desired"])
+        self.worker.update(phase="in_world", avatar="Example Resident")
+        await self.fleet.reconcile("main")
+        self.assertNotIn("resume", p)
         self.assertFalse(p["desired"])
         self.assertEqual(self.fleet.profiles["other"], {"desired": True})
 
