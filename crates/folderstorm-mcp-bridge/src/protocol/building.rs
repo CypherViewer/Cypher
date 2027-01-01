@@ -262,8 +262,8 @@ fn edit_schema() -> Value {
         "properties":{
             "object_id": id(OBJECT_ID),
             "revision":id(EDIT_REVISION),
-            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return"]},
-            "value":{"type":"string","maxLength":127,"description":"Name or description text, or one of touch, sit, buy, pay, open, zoom, none, ignore for click_action."},
+            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return","sale","include_in_search","group","deed_to_group","group_share","everyone_move","everyone_copy"]},
+            "value":{"oneOf":[{"type":"string","maxLength":127},{"type":"boolean"},{"type":"object","additionalProperties":false,"required":["type","price"],"properties":{"type":{"enum":["none","original","copy","contents"]},"price":{"type":"integer","minimum":0,"maximum":2147483647}}}],"description":"Text or click action; exact group UUID for group/deed_to_group; boolean for search/sharing; sale type and nonnegative price for sale."},
             "offset":vector(3,-64.0,64.0,"For duplicate only, native region-space displacement in metres."),
             "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
             "all":all_children()
@@ -307,6 +307,7 @@ fn shape_schema() -> Value {
             "object_id":id(OBJECT_ID), "revision":id(EDIT_REVISION),
             "changes":{"type":"object","minProperties":1,"additionalProperties":false,
                 "properties":{
+                    "base_type":{"enum":["box","cylinder","prism","sphere","torus","tube","ring"],"description":"Change the native parametric base type alone, then reinspect affected faces and numeric controls."},
                     "cut":vector(2,0.0,1.0,"Native cut begin/end."),
                     "slice":vector(2,0.0,1.0,"Native advanced cut begin/end."),
                     "hollow":vector(1,0.0,95.0,"Hollow percent."),
@@ -569,7 +570,7 @@ pub const BUILDING_TOOLS: &[ToolSpec] = &[
     ),
     change(
         EDIT,
-        "Edit eligible rezzed prims using effective native permissions; delete and return require personal ownership. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
+        "Edit eligible rezzed prims using effective native permissions; delete and return require personal ownership. Read build_object_get with permissions=true for each named prim first. Set name or description with value. General root edits support sale, include_in_search, group, deed_to_group, group_share, everyone_move and everyone_copy, with native rights and fresh readback. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
         Class::Build,
         edit_schema,
     ),

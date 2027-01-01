@@ -3963,6 +3963,73 @@ fn native_feature_patch_preserves_unselected_channels_and_waits_for_full_readbac
 }
 
 #[test]
+fn native_general_commands_are_guarded_and_wait_for_received_readback() {
+    let mut world = plaza();
+    let mut desk = desk_with(allow_all());
+    let now = Instant::now();
+    let object = the_box();
+    let (get, read) = call(OBJECT_GET, json!({"object_id":object,"permissions":true}));
+    desk.take(get, &ctx(&world), now);
+    for want in desk.objects().wanted() {
+        if let Want::Properties { object, .. } = want {
+            desk.objects().observe(
+                &NetEvent::ObjectProperties(vec![ObjectProps {
+                    object_id: object,
+                    owner_id: DEMO_AGENT,
+                    base_mask: u32::MAX,
+                    owner_mask: u32::MAX,
+                    ..Default::default()
+                }]),
+                now,
+            );
+        }
+    }
+    desk.tick_reads(&world, now);
+    let revision = answered(&read).expect("fresh root")["revision"].clone();
+    let args = json!({"object_id":object,"revision":revision,"action":"sale","value":{"type":"copy","price":25},"client_request_id":"general-sale"});
+    let (change, answer) = call(EDIT, args.clone());
+    desk.take(change, &ctx(&world), now);
+    let request = sent(run(&mut desk, &world, now));
+    assert!(matches!(
+        request.command,
+        BuildCmd::SetSaleInfo {
+            sale_type: 2,
+            price: 25,
+            ..
+        }
+    ));
+    assert!(answer.try_recv().is_err());
+    desk.tick_reads(&world, now);
+    assert!(answer.try_recv().is_err());
+    desk.objects().observe(
+        &NetEvent::ObjectProperties(vec![ObjectProps {
+            object_id: object,
+            owner_id: DEMO_AGENT,
+            base_mask: u32::MAX,
+            owner_mask: u32::MAX,
+            sale_type: 2,
+            sale_price: 25,
+            ..Default::default()
+        }]),
+        now,
+    );
+    for command in request.followups {
+        if let BuildCmd::SetClickAction { action, .. } = command {
+            let native = object_mut(&mut world);
+            native.click_action = action;
+            native.full_update_serial += 1;
+        }
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("received General readback")["done"], true);
+    let mut denied = args;
+    denied["action"] = json!("deed_to_group");
+    denied["value"] = json!(Uuid::nil());
+    denied["client_request_id"] = json!("general-invalid-deed");
+    assert!(plan(&mut desk, &world, EDIT, denied, now).is_err());
+}
+
+#[test]
 fn native_click_action_requires_modify_and_full_simulator_readback() {
     use folderstorm_mcp_bridge::protocol::building::EDIT;
     let mut world = plaza();
@@ -5172,7 +5239,7 @@ fn unsupported_specialist_build_writes_are_refused_before_any_send() {
     let mut desk = desk_with(allow_all());
     let now = Instant::now();
     let revision = link_read(&mut desk, &world, the_box(), now)["revision"].clone();
-    for action in ["sale", "group_deed", "search_visibility"] {
+    for action in ["group_deed", "search_visibility", "set_owner"] {
         let args = json!({"object_id":the_box(),"revision":revision,"action":action,"value":true,"client_request_id":format!("unsupported-{action}")});
         assert_eq!(code(plan(&mut desk, &world, EDIT, args, now)), ErrorCode::InvalidArguments);
     }

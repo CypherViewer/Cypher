@@ -604,6 +604,26 @@ impl DemoSim {
                 }
                 Vec::new()
             }
+            BuildCmd::SetIncludeInSearch {
+                handle,
+                local_ids,
+                include,
+            } => {
+                let objects = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id).and_then(|i| world.objects.get(i)))
+                    .map(|object| {
+                        let mut update = super::replace::demo_update(object);
+                        if *include {
+                            update.update_flags |= super::edits::FLAGS_INCLUDE_IN_SEARCH;
+                        } else {
+                            update.update_flags &= !super::edits::FLAGS_INCLUDE_IN_SEARCH;
+                        }
+                        update
+                    })
+                    .collect();
+                vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
+            }
             BuildCmd::SetClickAction { handle, local_ids, action } => {
                 let objects = Self::uuids(world, *handle, local_ids)
                     .into_iter()

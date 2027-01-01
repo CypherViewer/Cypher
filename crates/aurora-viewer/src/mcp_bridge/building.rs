@@ -29,6 +29,7 @@ mod arrangement;
 pub(crate) mod batch;
 mod configured_probes;
 mod features;
+mod general;
 mod legacy_edit;
 mod linksets;
 mod pbr_edit;
@@ -453,6 +454,7 @@ fn describe(world: &World, idx: usize, name: &str, fields: Option<&[String]>) ->
         "may_move": f & flags::OBJECT_MOVE != 0,
         "may_copy": f & flags::OBJECT_COPY != 0,
         "click_action": (o.full_update_serial != 0).then_some(o.click_action),
+        "include_in_search": (o.full_update_serial != 0).then_some(f & crate::build::edits::FLAGS_INCLUDE_IN_SEARCH != 0),
         "faces": faces,
         "note": DATA_NOTE,
     });
@@ -517,6 +519,13 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "take":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx, if personal {"native_permission_denied"} else {"personal_owner_required"}),
         "copy":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx && root_flags & flags::OBJECT_COPY != 0, if personal {"native_permission_denied"} else {"personal_owner_required"}),
         "next_owner":decision(personal && modify && rezzed && target.idx == target.root_idx && props.is_some_and(|p|p.owner_id == world.agent_id && p.owner_mask & actions::TRANSFER != 0), if personal {"fresh_owner_transfer_permission_required"} else {"personal_owner_required"}),
+        "sale":decision(props.is_some_and(|p| general::allowed(world,target,p,"sale")),"native_sale_right_required"),
+        "include_in_search":decision(props.is_some_and(|p| general::allowed(world,target,p,"include_in_search")),"native_sale_right_required"),
+        "group":decision(props.is_some_and(|p| general::allowed(world,target,p,"group")),"personal_root_owner_required"),
+        "deed_to_group":decision(props.is_some_and(|p| general::allowed(world,target,p,"deed_to_group")),"personal_root_owner_and_deed_power_required"),
+        "group_share":decision(props.is_some_and(|p| general::allowed(world,target,p,"group_share")),"native_permission_manipulate_right_required"),
+        "everyone_move":decision(props.is_some_and(|p| general::allowed(world,target,p,"everyone_move")),"native_permission_manipulate_right_required"),
+        "everyone_copy":decision(props.is_some_and(|p| general::allowed(world,target,p,"everyone_copy")),"native_permission_manipulate_right_required"),
         "export_asset":decision(false,"asset_specific_permission_required")
     })
 }
@@ -576,7 +585,15 @@ fn describe_target(
             }
             answer["group_id"] = json!(p.group_id);
         }
+        answer["sale_type"] = json!(p.sale_type);
+        answer["sale_price"] = json!(p.sale_price);
         if personal && p.owner_id == world.agent_id {
+            let share = aurora_net::build::perm::MOVE | aurora_net::build::perm::COPY | aurora_net::build::perm::MODIFY;
+            answer["group_share"] = json!(p.group_mask & share == share);
+            answer["everyone_move"] = json!(p.everyone_mask & aurora_net::build::perm::MOVE != 0);
+            answer["everyone_copy"] = json!(p.everyone_mask & aurora_net::build::perm::COPY != 0);
+            answer["group_permissions"] = rights(p.group_mask);
+            answer["everyone_permissions"] = rights(p.everyone_mask);
             answer["base"] = rights(p.base_mask);
             answer["owner"] = rights(p.owner_mask);
             answer["next_owner"] = rights(p.next_owner_mask);
@@ -605,6 +622,7 @@ enum EditAuthority {
     Link,
     Copy,
     Properties,
+    General,
 }
 
 /// The server properties relevant to a fresh guarded edit. Raw permission
@@ -614,6 +632,7 @@ struct PermissionStamp {
     owner: Uuid,
     group: Uuid,
     masks: [u32; 5],
+    sale: (u8, i32),
 }
 
 impl PermissionStamp {
@@ -622,6 +641,7 @@ impl PermissionStamp {
             owner: p.owner_id,
             group: p.group_id,
             masks: [p.base_mask, p.owner_mask, p.group_mask, p.everyone_mask, p.next_owner_mask],
+            sale: (p.sale_type, p.sale_price),
         }
     }
 
@@ -663,6 +683,7 @@ enum Expect {
     Linkset(linksets::Topology),
     Removed(u64),
     NextOwner(u32),
+    General(general::Readback),
     Transform {
         position: Option<Vec3>,
         rotation: Option<Quat>,
@@ -1141,7 +1162,8 @@ impl Building {
             | EditAuthority::Physics
             | EditAuthority::Link
             | EditAuthority::Copy
-            | EditAuthority::Properties => objects.build_prim(&cx.objects, world, object)?,
+            | EditAuthority::Properties
+            | EditAuthority::General => objects.build_prim(&cx.objects, world, object)?,
         };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
@@ -1180,8 +1202,10 @@ impl Building {
             _ => {}
         }
         if root.update_flags & FLAGS_USE_PHYSICS != 0
-            && !(matches!(authority, EditAuthority::Physics | EditAuthority::Copy | EditAuthority::Properties)
-                || matches!(authority, EditAuthority::Transform) && t.idx == t.root_idx && !args.contains_key("scale"))
+            && !(matches!(
+                authority,
+                EditAuthority::Physics | EditAuthority::Copy | EditAuthority::Properties | EditAuthority::General
+            ) || matches!(authority, EditAuthority::Transform) && t.idx == t.root_idx && !args.contains_key("scale"))
         {
             return Err(not_allowed(
                 "physical objects support guarded physics edits and direct root movement or rotation",
@@ -1235,6 +1259,9 @@ impl Building {
                 (args, text(args, "action")?)
             }
         };
+        if general::handles(action) {
+            return self.plan_general(args, action, objects, cx, now, at_send);
+        }
         if args.contains_key("value") != matches!(action, "name" | "description" | "click_action")
             || (args.contains_key("offset") != (action == "duplicate"))
             || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
@@ -2113,6 +2140,14 @@ impl Building {
         {
             objects.request_permissions(send.object, handle, local_id);
         }
+        if let BuildCmd::SetSaleInfo { handle, ref local_ids, .. }
+        | BuildCmd::SetGroup { handle, ref local_ids, .. }
+        | BuildCmd::SetOwner { handle, ref local_ids, .. }
+        | BuildCmd::SetPermissions { handle, ref local_ids, .. } = send.command
+            && let Some(&local_id) = local_ids.first()
+        {
+            objects.request_permissions(send.object, handle, local_id);
+        }
         if let BuildCmd::SetNewObjectNextOwner { handle, local_id, .. } = send.command {
             objects.request_permissions(send.object, handle, local_id);
         }
@@ -2203,7 +2238,7 @@ impl Building {
                 pbr(world, idx, *face) == Some(*asset) && pbr_edit::seen(over, &crate::build::BuildTool::gltf_override(world, idx, *face))
             }),
             Expect::Linkset(change) => change.seen(world),
-            Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) => false,
+            Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) | Expect::General(_) => false,
         }
     }
 
@@ -2241,6 +2276,7 @@ impl Building {
                     PermissionStamp::from_props(p) == *permission_stamp
                         && (if *description { &p.description } else { &p.name }).as_str() == value.as_str()
                 }),
+                Expect::General(wanted) => wanted.seen(objects, world, sent.object),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
                     .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == *wanted),

@@ -40,11 +40,11 @@ The matrix covers the integrated native Build adapters exposed through MCP. All 
 | Native control / source | Integrated MCP actions and permission requirements | Observations and remaining limits |
 |---|---|---|
 | General: name and description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_edit` with a permission-stamped revision and effective Modify | `object.name`, `object.description`. Refreshed properties when requested |
-| General: owner/group, deed, sale, click action, search, permission masks | `build_object_edit` click action requires a received volume, effective Modify and fresh permission revision. Buy requires an existing sale. `build_object_next_owner_set` requires personal root ownership, effective Modify and fresh owner Transfer rights. Inventory permissions use their own guards | Base/owner/next-owner CMT, effective flags, action eligibility and numeric click action. Sale, search, ownership transfer and group deed remain unsupported |
+| General: owner/group, deed, sale, click action, search, permission masks | `build_object_edit` click action requires a received volume, effective Modify and fresh permission revision. Buy requires an existing sale. `build_object_next_owner_set` requires personal root ownership, effective Modify and fresh owner Transfer rights. Inventory permissions use their own guards | Base/owner/next-owner CMT, effective flags, action eligibility and numeric click action. Native sale listing, search, group assignment, group sharing, everyone Move/Copy and group deed use guarded General edits |
 | Object: position, rotation, size and fixed pivots (`build/ui/object.rs`) | `build_object_transform` requires native Move for root movement and rotation. Child movement and resize require both native Move and Modify. Fixed pivot rotation preserves the specified anchor | `transform.*` including coordinate frames. Physical roots support direct movement and rotation. Physical child transforms, physical resize and linked-root resize are refused |
 | Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases require native linked Move plus Modify and nonphysical rezzed objects | `build_linkset_inspect` paginates loaded topology. A loaded member list is not authoritative server topology |
 | Object: rez, duplicate, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` duplicate/delete/return. Rez and duplicate require a buildable destination. Duplicate additionally requires native root Copy. Delete and return require personal ownership, root Move and an unoccupied, nonphysical rezzed root | Existing receipt and confirmation rules. Duplicate identifies observed candidate roots rather than assuming a returned ID |
-| Object: standard parametric shape, taper, cuts, hollow, twist, shear, path and profile | `build_object_shape` uses native numeric controls on supported non-flexible parametric prims with effective Modify. Primitive rez supports all 13 native parametric Create-tool shapes (cube/box, prism, pyramid, tetrahedron, cylinder, half-cylinder, cone, half-cone, sphere, half-sphere, torus, tube, ring) | `geometry.*`, normalized native controls and verified packed shape. Arbitrary base-type conversion, sculpt and mesh conversion, and noncanonical shape editing remain unsupported |
+| Object: standard parametric shape, taper, cuts, hollow, twist, shear, path and profile | `build_object_shape` uses native numeric controls on supported non-flexible parametric prims with effective Modify. Primitive rez supports all 13 native parametric Create-tool shapes (cube/box, prism, pyramid, tetrahedron, cylinder, half-cylinder, cone, half-cone, sphere, half-sphere, torus, tube, ring) | `geometry.*`, normalized native controls and verified packed shape. Standard native parametric base-type conversion is supported; sculpt and mesh conversion and noncanonical shape editing remain restricted |
 | Features: flex, light, projector, animated mesh and reflection probes | `build_object_feature` requires a received volume, fresh permission revision and effective Modify. Coupled flex/probe changes require confirmed root Modify. New projector texture requires effective Copy, Modify and Transfer on an inventory item | `feature.*`. Supported compound native transitions are confirmed together. Sculpt/mesh conversion for parametric reflection probes is refused |
 | Physics: shape, friction, density, gravity multiplier, restitution, physical material, physical/phantom/temporary flags (`build/ui/features.rs`) | `build_object_physics` requires effective Modify and current revision. Per-link parameter writes also require fresh complete `physics.revision`. Flags only on root. Native material preset code supported | `physics.*` where capability response provides values. No mass or collision dimensions inferred. Unverified mesh shape changes and root shape None are refused. Collision visualization remains UI-only |
 | Texture: color/opacity, glow, fullbright, UV transform, bump, shiny and mapping (`build/ui/texture`) | `build_object_surface` requires effective Modify on an eligible nonphysical rezzed prim. Selected faces or all faces. Replacement inventory textures require effective Copy, Modify and Transfer | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` and legacy bump/shiny/mapping. This path refuses PBR faces |
@@ -56,7 +56,7 @@ The matrix covers the integrated native Build adapters exposed through MCP. All 
 
 ## Tests
 
-The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. The specialist Build regression refuses unsupported sale, group deed, search visibility, particle, media, sound and mesh conversion writes before any command is sent. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Recording and native Build adapters use this contract. New field definitions and adapters must update the matrix.
+The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. The specialist Build regression refuses unsupported arbitrary agent-owner transfer, particle, media, sound and mesh conversion writes before any command is sent. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Recording and native Build adapters use this contract. New field definitions and adapters must update the matrix.
 
 ## Paginated loaded linksets (Build capability v5)
 
@@ -117,8 +117,7 @@ A changed shape invalidates older edit revisions, including for face
 operations. Reinspect the object and affected faces before editing textures
 or materials. Server face remapping is not inferred, and the offline
 simulator fixture verifies shape readback without emulating server texture
-remapping. Base-type conversion, flexible, sculpted, mesh and noncanonical
-shape editing remain outside this initial #51 delivery.
+remapping. The `base_type` option changes among box, cylinder, prism, sphere, torus, tube and ring via the native editor conversion. Use it alone and reinspect the remapped topology before numeric or face edits. Flexible, sculpted, mesh and noncanonical shape editing remain restricted.
 
 ## Per-link physics inspection
 
@@ -317,3 +316,16 @@ in metres derived from all five terrain scale-box probes. It is available
 for inspection, recording, numerical summaries and triggers, with the same
 location restrictions as `spatial.terrain_probes`. Any missing probe makes
 the minimum unknown.
+
+### Native General property editing
+
+Use `build_object_edit` with an exact owned or eligible group root revision.
+`sale` takes `{"type":"none|original|copy|contents","price":0}`;
+the native sale type, owner rights, price and eligible click-action transition
+are checked. `include_in_search`, `group_share`, `everyone_move` and
+`everyone_copy` accept booleans. `group` accepts a group UUID (nil removes
+assignment), and `deed_to_group` requires the already assigned group,
+membership, native deed power, owner Transfer and group Move. The operation
+awaits simulator readback. A resident-to-resident ownership transfer uses
+the native sale or inventory transfer protocol; the General editor does
+not grant arbitrary administrative ownership changes.

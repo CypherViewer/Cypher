@@ -86,8 +86,16 @@ pub(super) fn authorize(objects: &mut Objects, world: &World, track: &TrackConfi
                 "current name privacy restriction prevents this field",
             ));
         }
-        let requires_current_value =
-            name_or_identity || matches!(path.as_str(), "permissions.base" | "permissions.owner" | "permissions.next_owner");
+        let requires_current_value = name_or_identity
+            || matches!(
+                path.as_str(),
+                "permissions.base"
+                    | "permissions.owner"
+                    | "permissions.next_owner"
+                    | "permissions.group_share"
+                    | "permissions.everyone_move"
+                    | "permissions.everyone_copy"
+            );
         if current
             .fields
             .get(path)
