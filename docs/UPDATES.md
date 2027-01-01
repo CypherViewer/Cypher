@@ -397,6 +397,22 @@ What an update leaves beside the installed folder:
   removed too, once their plan names this installation and no helper runs
   from them any more.
 
+## Cypher Web hosted releases
+
+The hosted Linux distribution is published separately as
+`Cypher-Web-vX.Y.Z-linux-x64.tar.gz` with a signed SHA-256 checksum. It is a
+manual server installation, with the full hosted desktop, worker, renderer,
+MCP sidecar, offline compilers and the Web dashboard. The regular Linux desktop
+archive remains `Cypher-Viewer-vX.Y.Z-linux-x64.tar.gz`.
+
+After the native Linux release is published, dispatch **Hosted MCP test
+package** on the stable tag and then **Publish Cypher Web** on main, supplying
+that tag, the successful hosted build run ID and the reviewed Web source commit.
+Use the release tag commit for an ordinary release. A reviewed admin-only fix
+can use its own main-ancestor commit; the archive records both source commits
+in `cypher-web-build.json`. The workflow verifies the tagged build and the
+signed desktop compiler source and uses the release signing environment.
+
 ## Validation
 
 The workspace tests: loopback HTTP server and throwaway packages
