@@ -397,6 +397,16 @@ fn shape_value(object: &crate::world::objects::Object, path: &str) -> Option<Val
     if path == "geometry.sculpt_kind" {
         return volume.sculpt.map(|s| json!(s.kind()));
     }
+    if path == "geometry.sculpt_mirror" {
+        return volume
+            .sculpt
+            .map(|s| json!(s.sculpt_type & aurora_prim::params::LL_SCULPT_FLAG_MIRROR != 0));
+    }
+    if path == "geometry.sculpt_invert" {
+        return volume
+            .sculpt
+            .map(|s| json!(s.sculpt_type & aurora_prim::params::LL_SCULPT_FLAG_INVERT != 0));
+    }
     if volume.sculpt.is_some() {
         // These parameters do not describe the mesh/sculpt geometry.
         return None;

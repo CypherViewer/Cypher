@@ -564,6 +564,24 @@ pub const FIELDS: &[FieldSpec] = &[
     ),
     field!("geometry.skew", Number, "normalized", ViewerState, false, None, "Native path skew."),
     field!(
+        "geometry.sculpt_mirror",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_shape"),
+        "Native sculpt mirror flag; no sculpt texture identity."
+    ),
+    field!(
+        "geometry.sculpt_invert",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_shape"),
+        "Native sculpt inside-out flag; no sculpt texture identity."
+    ),
+    field!(
         "geometry.sculpt_kind",
         Integer,
         "",

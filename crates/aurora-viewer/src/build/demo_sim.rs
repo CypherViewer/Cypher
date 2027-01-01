@@ -673,6 +673,10 @@ impl DemoSim {
                             self.removed_flexible.remove(&object.full_id);
                         }
                     }
+                    PARAMS_SCULPT => {
+                        update.extra.sculpt = parsed.sculpt;
+                        update.volume.sculpt = parsed.sculpt;
+                    }
                     PARAMS_LIGHT => update.extra.light = parsed.light,
                     PARAMS_LIGHT_IMAGE => update.extra.light_image = parsed.light_image,
                     PARAMS_REFLECTION_PROBE => update.extra.reflection_probe = parsed.reflection_probe,

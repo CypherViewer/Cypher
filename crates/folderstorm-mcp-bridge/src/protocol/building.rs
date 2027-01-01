@@ -307,7 +307,11 @@ fn shape_schema() -> Value {
             "object_id":id(OBJECT_ID), "revision":id(EDIT_REVISION),
             "changes":{"type":"object","minProperties":1,"additionalProperties":false,
                 "properties":{
-                    "base_type":{"enum":["box","cylinder","prism","sphere","torus","tube","ring"],"description":"Change the native parametric base type alone, then reinspect affected faces and numeric controls."},
+                    "base_type":{"enum":["box","cylinder","prism","sphere","torus","tube","ring","sculpt"],"description":"Change the native base type alone, then reinspect affected faces and numeric controls."},
+                    "sculpt_texture_item":id("Full-permission inventory sculpt texture item."),
+                    "sculpt_type":{"type":"integer","enum":[1,2,3,4]},
+                    "mirror":{"type":"boolean"},
+                    "invert":{"type":"boolean"},
                     "cut":vector(2,0.0,1.0,"Native cut begin/end."),
                     "slice":vector(2,0.0,1.0,"Native advanced cut begin/end."),
                     "hollow":vector(1,0.0,95.0,"Hollow percent."),

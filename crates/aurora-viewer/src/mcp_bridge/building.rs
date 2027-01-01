@@ -500,7 +500,7 @@ fn action_permissions(world: &World, target: &Target, personal: bool, props: Opt
         "move":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
         "rotate":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
         "resize":edit(resize_native),
-        "shape":decision(editable && modify && world.objects.get(target.idx).is_some_and(shape::supported),
+        "shape":decision(editable && modify && world.objects.get(target.idx).is_some_and(shape::native_editable),
             if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
         "surface":edit(modify),
         "material":edit(modify),
@@ -710,6 +710,11 @@ enum Expect {
     },
     Shape {
         expected: aurora_prim::RawShape,
+        previous_serial: u64,
+    },
+    SculptShape {
+        expected: aurora_prim::RawShape,
+        sculpt: Option<aurora_prim::params::SculptParams>,
         previous_serial: u64,
     },
     Face {
@@ -2228,6 +2233,11 @@ impl Building {
                     && coupled.seen(world, o)
             }
             Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
+            Expect::SculptShape {
+                expected,
+                sculpt,
+                previous_serial,
+            } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected && o.extra.sculpt == *sculpt,
             Expect::Face { faces, wanted } => o.te.as_deref().is_some_and(|te| {
                 faces
                     .iter()
