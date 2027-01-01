@@ -338,11 +338,14 @@ class Fleet:
         for name, p in list(self.profiles.items()):
             if p.get("account") and not p.get("username"):
                 try:
-                    username = normalize((await credential(name))["username"])
+                    saved = (await credential(name))["username"]
+                    if not isinstance(saved, str):
+                        raise Refused("Invalid saved account name.")
+                    username = normalize(saved)
                     if digest(username) == p["account"]:
                         p["username"] = username
                         self.save()
-                except (OSError, ValueError, KeyError, Refused):
+                except (OSError, ValueError, KeyError, TypeError, Refused):
                     self.log(name, "Saved account name unavailable; check credentials")
 
     def save(self):
@@ -515,6 +518,9 @@ class Fleet:
             if digest(normalize(data["username"])) != p["account"] or digest(normalize(s["avatar"])) != p["account"]:
                 raise Refused("The saved account does not match the connected avatar.")
         async with self.promoting:
+            fresh = await self.inspect(name)
+            if fresh.get("instance") != s.get("instance") or fresh.get("phase") != s.get("phase"):
+                raise Refused("Session changed while waiting for the full viewport. Try again.")
             self.sample()
             if self.metrics["free"] < self.options["reserve"] + max(2048, self.options["memory"]):
                 raise Refused("Insufficient available memory for another full viewport.")

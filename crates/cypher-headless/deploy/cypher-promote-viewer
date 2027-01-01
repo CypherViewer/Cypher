@@ -15,7 +15,10 @@ for f in cypher-desktop cypher-start-desktop cypher-mcp cypher-host-mcp cypher-h
 done
 for f in desktop.conf assistant.conf; do
     test -s "$source/$f"
-    test ! -e "$drop/$f" && test ! -L "$drop/$f"
+    test ! -L "$drop/$f"
+    if [ -e "$drop/$f" ]; then
+        test -f "$drop/$f" && cmp -s "$source/$f" "$drop/$f"
+    fi
 done
 test ! -L "$drop"
 mkdir -p "$drop"
