@@ -33,7 +33,7 @@ cargo build --locked -p cypher-headless --features native-render
 cp target/debug/cypher-viewport .scratch/worker-install/
 ```
 
-The dashboard lists accounts by avatar or saved login name and generates an internal ID for new accounts. Existing service IDs, credential files and account data remain in place; saved names are recovered from the encrypted credential store. Enabling a viewport on a connected lightweight account promotes that account to the full hosted renderer and MCP sidecar, using the shared installed binaries. The supervisor resumes the same saved account after the old worker exits. Closing a viewport leaves the full viewer warm to avoid repeated login interruptions. Promotion requires host capacity and an installed desktop and MCP component; each account retains separate runtime, state and cache directories.
+The dashboard lists accounts by avatar or saved login name and generates an internal ID for new accounts. Existing service IDs, credential files and account data remain in place; saved names are recovered from the encrypted credential store. Enabling a viewport on a connected lightweight account promotes that account to the full hosted renderer and MCP sidecar, using the shared installed binaries. The supervisor requests the dedicated `cypher-promote@.service` handoff, preserving the dashboard’s read-only home sandbox, and resumes the same saved account after the old worker exits. Closing a viewport leaves the full viewer warm to avoid repeated login interruptions. Promotion requires host capacity and an installed desktop and MCP component; each account retains separate runtime, state and cache directories.
 
 The dashboard installer supplies cypher-viewport@.service. Its private
 socket accepts frame requests for the matching profile. Only this
@@ -341,9 +341,9 @@ a point to edit it. Unknown relative region locations use a schematic
 layout. Previewing or editing a set never starts travel. Teleport checks the
 selected destination again through the map before asking the worker to travel.
 
-To walk a set, stand still on the ground and choose **Start…** in Pathing.
+To walk a set, stand still on the ground and choose **Startâ€¦** in Pathing.
 Check the route and confirm **Start walking**. The worker follows a snapshot
-of 1–32 waypoints, once, in order. Start with a waypoint in the current
+of 1â€“32 waypoints, once, in order. Start with a waypoint in the current
 region or an adjoining one. Include each region along the way. A shared
 corner alone is insufficient. The browser looks up each other region on
 the map and shows the names before departure. The worker checks names,
@@ -579,28 +579,28 @@ the window. Partial coverage is described explicitly.
 
 | MCP window | Browser title and key | Body | MCP actions and limits |
 |---|---|---|---|
-| `inventory` | Viewer Inventory · `nativeInventory` | Native | `inventory_list_folder`, `inventory_search`, `inventory_item` and `inventory_permissions_get` inspect items. `inventory_move` and `items_wear` act independently of the browser selection. |
-| `settings` | Viewer Preferences · `nativePreferences` | Native | `viewer_preferences_get` and `viewer_preferences_set` cover selected keys in camera, graphics, layout, names, build and water. Read back after editing. |
-| `world_map` | World Map · `map` | Web | `world_location` and `inventory_landmark` locate destinations. `navigation_teleport` moves the avatar to known coordinates. No map tile or marker control. |
-| `minimap` | Mini-Map · `minimap` | Web | `world_nearby_avatars` and `world_nearby_objects` report observations. Zoom and orientation stay in the browser. |
-| `search` | Search · `search` | Web | `avatar_resolve` accepts an exact cached account name or resident ID. No directory search. |
-| `area_search` | Area Search · `area` | Web | `world_nearby_objects` lists loaded linksets. `build_object_get` inspects a prim you own and may modify. No full-region scan. |
-| `people` | People · `people` | Web | `world_nearby_avatars` gives anonymous observations. `navigation_message` can send an IM to a separately known ID. No friends list. |
-| `camera_position` | Camera Position · `cameraPosition` | Native | `camera_get`, `camera_shot`, `camera_preset` and `camera_reset` read and set the camera. |
-| `owned_land` | My Land · `ownedLand` | Native | `world_parcel` describes the current parcel only. No holdings list. |
-| `region_tracker` | Region Tracker · `regionTracker` | Native | Open only. No tracked region list or edits. |
-| `beacons` | Beacons · `beacons` | Native | Open only. |
-| `personal_lighting` | Personal Lighting · `lighting` | Native | Open only. |
-| `environment` | Environment · `environment` | Native | Open only. Graphics and water preferences do not select a sky or day cycle. |
-| `sound_explorer` | Sound Explorer · `soundExplorer` | Native | `world_audio_sources` lists recent sound activity without asset IDs or playback controls. |
-| `group_titles` | Group titles · `groupTitles` | Native | Open only. |
-| `omnifilter` | Omnifilter rules editor · `omniFilter` | Native | Open only. |
-| `asset_blacklist` | Asset Blacklist · `assetBlacklist` | Native | Open only. |
-| `avatar_render_settings` | Avatar Render Settings · `avatarRender` | Native | Open only. Global graphics preferences cannot set per-resident overrides. |
-| `bumps` | Bumps, pushes & hits · `bumps` | Native | Open only. Health changes in `navigation_events` do not identify collisions. |
-| `stream_title` | Now playing · `streamTitle` | Native | Open only. `world_media_sources` reports configured media, without the current title. |
-| `stream_title_history` | Recently played · `streamHistory` | Native | Open only. |
-| `director` | Director · `director` | Web | `camera_shot` and `camera_snapshot` frame and capture stills. No timeline, playback or recording control. |
+| `inventory` | Viewer Inventory Â· `nativeInventory` | Native | `inventory_list_folder`, `inventory_search`, `inventory_item` and `inventory_permissions_get` inspect items. `inventory_move` and `items_wear` act independently of the browser selection. |
+| `settings` | Viewer Preferences Â· `nativePreferences` | Native | `viewer_preferences_get` and `viewer_preferences_set` cover selected keys in camera, graphics, layout, names, build and water. Read back after editing. |
+| `world_map` | World Map Â· `map` | Web | `world_location` and `inventory_landmark` locate destinations. `navigation_teleport` moves the avatar to known coordinates. No map tile or marker control. |
+| `minimap` | Mini-Map Â· `minimap` | Web | `world_nearby_avatars` and `world_nearby_objects` report observations. Zoom and orientation stay in the browser. |
+| `search` | Search Â· `search` | Web | `avatar_resolve` accepts an exact cached account name or resident ID. No directory search. |
+| `area_search` | Area Search Â· `area` | Web | `world_nearby_objects` lists loaded linksets. `build_object_get` inspects a prim you own and may modify. No full-region scan. |
+| `people` | People Â· `people` | Web | `world_nearby_avatars` gives anonymous observations. `navigation_message` can send an IM to a separately known ID. No friends list. |
+| `camera_position` | Camera Position Â· `cameraPosition` | Native | `camera_get`, `camera_shot`, `camera_preset` and `camera_reset` read and set the camera. |
+| `owned_land` | My Land Â· `ownedLand` | Native | `world_parcel` describes the current parcel only. No holdings list. |
+| `region_tracker` | Region Tracker Â· `regionTracker` | Native | Open only. No tracked region list or edits. |
+| `beacons` | Beacons Â· `beacons` | Native | Open only. |
+| `personal_lighting` | Personal Lighting Â· `lighting` | Native | Open only. |
+| `environment` | Environment Â· `environment` | Native | Open only. Graphics and water preferences do not select a sky or day cycle. |
+| `sound_explorer` | Sound Explorer Â· `soundExplorer` | Native | `world_audio_sources` lists recent sound activity without asset IDs or playback controls. |
+| `group_titles` | Group titles Â· `groupTitles` | Native | Open only. |
+| `omnifilter` | Omnifilter rules editor Â· `omniFilter` | Native | Open only. |
+| `asset_blacklist` | Asset Blacklist Â· `assetBlacklist` | Native | Open only. |
+| `avatar_render_settings` | Avatar Render Settings Â· `avatarRender` | Native | Open only. Global graphics preferences cannot set per-resident overrides. |
+| `bumps` | Bumps, pushes & hits Â· `bumps` | Native | Open only. Health changes in `navigation_events` do not identify collisions. |
+| `stream_title` | Now playing Â· `streamTitle` | Native | Open only. `world_media_sources` reports configured media, without the current title. |
+| `stream_title_history` | Recently played Â· `streamHistory` | Native | Open only. |
+| `director` | Director Â· `director` | Web | `camera_shot` and `camera_snapshot` frame and capture stills. No timeline, playback or recording control. |
 
 **Verification and priorities**
 
