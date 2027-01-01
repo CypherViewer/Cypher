@@ -77,6 +77,7 @@ pub(super) struct Track {
     attempted: u64,
     missed: u64,
     queue_drops: u64,
+    retention_drops: u64,
     busy_drops: u64,
     fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
     last_resolved: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
@@ -395,6 +396,13 @@ impl Track {
     }
 
     fn commit(&mut self, frame: CameraFrame, writer: &Writer) {
+        if let Some(cutoff) = writer.status().retained_start_us {
+            self.prune_before(cutoff);
+            if frame.requested_us < cutoff {
+                self.retention_drops = self.retention_drops.saturating_add(1);
+                return;
+            }
+        }
         if writer.enqueue(JournalEvent::Camera { frame: frame.clone() }) == Enqueue::Queued {
             self.accepted_frames = self.accepted_frames.saturating_add(1);
             self.accepted_images = self
@@ -755,7 +763,7 @@ impl Track {
                 (span > 0).then(|| self.images_per_view[slot].saturating_sub(1) as f64 * 1_000_000.0 / span as f64)
             })
         });
-        json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.accepted_frames,"retained_frames":self.frames.len(),
+        json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"retention_drops":self.retention_drops,"busy_drops":self.busy_drops,"frames":self.accepted_frames,"retained_frames":self.frames.len(),
             "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty()).count(),"frames_per_view":self.accepted_per_view,"images_per_view":self.images_per_view,"attempted_per_view":self.attempted_per_view,"missed_per_view":self.missed_per_view,"achieved_hz":achieved_hz,"pending":!self.pending.is_empty(),"pending_frames":self.pending.len()})
     }
 }
@@ -907,11 +915,16 @@ impl Recordings {
             .world
             .ok_or_else(|| err(ErrorCode::NotReady, "viewer world unavailable"))?;
         let committed = run.writer.status().camera_frames_written;
+        let retained_start = run.retention_start();
         if let Some(sequence) = args.sequence {
             let frame = run
                 .camera
                 .committed_frames(committed)
-                .find(|frame| frame.sequence == sequence && args.view_index.is_none_or(|index| index == frame.view_index))
+                .find(|frame| {
+                    retained_start.is_none_or(|cutoff| frame.requested_us >= cutoff)
+                        && frame.sequence == sequence
+                        && args.view_index.is_none_or(|index| index == frame.view_index)
+                })
                 .ok_or_else(|| err(ErrorCode::NotFound, "committed camera frame not found"))?;
             target_access(
                 objects,
@@ -933,10 +946,11 @@ impl Recordings {
             config_access(objects, world, config, now)?;
         }
         selected_access(objects, world, config, now)?;
-        let mut matches = run
-            .camera
-            .committed_frames(committed)
-            .filter(|frame| frame.sequence > args.after_sequence && args.view_index.is_none_or(|index| index == frame.view_index));
+        let mut matches = run.camera.committed_frames(committed).filter(|frame| {
+            retained_start.is_none_or(|cutoff| frame.requested_us >= cutoff)
+                && frame.sequence > args.after_sequence
+                && args.view_index.is_none_or(|index| index == frame.view_index)
+        });
         let mut frames = Vec::new();
         for frame in matches.by_ref().take(16) {
             let mut metadata = serde_json::to_value(frame).map_err(|_| err(ErrorCode::Internal, "camera frame metadata unavailable"))?;
@@ -1186,6 +1200,77 @@ mod tests {
             focus: [(handle >> 32) as f64 + 8.0, (handle & 0xffff_ffff) as f64 + 8.0, 20.0],
         };
         assert_eq!(resolve(&world, &config, 0, 1).expect("global pose").position, [4.0, 8.0, 20.0]);
+    }
+
+    #[test]
+    fn late_camera_completion_cannot_reintroduce_evicted_rolling_history() {
+        let root = tempfile::tempdir().unwrap();
+        let camera: CameraConfig = serde_json::from_value(
+            json!({"view":{"mode":"fixed","position":[4,8,20],"focus":[8,8,20]},"hz":30,"width":128,"height":128,"fov_degrees":45}),
+        )
+        .unwrap();
+        let config=serde_json::from_value(json!({"duration_ms":6000,"rolling_retention_ms":1000,"tracks":[{"track_id":"root","object_id":"00000000-0000-0000-0000-000000000001","fields":["transform.position"],"cadence":{"mode":"hz","hz":5}}],"camera":camera})).unwrap();
+        let mut writer = Writer::open(
+            root.path().into(),
+            Manifest {
+                schema_version: recording::VERSION,
+                recording_id: "rec-ab13".into(),
+                viewer_session: "vs-test".into(),
+                created_at_unix_ms: 1,
+                clock_anchor_unix_ms: 1,
+                config,
+            },
+        )
+        .unwrap();
+        let mut track = Track::default();
+        let pose = CameraPose {
+            region_handle: 1,
+            position: [4.0, 8.0, 20.0],
+            focus: [8.0, 8.0, 20.0],
+            up: [0.0, 0.0, 1.0],
+            fov_degrees: 45.0,
+            target_object_id: None,
+            target_avatar_id: None,
+            target_full_update_serial: None,
+            near_clip_m: 0.05,
+        };
+        track.begin(&camera, &writer, 0, Ok(pose.into())).unwrap();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        track.pending.front_mut().unwrap().encoding = Some(receiver);
+        assert_eq!(
+            writer.enqueue(JournalEvent::Marker {
+                marker: recording::Marker {
+                    sequence: 1,
+                    elapsed_us: 2_000_000,
+                    submitted_us: 2_000_000,
+                    origin: "mcp".into(),
+                    text: "cutoff".into(),
+                    tags: vec![],
+                    severity: recording::Severity::Warning,
+                    exclusion_reason: None
+                }
+            }),
+            Enqueue::Queued
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while writer.status().retained_start_us.unwrap_or(0) < 1_000_000 && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(writer.status().retained_start_us, Some(1_000_000));
+        sender.send(Ok(([128, 128], Some("late-fixture".into()), Vec::new()))).unwrap();
+        track.poll(&writer, 2_100_000, [true; 2]);
+        assert_eq!(track.retention_drops, 1);
+        assert!(track.frames.is_empty());
+        assert_eq!(writer.status().camera_frames_written, 0);
+        writer.finish(Terminal {
+            end_us: 2_100_000,
+            reason: "manual".into(),
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(writer.status().finalized);
     }
 
     #[test]
