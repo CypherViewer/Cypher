@@ -269,6 +269,9 @@ fn bake_in(
         "1",
         "-c:v",
         encoder,
+        // 4:2:0 codecs need even dimensions; preserve original pixels by padding at the right/bottom.
+        "-vf",
+        "format=yuv444p,pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:black,format=yuv420p",
         "-pix_fmt",
         "yuv420p",
         "-b:v",
@@ -293,7 +296,7 @@ fn bake_in(
     let bytes = fs::read(path)?;
     let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     Ok(
-        json!({"available":true,"mime_type":format.mime(),"sha256":digest,"bytes":bytes.len(),"video_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"start_us":start,"end_us":end,"baked_timebase_us":1000,"gap_policy":"black_until_next_original_frame","segments":segments}),
+        json!({"available":true,"mime_type":format.mime(),"sha256":digest,"bytes":bytes.len(),"video_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"start_us":start,"end_us":end,"baked_timebase_us":1000,"source_size":size,"baked_size":size.map(|edge|edge.next_multiple_of(2)),"gap_policy":"black_until_next_original_frame","segments":segments}),
     )
 }
 
@@ -389,7 +392,11 @@ impl Recordings {
 mod tests {
     use super::*;
     fn frame(sequence: u64, requested_us: u64) -> CameraFrame {
-        let mut image = image::RgbImage::new(128, 128);
+        frame_size(sequence, requested_us, [128, 128])
+    }
+
+    fn frame_size(sequence: u64, requested_us: u64, size: [u32; 2]) -> CameraFrame {
+        let mut image = image::RgbImage::new(size[0], size[1]);
         for pixel in image.pixels_mut() {
             *pixel = image::Rgb([sequence as u8 * 40, 60, 100]);
         }
@@ -404,7 +411,7 @@ mod tests {
             completed_us: Some(requested_us + 2),
             pose: None,
             held_from_us: None,
-            size: Some([128, 128]),
+            size: Some(size),
             jpeg_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
             diagnostic_images: vec![],
             dropped_reason: None,
@@ -439,7 +446,8 @@ mod tests {
         };
         for format in [Format::Mp4, Format::Webm] {
             let dir = tempfile::tempdir().unwrap();
-            let frames = vec![frame(1, 0), frame(2, 700_000), frame(3, 1_500_000)];
+            let size = [129, 131];
+            let frames = vec![frame_size(1, 0, size), frame_size(2, 700_000, size), frame_size(3, 1_500_000, size)];
             let result = bake_in(frames, 0, 2_000_000, 500_000, format, dir.path(), vec![program.clone()]).unwrap();
             if result["reason"] == "compatible_ffmpeg_encoder_unavailable" {
                 assert!(!required, "Pinned {} encoder unavailable", format.mime());
@@ -447,6 +455,8 @@ mod tests {
                 continue;
             }
             assert_eq!(result["available"], true, "{}", result);
+            assert_eq!(result["source_size"], json!([129, 131]));
+            assert_eq!(result["baked_size"], json!([130, 132]));
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(result["video_base64"].as_str().unwrap())
                 .unwrap();
@@ -482,6 +492,10 @@ mod tests {
                 .stderr(fs::File::create(&readback).unwrap());
             assert!(run(probe, Instant::now() + Duration::from_secs(10)).unwrap());
             let log = fs::read_to_string(readback).unwrap();
+            assert!(
+                log.lines().any(|line| line.contains("pts_time:") && line.contains("s:130x132")),
+                "expected padded decoded dimensions"
+            );
             let times = log
                 .lines()
                 .filter_map(|line| {
