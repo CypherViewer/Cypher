@@ -16957,6 +16957,14 @@ impl App {
             gfx.renderer.set_rain_surfaces(raining);
         }
         // the second camera's view, drawn after this frame
+        if let Some(job) = self.second_camera_job
+            && job.diagnostic_tag.is_some()
+            && let Some(tag) = job.capture_tag
+        {
+            let objects = crate::mcp_bridge::recording_camera_object_ids(tag);
+            let records = self.scene.diagnostic_record_map(&self.world, &gfx.renderer, &objects);
+            crate::mcp_bridge::recording_camera_record_map(tag, records);
+        }
         gfx.renderer.second_view = self.second_camera_job;
         // HUD and UI demand are now known. A skipped frame leaves the
         // reductions in the streamer for a fresh eligibility check.

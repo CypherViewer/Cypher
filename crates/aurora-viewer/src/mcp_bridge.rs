@@ -1177,6 +1177,13 @@ pub(crate) fn recording_camera_tag(tag: u64) -> bool {
     tag & (3 << 62) == recording::camera_track::TAG_BIT
 }
 
+pub(crate) fn recording_camera_object_ids(tag: u64) -> Vec<uuid::Uuid> {
+    with(|rt| rt.desk.recording_camera_object_ids(tag))
+}
+pub(crate) fn recording_camera_record_map(tag: u64, records: Vec<(u32, u8)>) {
+    with(|rt| rt.desk.recording_camera_record_map(tag, records));
+}
+
 pub(crate) fn recording_camera_drawn(tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
     with(|rt| rt.desk.recording_camera_drawn(tag, pixels));
 }

@@ -1,6 +1,7 @@
 //! Viewer-owned object-property recordings. The frame thread samples a
 //! bounded number of tracks, while storage runs on separate bounded workers.
 mod archive;
+mod camera_diagnostics;
 pub(crate) mod camera_track;
 mod comparison;
 mod controls;
@@ -14,6 +15,7 @@ pub(crate) mod rendered;
 pub(crate) mod replay;
 pub(super) use recovery::session_root;
 mod summary;
+mod video;
 
 use super::{
     building::Building,
@@ -412,7 +414,7 @@ impl Recordings {
                 session(cx, &request.viewer_session)?;
                 let spatial_probes = json!({"frames":["prim_local","global"],"sources":["terrain","water","viewer_geometry"],"max_probes":recording::MAX_PROBES,"max_targets_per_probe":recording::MAX_PROBE_TARGETS,"max_range_mm":recording::MAX_PROBE_RANGE_MM,"max_sweep_radius_mm":recording::MAX_SWEEP_RADIUS_MM,"max_sampled_rays":10,"max_hz":5,"solver_contacts":false});
                 let restart_recovery = json!({"profile_and_grid_account_scoped":true,"list_discovers_prior_sessions":true,"property_query":true,"old_unscoped_sessions":false});
-                let camera = json!({"modes":["fixed","tracked","avatar_tracked","fixed_global","fixed_pose","mounted","orbit","keyframed"],"near_clip_m":[0.02,2.0],"far_clip":"infinite","tracking_smoothing_ms":[50,5000],"unsupported_passes":["depth","normals","object_id"],"depth_of_field":false,"hud":false,"ui":false,"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"maximum_views":recording::MAX_CAMERA_VIEWS, "interleaved_views":true,"target_loss":{"modes":["gap","hold_last_pose"],"max_hold_age_ms":5000,"requires_current_target_access":true},"jpeg_quality_range":[40,90],"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color"],"format":"jpeg"});
+                let camera = json!({"modes":["fixed","tracked","avatar_tracked","fixed_global","fixed_pose","mounted","orbit","keyframed"],"near_clip_m":[0.02,2.0],"far_clip":"infinite","tracking_smoothing_ms":[50,5000],"diagnostic_size":[128,128],"depth_of_field":false,"hud":false,"ui":false,"maximum_frames":recording::MAX_CAMERA_FRAMES,"max_edge":recording::MAX_CAMERA_EDGE,"max_hz":2,"maximum_views":recording::MAX_CAMERA_VIEWS, "interleaved_views":true,"target_loss":{"modes":["gap","hold_last_pose"],"max_hold_age_ms":5000,"requires_current_target_access":true},"jpeg_quality_range":[40,90],"independent_secondary_view":true,"requires_camera_allow":true,"passes":["color","depth","normals","object_id"],"format":"jpeg","diagnostic_format":"png","video_export":{"formats":["mp4","webm"],"max_window_us":60000000,"optional_existing_encoder":true}});
                 Ok(
                     json!({"schema_version":recording::VERSION,"viewer_session":request.viewer_session,"track_types":["object_properties","camera"],"cadence":["interval","hz","on_change","every_received_update","every_rendered_frame"],"limits":{"recordings_per_session":MAX_RECORDINGS,"tracks_per_recording":recording::MAX_TRACKS,"fields_per_track":recording::MAX_FIELDS,"faces_per_track":recording::MAX_FACES,"minimum_interval_ms":recording::MIN_INTERVAL_MS,"maximum_duration_ms":recording::MAX_DURATION_MS,"aggregate_hz":recording::MAX_AGGREGATE_HZ,"samples_per_frame":MAX_SAMPLES_PER_FRAME,"sampling_us_per_frame":MAX_SAMPLING_US_PER_FRAME,"queue_capacity":recording_store::QUEUE_CAPACITY,"maximum_journal_bytes":recording_store::MAX_JOURNAL_BYTES},"spatial_probes":spatial_probes,"storage":"indexed_jsonl_local","restart_recovery":restart_recovery,"rolling_buffer":{"history_us":folderstorm_mcp_bridge::recording_triggers::MAX_HISTORY_US,"window_references":true,"physical_retention":true,"config_field":"rolling_retention_ms"},"every_received_update":true,"every_rendered_frame":true,"query":{"max_samples":tool::MAX_QUERY_SAMPLES,"one_in_flight":true,"time_unit":"recording_elapsed_us"},"camera":camera,"export":{"formats":["archive","jsonl","csv"],"typed_fields_only":true,"archive_events":{"opt_in":true,"maximum_per_kind":portable_events::MAX_EVENTS_PER_KIND}},"comparison":{"max_points":folderstorm_mcp_bridge::trial_comparison::MAX_POINTS,"anchors":["elapsed","marker","control"],"method":"nearest_observed_sample"},"markers":{"maximum":recording::MAX_MARKERS,"text_bytes":recording::MAX_MARKER_TEXT,"running_only":true},"control_capture":{"opt_in":true,"maximum_events":recording::MAX_CONTROL_EVENTS,"source":"prepared_agent_update","raw_keys":false},"script_diagnostics":{"opt_in":true,"maximum_events":recording::MAX_SCRIPT_DIAGNOSTICS,"maximum_message_bytes":recording::MAX_SCRIPT_DIAGNOSTIC_BYTES,"source":"owner_say","clock_alignment":"unknown"}}),
                 )

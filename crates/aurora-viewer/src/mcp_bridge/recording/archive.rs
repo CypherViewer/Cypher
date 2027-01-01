@@ -2,7 +2,7 @@
 //! viewer session, world objects, disk paths or external resources.
 use super::{export::safe_observation, *};
 use base64::Engine as _;
-use folderstorm_mcp_bridge::recording::{MAX_DURATION_MS, Severity};
+use folderstorm_mcp_bridge::recording::{CameraPass, MAX_DURATION_MS, Severity};
 use serde::Serialize;
 use serde_json::Map;
 use sha2::{Digest, Sha256};
@@ -65,7 +65,16 @@ struct PortableFrame {
     size: Option<[u32; 2]>,
     has_image: bool,
     jpeg_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    diagnostic_images: Vec<PortableDiagnostic>,
     dropped_reason: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PortableDiagnostic {
+    pass: CameraPass,
+    encoding: String,
+    png_base64: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -117,7 +126,7 @@ impl PortableCameraPage {
             {
                 return Err(invalid("invalid camera frame dimensions"));
             }
-            if frame.has_image
+            if (frame.has_image || !frame.diagnostic_images.is_empty())
                 && (frame.pose.is_none()
                     || frame.size.is_none()
                     || frame.readback_us.is_none()
@@ -140,6 +149,44 @@ impl PortableCameraPage {
                     return Err(invalid("camera JPEG size does not match metadata"));
                 }
                 image::load_from_memory_with_format(&image, image::ImageFormat::Jpeg).map_err(|_| invalid("invalid camera JPEG pixels"))?;
+            }
+            if frame.diagnostic_images.len() > 3 || (!frame.diagnostic_images.is_empty() && frame.size != Some([128, 128])) {
+                return Err(invalid("invalid diagnostic image set"));
+            }
+            for (i, diagnostic) in frame.diagnostic_images.iter().enumerate() {
+                let encoding = match diagnostic.pass {
+                    CameraPass::Depth => "view_depth_f32_le_rgba8_metres",
+                    CameraPass::Normals => "view_geometric_normal_rgb8_alpha_valid",
+                    CameraPass::ObjectId => "recording_local_ordinal_r8_alpha_valid",
+                    CameraPass::Color => return Err(invalid("color is not a diagnostic pass")),
+                };
+                if diagnostic.encoding != encoding || frame.diagnostic_images[..i].iter().any(|prior| prior.pass == diagnostic.pass) {
+                    return Err(invalid("invalid diagnostic encoding or duplicate pass"));
+                }
+                if let Some(encoded) = &diagnostic.png_base64 {
+                    if encoded.len() > 256 * 1024 {
+                        return Err(invalid("diagnostic image exceeds archive budget"));
+                    }
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .map_err(|_| invalid("malformed diagnostic image encoding"))?;
+                    let dims = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png)
+                        .into_dimensions()
+                        .map_err(|_| invalid("malformed diagnostic PNG"))?;
+                    if dims != (128, 128) {
+                        return Err(invalid("diagnostic dimensions do not match metadata"));
+                    }
+                    let pixels = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+                        .map_err(|_| invalid("invalid diagnostic PNG pixels"))?
+                        .to_rgba8();
+                    if diagnostic.pass == CameraPass::ObjectId
+                        && pixels
+                            .pixels()
+                            .any(|p| p.0 != [0; 4] && (!(1..=8).contains(&p.0[0]) || p.0[1] != 0 || p.0[2] != 0 || p.0[3] != 255))
+                    {
+                        return Err(invalid("invalid anonymous recording-local object ID"));
+                    }
+                }
             }
         }
         if self.next_after_sequence.is_some_and(|sequence| sequence != prior) {

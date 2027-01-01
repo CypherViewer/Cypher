@@ -18,6 +18,7 @@ pub const COMPARE: &str = "recording_compare";
 pub const ARCHIVE: &str = "recording_archive";
 pub const EXPORT: &str = "recording_export";
 pub const CAMERA_FRAMES: &str = "recording_camera_frames";
+pub const VIDEO_EXPORT: &str = "recording_video_export";
 pub const REPLAY: &str = "recording_replay";
 pub const SCENARIO: &str = "recording_scenario";
 pub const TRIGGERS: &str = "recording_triggers";
@@ -92,7 +93,7 @@ fn camera_schema() -> Value {
         }}
     ],"description":"Optional fallback while the target is currently authorized; gap is the default."});
     json!({"type":"object","additionalProperties":false,"required":["view","hz","width","height","fov_degrees"],"properties":{
-        "view":view,"secondary_view":view,"target_loss":target_loss,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120},"near_clip_m":{"type":"number","minimum":0.02,"maximum":2.0,"default":0.05},"tracking_smoothing_ms":{"type":"integer","minimum":50,"maximum":5000,"description":"Optional exponential time constant for authorized tracked views; omitted disables smoothing."}
+        "view":view,"secondary_view":view,"passes":{"type":"array","uniqueItems":true,"minItems":1,"maxItems":4,"items":{"enum":["color","depth","normals","object_id"]},"description":"Diagnostic passes require 128x128 images. Color is the default."},"object_ids":{"type":"array","uniqueItems":true,"maxItems":8,"items":{"type":"string"},"description":"Explicit authorized recorded track objects for local ordinal IDs, required with object_id pass."},"target_loss":target_loss,"jpeg_quality":{"type":"integer","minimum":40,"maximum":90,"default":75},"hz":{"type":"integer","minimum":1,"maximum":2,"description":"Aggregate capture rate. Two views require 2 Hz and are interleaved at 1 Hz each."},"width":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"height":{"type":"integer","minimum":128,"maximum":recording::MAX_CAMERA_EDGE},"fov_degrees":{"type":"number","minimum":5,"maximum":120},"near_clip_m":{"type":"number","minimum":0.02,"maximum":2.0,"default":0.05},"tracking_smoothing_ms":{"type":"integer","minimum":50,"maximum":5000,"description":"Optional exponential time constant for authorized tracked views; omitted disables smoothing."}
     }})
 }
 
@@ -225,6 +226,14 @@ pub const TOOLS: &[ToolSpec] = &[
         "List committed synchronized camera frame metadata, or retrieve one frame by sequence with its JPEG. Requires current Camera and Read access and target authorization.",
         camera_frames_schema,
     ),
+    ToolSpec {
+        wait: Duration::from_secs(30),
+        ..spec(
+            VIDEO_EXPORT,
+            "Encode a finalized authorized color-camera window to bounded MP4 or WebM using an existing locally configured compatible encoder. Preserves actual requested elapsed time and explicitly replaces unavailable intervals with black; returns digest and original timing map. Requires Camera and Read Allow.",
+            || json!({"type":"object","additionalProperties":false,"required":["viewer_session","recording_id","view_index","start_us","end_us","format"],"properties":{"viewer_session":session(),"recording_id":id(),"view_index":{"type":"integer","minimum":1,"maximum":2},"start_us":{"type":"integer","minimum":0},"end_us":{"type":"integer","minimum":0},"format":{"enum":["mp4","webm"]}}}),
+        )
+    },
     ToolSpec {
         group: binding::RECORDING_ARCHIVE,
         ..spec(

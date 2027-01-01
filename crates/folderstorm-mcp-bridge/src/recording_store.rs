@@ -1249,6 +1249,7 @@ mod tests {
                     held_from_us: None,
                     size: None,
                     jpeg_base64: None,
+                    diagnostic_images: Vec::new(),
                     dropped_reason: Some("fixture".into()),
                 }
             }),

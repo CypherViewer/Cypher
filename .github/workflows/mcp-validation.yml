@@ -70,6 +70,10 @@ jobs:
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::summary::'
       - name: Recording camera pose tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_track::tests::'
+      - name: Native camera diagnostic raster encoding tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_diagnostics::tests::'
+      - name: Timed camera video export tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::video::tests::'
       - name: Historical replay discontinuity tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::replay::tests::'
       - name: Isolated demo state root tests

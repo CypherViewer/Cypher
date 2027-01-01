@@ -108,7 +108,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (RECORDING, 8),
+    (RECORDING, 9),
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_ARCHIVE_EVENTS, 1),
@@ -148,6 +148,7 @@ pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
         crate::protocol::recording::QUERY => 2,
         crate::protocol::recording::COMPARE | crate::protocol::recording::EXPORT => 5,
         crate::protocol::recording::CAMERA_FRAMES => 6,
+        crate::protocol::recording::VIDEO_EXPORT => 9,
         crate::protocol::recording::REPLAY => 7,
         crate::protocol::recording::SCENARIO => 8,
         crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
@@ -339,6 +340,28 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         return Err(ToolError::new(
             ErrorCode::Unsupported,
             "Update the viewer for recording camera tracks",
+        ));
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && (arguments["config"]["camera"].get("passes").is_some()
+            || arguments["config"]["camera"].get("object_ids").is_some()
+            || arguments["config"]["tracks"].as_array().is_some_and(|tracks| {
+                tracks.iter().any(|track| {
+                    track["fields"].as_array().is_some_and(|fields| {
+                        fields.iter().any(|field| {
+                            matches!(
+                                field.as_str(),
+                                Some("motion.composed_received_position" | "motion.composed_received_rotation")
+                            )
+                        })
+                    })
+                })
+            }))
+        && viewer.get(RECORDING).is_none_or(|version| *version < 9)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for diagnostic camera passes or composed received poses",
         ));
     }
     if matches!(spec.name, building::SURFACE | building::MATERIAL)

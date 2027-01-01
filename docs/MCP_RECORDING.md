@@ -330,7 +330,7 @@ remain historical data only. Omit `include_events` for the existing archive
 format, and use a smaller sample or event window when the full archive exceeds
 512 KiB. JSONL and CSV retain their existing property-sample formats.
 
-Portable archive pages can carry committed camera images and their resolved pose/timing metadata where authorized. A page selects one track; request additional track pages separately. Reopened pages omit protected live object/asset identities. The optional MP4/WebM evaluation found no local ffmpeg/ffprobe or installed Python encoder backend (imageio_ffmpeg, OpenCV or PyAV). No bundled encoder is added. A separately available encoder can produce baked video only with explicit mapping from original elapsed timestamps; the archive retains the original JPEG frames, requested/readback/completion timing and missing or held-pose metadata. A video alone does not preserve those availability and provenance records. Conversion was not exercised.
+Portable archive pages can carry committed camera images and their resolved pose/timing metadata where authorized. A page selects one track; request additional track pages separately. Reopened pages omit protected live object/asset identities. `recording_video_export` optionally produces bounded MP4 or WebM from committed color frames using a compatible existing locally configured FFmpeg. It does not install or download an encoder. The archive retains original JPEG and PNG frames, requested/readback/completion timing and missing or held-pose metadata; baked video is a separate derived output.
 
 ### Independent synchronized camera track
 
@@ -382,7 +382,19 @@ bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are
 reported. The track records scheduled and requested elapsed times, resolved pose,
 readback and encoding completion times and target full-update serial. It does not
 claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
-metadata with a cursor; give `sequence` to retrieve the JPEG. No UI, HUDs, depth, normals, object ID passes or arbitrary images are captured. Unsupported pass or overlay configuration keys are explicitly refused.
+metadata with a cursor; give `sequence` to retrieve the JPEG and requested diagnostic PNGs. HUD, UI and depth-of-field passes remain unavailable.
+
+Recording v9 supports optional `passes` containing `color`, `depth`, `normals` and/or `object_id`. For diagnostic captures use a bounded 128×128 view. The independent renderer draws the native alpha-tested geometry raster with the same resolved camera pose, separately from temporally jittered color rendering. The geometry includes the available terrain and ordinary selected-view volume surfaces; water, particles, sky, HUD, UI, material normal maps, interaction-only alpha overlays and non-geometric post effects do not supply diagnostic samples. Surface coverage for transparency follows the native visible-pick geometry rule. Samples are geometric raster observations, not simulator collision or solver data. Pixels are encoded as lossless RGBA8 PNG:
+
+- `view_depth_f32_le_rgba8_metres` stores the little-endian IEEE-754 camera-axis positive depth in metres across RGBA bytes; all-zero bytes mark missing depth. Native layer depth bias is retained.
+- `view_geometric_normal_rgb8_alpha_valid` stores the camera-space geometric normal from same-draw-record neighboring depth samples. RGB maps [-1,1] to [0,255]; alpha 255 means valid. Boundaries or missing neighbors are explicit zero-alpha gaps.
+- `recording_local_ordinal_r8_alpha_valid` requires `object_ids` with up to eight explicitly recorded, currently authorized rigid prim targets. Red channel is the one-based ordinal within that list; alpha 255 means a matching rendered record. Other geometry returns zero. No scene record index, UUID, resident identity, asset identity or texture coordinates appear in the images or portable archive.
+
+A diagnostic request pairs the raw native raster and ordinary color readbacks from the same frame on the recording's elapsed clock, then encodes asynchronously. If color is omitted, only the requested diagnostics are committed. The combined encoded payload is capped at 220 KiB. Missing work is reported as a gap without synthesizing pixels. Query and export reauthorize every selected ordinal target; portable pages include only bounded PNGs and anonymous encoding metadata.
+
+### Timed baked camera video
+
+`recording_video_export` requires the current viewer session, finalized recording ID, `view_index`, `start_us`, `end_us` and `format` (`mp4` or `webm`). The worker selects original committed color JPEG frames over the requested retained interval (at most 60 seconds), checks matching dimensions, and maps them using their original requested elapsed timestamps. An absent frame or time beyond the expected image period is represented by explicit black rather than inventing a captured image. The response describes every source/gap segment and the baked 1 ms timebase. The video is base64 with SHA-256 and bounded to 4 MiB, with a compatible existing FFmpeg encoder selected from the configured Director path, PATH or installed pack. No arbitrary paths or commands are accepted, and the private temporary directory is cleaned after encoding. Camera and target access are rechecked before delivery. When no suitable encoder exists, the response explicitly reports unavailable. The archive remains the source for lossless diagnostics and original camera metadata.
 
 
 ### Repeatable scenario trials

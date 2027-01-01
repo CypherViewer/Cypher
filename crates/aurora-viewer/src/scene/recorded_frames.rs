@@ -16,6 +16,33 @@ pub(crate) struct RecordedRigidPose {
 }
 
 impl Scene {
+    /// The packet's own selected rigid geometry records, keyed only to local
+    /// recording ordinals. Raw record identifiers never leave the worker.
+    pub(crate) fn diagnostic_record_map(&self, world: &World, renderer: &Renderer, objects: &[Uuid]) -> Vec<(u32, u8)> {
+        let mut records = Vec::new();
+        for (index, object) in objects.iter().copied().enumerate() {
+            if self.recorded_rigid_pose(world, renderer, object).is_none() {
+                continue;
+            }
+            let Some(idx) = world.objects.index_of_uuid(&object) else {
+                continue;
+            };
+            let Some(gpu) = self.gpu.get(idx) else {
+                continue;
+            };
+            for face in &gpu.faces {
+                if face.pass == Pass::Hidden || face.first_person_hidden || face.fully_transparent() {
+                    continue;
+                }
+                if let Some(record) = face.record.checked_add(1) {
+                    records.push((record, (index + 1) as u8));
+                }
+            }
+        }
+        records.sort_unstable();
+        records.dedup();
+        records
+    }
     /// The actual model of an authorized selected rigid prim in its region
     /// coordinates. Authorization of the specific target remains the caller's
     /// responsibility. The caller pairs the result with the submitted packet.
