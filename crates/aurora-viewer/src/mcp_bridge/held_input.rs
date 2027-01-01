@@ -22,10 +22,6 @@ impl Default for Mode {
 }
 
 impl Mode {
-    pub fn enabled(self) -> bool {
-        self.background_inputs || self.foreground_rendering
-    }
-
     pub fn patch(&mut self, background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
         if let Some(enabled) = background_inputs {
             self.background_inputs = enabled;

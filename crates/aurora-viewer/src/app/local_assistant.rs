@@ -105,6 +105,7 @@ impl App {
             mcp_bridge::held_input_cancel("world_unavailable");
             self.assistant_cancel_mouse();
         } else if (mcp_bridge::held_input_active() || mcp_bridge::automation_mode().foreground_rendering)
+            && !self.mcp_input_focused()
             && !self.mcp_background_input_available()
         {
             mcp_bridge::held_input_cancel("background_input_unavailable");
