@@ -506,8 +506,16 @@ to the explicitly selected current-region point, within 64 metres of the avatar.
 Subsequent observed displacements and rotations render as an anonymous local
 ghost. The archive does not restore a live object, its region identity or its
 parent hierarchy; consequently trails are omitted when continuity cannot be
-established. Received replay requires native received-update provenance and region-frame raw
-poses; parent-local raw poses without recorded region coordinates remain gaps.
+established. Received replay requires native received-update provenance. Root poses use the
+original region-frame received values. For linked children, record
+`motion.composed_received_position` and `motion.composed_received_rotation`
+with `every_received_update` cadence. The viewer composes the raw local offset
+and rotation with the loaded parent hierarchy at application time, preserving
+the original raw fields separately if selected. These composed observations
+are labelled calculated, and can be replayed in anonymous archives without
+disclosing live parent identities. Unresolved parent chains remain gaps;
+the parent basis is the viewer's observed state at application, which may
+precede the child packet's receipt.
 Rendered replay requires a presented native primary-frame acknowledgement and
 recorded rendered model pose. Both streams preserve the respective recorded event
 times and step through those observations. Missing samples remain gaps. The same play, pause, seek and step
