@@ -95,15 +95,18 @@ fn plan(frames: &[CameraFrame], start: u64, end: u64, period: u64) -> Vec<Segmen
 fn duration_string(us: u64) -> String {
     format!("{}.{:06}", us / 1_000_000, us % 1_000_000)
 }
+#[cfg(windows)]
 fn command(program: &Path) -> Command {
+    use std::os::windows::process::CommandExt as _;
     let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command
 }
+#[cfg(not(windows))]
+fn command(program: &Path) -> Command {
+    Command::new(program)
+}
+
 fn run(mut command: Command, deadline: Instant) -> io::Result<bool> {
     let mut child = command.stdin(Stdio::null()).stderr(Stdio::null()).spawn()?;
     loop {
@@ -285,7 +288,7 @@ fn bake_in(
         return Ok(json!({"available":false,"reason":"video_output_exceeds_budget"}));
     }
     let bytes = fs::read(path)?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     Ok(
         json!({"available":true,"mime_type":format.mime(),"sha256":digest,"bytes":bytes.len(),"video_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"start_us":start,"end_us":end,"baked_timebase_us":1000,"gap_policy":"black_until_next_original_frame","segments":segments}),
     )
@@ -441,7 +444,10 @@ mod tests {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(result["video_base64"].as_str().unwrap())
                 .unwrap();
-            assert_eq!(result["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+            assert_eq!(
+                result["sha256"],
+                Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            );
             match format {
                 Format::Mp4 => assert_eq!(&bytes[4..8], b"ftyp"),
                 Format::Webm => assert_eq!(&bytes[..4], &[0x1a, 0x45, 0xdf, 0xa3]),
