@@ -30,6 +30,22 @@ impl Stream {
         }
     }
 
+    fn composed_received_fields(self) -> Option<[&'static str; 2]> {
+        (self == Self::Received).then_some(["motion.composed_received_position", "motion.composed_received_rotation"])
+    }
+
+    fn has_pose(self, fields: &[String]) -> bool {
+        let has = |pair: [&str; 2]| pair.iter().all(|path| fields.iter().any(|field| field == path));
+        has(self.pose_fields()) || self.composed_received_fields().is_some_and(has)
+    }
+
+    fn accepts_composed(self, event: Option<&recording::SourceEvent>, observation: &Observation) -> bool {
+        self == Self::Received
+            && matches!(event, Some(recording::SourceEvent::ReceivedUpdate { .. }))
+            && observation.frame == Some(Frame::Region)
+            && observation.source == Some(Source::Calculated)
+    }
+
     fn scale_field(self) -> &'static str {
         match self {
             Self::Rendered => "motion.rendered_scale",
@@ -354,12 +370,19 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
     let [pos, rot] = stream.pose_fields();
     let event = sample.timing.source_event.as_ref();
     let region_pose = |obs: &&Observation| obs.frame == Some(Frame::Region) && stream.accepts(event, obs);
-    let pos = observation(sample, pos).filter(region_pose)?;
-    let rotation = observation(sample, rot)
-        .filter(region_pose)
-        .and_then(numeric_vector::<4>)
-        .map(Quat::from_array)
-        .filter(|q| q.is_normalized())?;
+    let pose = || {
+        Some((
+            observation(sample, pos).filter(region_pose)?,
+            observation(sample, rot).filter(region_pose)?,
+        ))
+    };
+    let composed = || {
+        let [pos, rot] = stream.composed_received_fields()?;
+        let valid = |obs: &&Observation| stream.accepts_composed(event, obs);
+        Some((observation(sample, pos).filter(valid)?, observation(sample, rot).filter(valid)?))
+    };
+    let (pos, rot) = pose().or_else(composed)?;
+    let rotation = numeric_vector::<4>(rot).map(Quat::from_array).filter(|q| q.is_normalized())?;
     let position = numeric_vector::<3>(pos)?;
     let scale = observation(sample, stream.scale_field())
         .filter(|obs| stream != Stream::Rendered || stream.accepts(event, obs))
@@ -373,7 +396,7 @@ fn ghost(sample: &ReconstructedSample, stream: Stream, object_id: &str) -> Optio
         rotation: rotation.to_array(),
         scale: scale.unwrap_or([0.25; 3]),
         bounds_known: scale.is_some(),
-        source: if stream == Stream::Received {
+        source: if stream == Stream::Received && pos.source != Some(Source::Calculated) {
             Source::Received
         } else {
             pos.source?
@@ -462,7 +485,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
     }
     let [pos, rot] = stream.pose_fields();
     let fields: Vec<String> = serde_json::from_value(context["fields"].clone()).map_err(|_| invalid("archive fields unavailable"))?;
-    if !fields.iter().any(|field| field == pos) || !fields.iter().any(|field| field == rot) {
+    if !stream.has_pose(&fields) {
         return Err(invalid("archive lacks required pose stream"));
     }
     let rows = page["samples"].as_array().ok_or_else(|| invalid("archive samples unavailable"))?;
@@ -479,12 +502,14 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
         let event = serde_json::from_value::<recording::SourceEvent>(row["source_event"].clone()).ok();
         let region_pose = |obs: &Observation| obs.frame == Some(Frame::Region) && stream.accepts(event.as_ref(), obs);
         let pose = (|| {
-            let position = observation(pos).filter(region_pose)?;
-            let rotation = observation(rot)
-                .filter(region_pose)
-                .and_then(|obs| numeric_vector::<4>(&obs))
-                .map(Quat::from_array)
-                .filter(|q| q.is_normalized())?;
+            let raw = || Some((observation(pos).filter(region_pose)?, observation(rot).filter(region_pose)?));
+            let composed = || {
+                let [pos, rot] = stream.composed_received_fields()?;
+                let valid = |obs: &Observation| stream.accepts_composed(event.as_ref(), obs);
+                Some((observation(pos).filter(valid)?, observation(rot).filter(valid)?))
+            };
+            let (position, rotation) = raw().or_else(composed)?;
+            let rotation = numeric_vector::<4>(&rotation).map(Quat::from_array).filter(|q| q.is_normalized())?;
             let scale = observation(stream.scale_field())
                 .filter(|obs| stream != Stream::Rendered || stream.accepts(event.as_ref(), obs))
                 .and_then(|obs| numeric_vector::<3>(&obs))
@@ -495,7 +520,7 @@ fn archive_track(page: &Value, selector: ArchiveSelector, placement: ArchivePlac
                 rotation: rotation.to_array(),
                 scale: scale.unwrap_or([0.25; 3]),
                 bounds_known: scale.is_some(),
-                source: if stream == Stream::Received {
+                source: if stream == Stream::Received && position.source != Some(Source::Calculated) {
                     Source::Received
                 } else {
                     position.source?
@@ -1001,11 +1026,12 @@ impl Recordings {
                         .cloned()
                         .ok_or_else(|| err(ErrorCode::NotFound, "replay track not found"))?;
                     let required = stream.pose_fields();
-                    if required.iter().any(|path| !track.fields.iter().any(|v| v == path)) {
+                    if !stream.has_pose(&track.fields) {
                         return Err(invalid("required replay pose stream was not recorded"));
                     }
                     track.fields.retain(|field| {
                         required.contains(&field.as_str())
+                            || stream.composed_received_fields().is_some_and(|pair| pair.contains(&field.as_str()))
                             || field == stream.scale_field()
                             || matches!(
                                 field.as_str(),
@@ -1242,6 +1268,78 @@ mod tests {
         assert!(!ghost.parent_known);
         assert!(track.trail(500_000, 200_000, ghost).is_empty());
         assert!(track.select(1_000_000, 200_000).is_none());
+    }
+
+    #[test]
+    fn received_child_replay_uses_recorded_parent_basis_and_preserves_unknown_gaps() {
+        use crate::mcp_bridge::ReceivedMotion;
+        use folderstorm_mcp_bridge::object_properties::{Freshness, Snapshot};
+        let [pos, rot] = Stream::Received.composed_received_fields().expect("composed fields");
+        let mut snapshot = Snapshot {
+            schema_version: 1,
+            object_id: "child".into(),
+            region_handle: 99,
+            sampled_at_unix_ms: 0,
+            revision: "fixture".into(),
+            fields: BTreeMap::from([
+                (
+                    "motion.reported_position".into(),
+                    Observation::available(json!([0.0, 0.0, 0.0]), Source::ViewerState, Freshness::Cached, Some(Frame::Parent)),
+                ),
+                (
+                    "motion.reported_rotation".into(),
+                    Observation::available(
+                        json!([0.0, 0.0, 0.0, 1.0]),
+                        Source::ViewerState,
+                        Freshness::Cached,
+                        Some(Frame::Parent),
+                    ),
+                ),
+                (pos.into(), Observation::unavailable(Availability::Unknown)),
+                (rot.into(), Observation::unavailable(Availability::Unknown)),
+            ]),
+            faces: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        };
+        let raw = ReceivedMotion {
+            position: Vec3::X * 2.0,
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+        };
+        let parent_rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        raw.apply_to_snapshot(&mut snapshot, Vec3::ZERO, Some((Vec3::new(10.0, 20.0, 30.0), parent_rotation)));
+        let sample = |snapshot: Snapshot| ReconstructedSample {
+            timing: recording::Due {
+                track_id: "child".into(),
+                configuration_revision: 1,
+                sequence: 1,
+                elapsed_us: 100,
+                scheduled_us: 100,
+                missed_intervals: 0,
+                source_event: Some(recording::SourceEvent::ReceivedUpdate {
+                    received_offset_us: 95,
+                    applied_us: 100,
+                    report_serial: 1,
+                    full: true,
+                    packet_sequence: Some(7),
+                }),
+            },
+            snapshot: Some(snapshot),
+            unavailable: None,
+        };
+        let captured = sample(snapshot.clone());
+        let ghost = ghost(&captured, Stream::Received, "child").expect("composed child pose");
+        assert_eq!(ghost.source, Source::Calculated);
+        assert!(Vec3::from_array(ghost.position).abs_diff_eq(Vec3::new(10.0, 22.0, 30.0), 0.0001));
+        assert!(Quat::from_array(ghost.rotation).dot(parent_rotation).abs() > 0.9999);
+        assert_eq!(snapshot.fields["motion.reported_position"].value, Some(json!([2.0, 0.0, 0.0])));
+        raw.apply_to_snapshot(&mut snapshot, Vec3::ZERO, None);
+        assert!(super::ghost(&sample(snapshot.clone()), Stream::Received, "child").is_none());
+        snapshot.fields.get_mut(pos).expect("field").availability = Availability::PermissionDenied;
+        raw.apply_to_snapshot(&mut snapshot, Vec3::ZERO, Some((Vec3::ZERO, Quat::IDENTITY)));
+        assert_eq!(snapshot.fields[pos].availability, Availability::PermissionDenied);
     }
 
     #[test]

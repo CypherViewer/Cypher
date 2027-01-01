@@ -613,6 +613,9 @@ impl Config {
             for path in &track.fields {
                 let spec = field_spec(path).ok_or("unknown property recording path")?;
                 uses_faces |= spec.face;
+                if path.starts_with("motion.composed_received_") && track.cadence != Cadence::EveryReceivedUpdate {
+                    return Err("composed received pose fields require every_received_update cadence");
+                }
                 if path.starts_with("motion.rendered_") && track.cadence != Cadence::EveryRenderedFrame {
                     return Err("rendered model fields require every_rendered_frame cadence");
                 }

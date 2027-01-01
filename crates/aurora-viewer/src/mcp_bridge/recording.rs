@@ -720,7 +720,16 @@ impl Recordings {
                 let revision = format!("{id}-{}", timing.sequence);
                 let mut observation = Building::recording_snapshot(objects, world, &track, &revision, unix, now);
                 if let Ok(snapshot) = &mut observation {
-                    raw.apply_to_snapshot(snapshot, predicted);
+                    let parent_pose = if native.parent_id == 0 {
+                        Some((glam::Vec3::ZERO, glam::Quat::IDENTITY))
+                    } else {
+                        world
+                            .objects
+                            .parent_of(native)
+                            .filter(|&idx| world.objects.get(idx).is_some_and(|parent| parent.key.region == native.key.region))
+                            .and_then(|idx| crate::build::replace::region_transform(world, idx))
+                    };
+                    raw.apply_to_snapshot(snapshot, predicted, parent_pose);
                 }
                 if matches!(observation, Err(Availability::PermissionDenied)) {
                     run.timeline.record_result(&timing.track_id, SampleResult::Dropped);

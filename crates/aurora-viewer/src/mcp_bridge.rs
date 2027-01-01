@@ -202,7 +202,12 @@ impl ReceivedMotion {
             angular_velocity: update.angular_velocity,
         }
     }
-    pub(crate) fn apply_to_snapshot(self, snapshot: &mut folderstorm_mcp_bridge::object_properties::Snapshot, predicted: glam::Vec3) {
+    pub(crate) fn apply_to_snapshot(
+        self,
+        snapshot: &mut folderstorm_mcp_bridge::object_properties::Snapshot,
+        predicted: glam::Vec3,
+        parent_pose: Option<(glam::Vec3, glam::Quat)>,
+    ) {
         use folderstorm_mcp_bridge::object_properties::{Availability, Observation, field_spec};
         let vector = |value: glam::Vec3| value.is_finite().then(|| serde_json::json!(value.to_array()));
         let number = |value: f32| value.is_finite().then(|| serde_json::json!(value));
@@ -230,6 +235,34 @@ impl ReceivedMotion {
                 } else if let Some(spec) = field_spec(path) {
                     *field = Observation::unavailable(Availability::Unknown).with_spec(spec);
                 }
+            }
+        }
+        use folderstorm_mcp_bridge::object_properties::{Frame, Freshness, Source};
+        let composed = parent_pose.and_then(|(position, rotation)| {
+            let position = position + rotation * self.position;
+            let rotation = rotation * self.rotation;
+            (position.is_finite() && rotation.is_normalized()).then_some((position, rotation))
+        });
+        for (path, value) in [
+            (
+                "motion.composed_received_position",
+                composed.map(|(position, _)| serde_json::json!(position.to_array())),
+            ),
+            (
+                "motion.composed_received_rotation",
+                composed.map(|(_, rotation)| serde_json::json!(rotation.to_array())),
+            ),
+        ] {
+            if let Some(field) = snapshot.fields.get_mut(path)
+                && field.availability != Availability::PermissionDenied
+                && let Some(spec) = field_spec(path)
+            {
+                *field = value
+                    .map_or_else(
+                        || Observation::unavailable(Availability::Unknown),
+                        |value| Observation::available(value, Source::Calculated, Freshness::Cached, Some(Frame::Region)),
+                    )
+                    .with_spec(spec);
             }
         }
     }

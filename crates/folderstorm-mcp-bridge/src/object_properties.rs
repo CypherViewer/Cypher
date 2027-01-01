@@ -1014,6 +1014,24 @@ pub const FIELDS: &[FieldSpec] = &[
         "Stored base rotation before extrapolation or smoothing."
     ),
     field!(
+        "motion.composed_received_position",
+        Vec3,
+        "m",
+        Calculated,
+        false,
+        None,
+        "Raw received local position composed with the parent hierarchy observed at application time, in region axes. Recording every received update only."
+    ),
+    field!(
+        "motion.composed_received_rotation",
+        QuatXyzw,
+        "",
+        Calculated,
+        false,
+        None,
+        "Raw received local rotation composed with the parent hierarchy observed at application time. Recording every received update only."
+    ),
+    field!(
         "motion.rendered_position",
         Vec3,
         "m",
