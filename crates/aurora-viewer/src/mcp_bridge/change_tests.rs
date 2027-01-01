@@ -838,7 +838,16 @@ fn an_assistant_changes_the_demo_inventory_end_to_end() {
     assert_eq!(questions.len(), 2, "{questions:?}");
     assert!(questions.iter().all(|(client, _, _)| client.as_deref() == Some("Claude Code")));
     let activity = bridge.activity();
-    assert_eq!(activity.len(), 2, "the delete never reached the bridge");
+    let inventory_calls: Vec<&str> = activity
+        .iter()
+        .filter(|event| event.tool != "assistant_activity")
+        .map(|event| event.tool.as_str())
+        .collect();
+    assert_eq!(
+        inventory_calls,
+        ["inventory_move", "inventory_trash"],
+        "the delete never reached the bridge"
+    );
     bridge.stop();
 }
 

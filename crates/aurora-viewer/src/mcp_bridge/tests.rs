@@ -505,7 +505,13 @@ fn an_assistant_reads_the_demo_inventory_end_to_end() {
     let item = &item["result"]["structuredContent"];
     assert_eq!(item["id"], json!(NO_COPY), "{item}");
     assert_eq!(item["asset_id_hidden"], true);
-    assert_eq!(bridge.activity().len(), 2);
+    let activity = bridge.activity();
+    let inventory_calls: Vec<&str> = activity
+        .iter()
+        .filter(|event| event.tool != "assistant_activity")
+        .map(|event| event.tool.as_str())
+        .collect();
+    assert_eq!(inventory_calls, ["viewer_status", "inventory_item"]);
     let file = bridge.discovery_path().expect("discovery").to_path_buf();
     bridge.stop();
     assert!(!file.exists());
