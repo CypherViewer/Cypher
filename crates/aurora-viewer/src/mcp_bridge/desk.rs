@@ -1230,9 +1230,8 @@ impl Desk {
         let control_level_changed = permissions.level(Class::Navigation) != self.permissions.level(Class::Navigation)
             || permissions.level(Class::Interact) != self.permissions.level(Class::Interact);
         self.permissions = permissions;
-        if self.automation_mode.enabled() && (control_level_changed || decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse)
-        {
-            self.automation_mode = Default::default();
+        if control_level_changed || decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse {
+            self.automation_mode.foreground_rendering = false;
             self.held_input_cancel("permissions_changed", Instant::now());
         }
     }
@@ -1406,7 +1405,7 @@ impl Desk {
         self.nav.automation_in_progress()
             || self.testing.automation_in_progress()
             || self.held_input.active(Instant::now())
-            || self.automation_mode.enabled()
+            || self.automation_mode.foreground_rendering
             || self.recordings.automation_in_progress()
             || self.build_batches.busy()
             || self.scenario.active()

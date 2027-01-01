@@ -8689,7 +8689,7 @@ impl App {
     fn session_locked(&mut self) -> Option<bool> {
         #[cfg(target_os = "linux")]
         {
-            let automation = crate::mcp_bridge::automation_mode().background_inputs;
+            let automation = crate::mcp_bridge::automation_mode().background_inputs && crate::mcp_bridge::held_input_active();
             if !self.settings.audio.mute_when_minimized && !automation {
                 return None;
             }

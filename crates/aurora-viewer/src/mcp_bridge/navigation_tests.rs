@@ -1256,7 +1256,7 @@ fn ordinary_pointer_and_lsl_left_button_capture_are_supported() {
 fn automation_mode_is_explicit_and_reset_by_login_or_cancel() {
     let mut desk = Desk::default();
     desk.set_login(1, Some("vs-first".into()));
-    assert!(!desk.automation_mode.enabled());
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
     desk.set_automation_mode(Some(true), Some(true));
     assert!(desk.automation_mode.background_inputs && desk.automation_mode.foreground_rendering);
     desk.set_automation_mode(None, Some(false));
@@ -1270,8 +1270,8 @@ fn automation_mode_is_explicit_and_reset_by_login_or_cancel() {
     assert!(!desk.held_input.active(now));
     desk.set_automation_mode(Some(true), Some(true));
     desk.cancel_activity();
-    assert!(!desk.automation_mode.enabled());
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
     desk.set_automation_mode(Some(true), Some(true));
     desk.set_login(2, Some("vs-next".into()));
-    assert!(!desk.automation_mode.enabled());
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
 }

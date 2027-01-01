@@ -5,11 +5,20 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Explicit temporary automation policy for this login. Defaults to ordinary foreground input and pacing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+/// Temporary automation policy for a login. Authorized simulated input works independently of window focus by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Mode {
     pub background_inputs: bool,
     pub foreground_rendering: bool,
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Self {
+            background_inputs: true,
+            foreground_rendering: false,
+        }
+    }
 }
 
 impl Mode {
