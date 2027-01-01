@@ -1156,7 +1156,6 @@ pub fn held_input_cancel(reason: &'static str) {
 
 /// Windows may emit a stale Focused(false) during a native pointer gesture.
 /// The current lease still requires the actual foreground window every frame.
-#[cfg(windows)]
 pub fn held_input_active() -> bool {
     with(|rt| rt.desk.held_input.active(Instant::now()))
 }
