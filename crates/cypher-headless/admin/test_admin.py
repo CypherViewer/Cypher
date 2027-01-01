@@ -1,6 +1,8 @@
 """Linux integration tests. Synthetic worker, fresh state, real systemd credentials."""
 
 import asyncio
+import os
+import subprocess
 import fcntl
 import json
 import secrets
@@ -11,6 +13,45 @@ from unittest.mock import patch
 
 import server
 from aiohttp.test_utils import TestClient, TestServer
+
+
+class PromotionScript(unittest.TestCase):
+    def test_transaction_restores_worker_when_full_start_fails(self):
+        helper = Path(__file__).resolve().parents[1] / "deploy/cypher-promote-viewer"
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            binary = home / ".local/bin"
+            binary.mkdir(parents=True)
+            path = home / "commands"
+            path.mkdir()
+            templates = home / ".local/share/cypher-admin"
+            templates.mkdir(parents=True)
+            for name in ("desktop.conf", "assistant.conf"):
+                (templates / name).write_text("[Service]\n")
+            for name in ("cypher-desktop", "cypher-start-desktop", "cypher-mcp", "cypher-host-mcp", "cypher-headless"):
+                script = binary / name
+                script.write_text("#!/bin/sh\nexit 0\n")
+                script.chmod(0o700)
+            (path / "sleep").write_text("#!/bin/sh\nexit 0\n")
+            (path / "systemctl").write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\n'
+                'if [ "$2" = start ] && [ "${FAIL_START:-0}" = 1 ]; then exit 1; fi\n'
+            )
+            for script in path.iterdir():
+                script.chmod(0o700)
+            env = dict(os.environ, HOME=folder, XDG_RUNTIME_DIR=folder,
+                       PATH=str(path) + ":" + os.environ["PATH"], FAIL_START="1")
+            result = subprocess.run(["sh", str(helper), "qa-account"], env=env, check=False)
+            drop = home / ".config/systemd/user/cypher@qa-account.service.d"
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((drop / "desktop.conf").exists())
+            self.assertFalse((drop / "assistant.conf").exists())
+            self.assertIn("--user restart cypher@qa-account.service", (home / "calls").read_text())
+            env["FAIL_START"] = "0"
+            result = subprocess.run(["sh", str(helper), "qa-account"], env=env, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue((drop / "desktop.conf").is_file())
+            self.assertTrue((drop / "assistant.conf").is_file())
 
 
 class Supervisor(unittest.IsolatedAsyncioTestCase):

@@ -39,8 +39,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Build matching hosted viewer and sidecar
         run: |
-          cargo build --release --locked -p aurora-viewer -p folderstorm-mcp --features cypher-host
-          cargo build --release --locked -p cypher-headless --features native-render
+          cargo build --release --locked -p aurora-viewer -p folderstorm-mcp -p cypher-headless --features aurora-viewer/cypher-host,cypher-headless/native-render
       - name: Prepare isolated hosted test package
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -72,7 +71,7 @@ jobs:
         run: |
           python3 -m venv .scratch/browser-venv
           .scratch/browser-venv/bin/pip install playwright
-          .scratch/browser-venv/bin/playwright install --with-deps chromium
+          .scratch/browser-venv/bin/playwright install --with-deps chromium || .scratch/browser-venv/bin/playwright install chromium
       - name: Hosted browser controls
         env:
           CYPHER_ACTIVITY_SMOKE_CAPTURE_DIR: ${{ github.workspace }}/.scratch/browser-captures

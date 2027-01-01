@@ -45,7 +45,8 @@ $("menuStyle").value =
 $("menuStyle").onchange = () =>
   localStorage.setItem("cypher-menu", $("menuStyle").value);
 let preferences = false,
-  viewportEnabled = false, pendingViewport = null;
+  viewportEnabled = false,
+  pendingViewport = null;
 function showPreferences(open, page) {
   if (
     !open &&
@@ -1237,15 +1238,14 @@ $("enableViewport").onclick = () => {
     render(latest);
     return;
   }
-  run(async () => {
-    pendingViewport = current.name;
-    try {
-      await command("enable_full_viewport");
-    } catch (error) {
-      pendingViewport = null;
-      throw error;
-    }
-  });
+  if (pendingViewport === current.name) return;
+  const name = current.name;
+  pendingViewport = name;
+  notice("Starting the full viewport. The account will reconnect automatically.");
+  command("enable_full_viewport").catch((error) => {
+    if (pendingViewport === name) pendingViewport = null;
+    notice(error.message);
+  }).finally(refresh);
 };
 $("disableViewport").onclick = () => {
   viewportEnabled = false;

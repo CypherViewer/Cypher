@@ -335,7 +335,7 @@ class Fleet:
         self.started = clock()
 
     async def migrate_accounts(self):
-        for name, p in self.profiles.items():
+        for name, p in list(self.profiles.items()):
             if p.get("account") and not p.get("username"):
                 try:
                     username = normalize((await credential(name))["username"])
@@ -526,7 +526,11 @@ class Fleet:
             self.save()
             self.status[name] = {"phase": "restarting"}
             try:
-                await execute(str(Path.home() / ".local/bin/cypher-promote-viewer"), name, timeout=180)
+                await execute(
+                    str(Path.home() / ".local/bin/cypher-promote-viewer"),
+                    name,
+                    timeout=420,
+                )
                 fresh = await self.inspect(name)
                 if not fresh.get("desktop"):
                     raise Refused("The full viewer did not start.")

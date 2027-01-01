@@ -25,6 +25,7 @@ rollback() {
     systemctl --user restart "$unit" || :
 }
 trap rollback EXIT
+trap 'exit 1' HUP INT TERM
 # Stop the old process completely before starting the full renderer.
 "$bin/cypher-headless" "$1" logout >/dev/null 2>&1 || :
 sleep 6
@@ -32,8 +33,9 @@ systemctl --user stop "$unit"
 install -m 600 "$source/desktop.conf" "$source/assistant.conf" "$drop/"
 systemctl --user daemon-reload
 systemctl --user start "$unit"
-for _ in $(seq 1 60); do
-    if "$bin/cypher-headless" "$1" status >/dev/null 2>&1; then
+deadline=$(($(date +%s) + 300))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    if timeout 5 "$bin/cypher-headless" "$1" status >/dev/null 2>&1; then
         trap - EXIT
         exit 0
     fi
