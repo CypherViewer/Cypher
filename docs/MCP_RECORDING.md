@@ -335,7 +335,7 @@ Portable archive pages can carry committed camera images and their resolved pose
 ### Independent synchronized camera track
 
 Optionally add `camera` to a recording configuration. It requires continuous
-Camera access set to Allow and current Read access. Set `hz` (1 or 2), `width`
+Camera access set to Allow and current Read access. Recording capability v10 accepts `hz` from 1 to 60 for a single view, `width`
 and `height` (128 to 512 pixels), and `fov_degrees` (5 to 120). The `view` is
 one of:
 
@@ -365,9 +365,8 @@ saved pose and produces a gap; no capture or access proceeds without current
 authorization. Each camera view keeps its own last valid pose. Both eye and focus remain within 64 m of the avatar. RLVa camera
 or location restrictions prevent capture and retrieval.
 
-Optionally include `secondary_view` with a separate camera mode. Set aggregate
-`hz` to 2 for two views, interleaved at 1 Hz each on the shared session clock.
-The existing secondary renderer supplies one independent color view at a time,
+Optionally include `secondary_view` with a separate camera mode and `secondary_hz` for its independent requested rate. In this form `hz` is the primary view's rate, each rate is 1–60 Hz and the sum must be at most 60 Hz. For example `hz:30, secondary_hz:15` requests a 30 FPS primary capture and a 15 FPS secondary capture. Legacy `secondary_view` with `hz:2` and omitted `secondary_hz` retains its interleaved 1 Hz per view behavior.
+The existing secondary renderer supplies one independent color view per actual viewer frame; 30+30 Hz therefore requires an actual 60 Hz viewer and sufficient GPU/encoder/storage capacity,
 without changing the primary camera or the native secondary-camera window. Its
 independent color target uses the native second-view rendering path and
 asynchronous GPU readback. Each
@@ -376,10 +375,7 @@ by that index. Cameras preserve each view's region anchor and target authorizati
 `near_clip_m` controls the actual independent reverse-Z projection (0.02–2 m, default 0.05 m; far clip is infinite). The native secondary renderer applies ordinary scene occlusion; no independent depth of field, HUD or UI is drawn. Optional `tracking_smoothing_ms` sets the exponential time constant for target views (50–5000 ms). Smoothing is reset across target loss, authorization changes or region changes. The returned pose contains the actual resolved camera position, focus, up, FOV and near clip. Avatar target identity is present only in permission-checked live-session metadata; portable camera pages omit it.
 
 JPEG quality is configurable with `jpeg_quality` from 40 to 90 (default 75). The
-viewer prioritizes that user window and other active capture work. At most one
-camera image is being rendered or encoded, with up to 120 scheduled images and
-bounded JPEG output. Busy, unavailable, restricted and timeout outcomes are
-reported. The track records scheduled and requested elapsed times, resolved pose,
+viewer prioritizes that user window and other active capture work. A bounded pipeline permits eight issued frames in flight per recording, up to sixteen outstanding native readbacks, and two dedicated encoding workers with eight total jobs. Recording duration (up to 30 minutes), the 128 MiB journal disk budget or configured rolling retention bound long captures; there is no 120-frame snapshot count limit. Committed image payloads remain cached within the journal's retained-byte bound plus the bounded writer queue, and are shared with video export rather than copied on the frame thread. Busy, unavailable, restricted and timeout outcomes are reported. The status includes attempted, missed, queued drops, images and achieved observed Hz per view; an overloaded renderer skips overdue slots and never synthesizes camera captures. Normal stop or duration completion drains already issued frames within five seconds, while permission revocation/cancel releases the pipeline immediately. The track records scheduled and requested elapsed times, resolved pose,
 readback and encoding completion times and target full-update serial. It does not
 claim exact simulator or GPU timestamps. `recording_camera_frames` lists committed
 metadata with a cursor; give `sequence` to retrieve the JPEG and requested diagnostic PNGs. HUD, UI and depth-of-field passes remain unavailable.
@@ -394,7 +390,7 @@ A diagnostic request pairs the raw native raster and ordinary color readbacks fr
 
 ### Timed baked camera video
 
-`recording_video_export` requires the current viewer session, finalized recording ID, `view_index`, `start_us`, `end_us` and `format` (`mp4` or `webm`). The worker selects original committed color JPEG frames over the requested retained interval (at most 60 seconds), checks matching dimensions, and maps them using their original requested elapsed timestamps. An absent frame or time beyond the expected image period is represented by explicit black rather than inventing a captured image. The response describes every source/gap segment, original and baked pixel dimensions, and the baked 1 ms timebase. Odd source dimensions gain one black edge pixel on the right or bottom to satisfy the chroma-subsampled encoder without resampling the original image. The video is base64 with SHA-256 and bounded to 4 MiB, with a compatible existing FFmpeg encoder selected from the configured Director path, PATH or installed pack. No arbitrary paths or commands are accepted, and the private temporary directory is cleaned after encoding. Camera and target access are rechecked before delivery. When no suitable encoder exists, the response explicitly reports unavailable. The archive remains the source for lossless diagnostics and original camera metadata.
+`recording_video_export` requires the current viewer session, finalized recording ID, `view_index`, `start_us`, `end_us` and `format` (`mp4` or `webm`). The worker selects original committed color JPEG frames over the requested retained interval (at most 60 seconds), checks matching dimensions, and maps them using their original requested elapsed timestamps. An absent frame or time beyond the expected image period is represented by explicit black rather than inventing a captured image. The response describes every source/gap segment, source frame count, original and baked pixel dimensions, and the baked 1 ms timebase. Consecutive original per-view slots preserve actual requested timestamps despite scheduling jitter, while an overdue or missing slot creates a black interval when there is no fresh captured image. A true 30 Hz capture yields approximately 30 distinct encoded source frames per second; the selected native source timestamps determine variable-rate output, without inventing simulator or camera observations. Odd source dimensions gain one black edge pixel on the right or bottom to satisfy the chroma-subsampled encoder without resampling the original image. The video is base64 with SHA-256 and bounded to 4 MiB, with a compatible existing FFmpeg encoder selected from the configured Director path, PATH or installed pack. No arbitrary paths or commands are accepted, and the private temporary directory is cleaned after encoding. Camera and target access are rechecked before delivery. When no suitable encoder exists, the response explicitly reports unavailable. The archive remains the source for lossless diagnostics and original camera metadata.
 
 
 ### Repeatable scenario trials
