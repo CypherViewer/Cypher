@@ -1227,8 +1227,11 @@ impl Desk {
         if permissions.level(Class::Interact) != self.permissions.level(Class::Interact) {
             self.touch_grants.clear();
         }
+        let control_level_changed = permissions.level(Class::Navigation) != self.permissions.level(Class::Navigation)
+            || permissions.level(Class::Interact) != self.permissions.level(Class::Interact);
         self.permissions = permissions;
-        if self.automation_mode.enabled() && decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse {
+        if self.automation_mode.enabled() && (control_level_changed || decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse)
+        {
             self.automation_mode = Default::default();
             self.held_input_cancel("permissions_changed", Instant::now());
         }
