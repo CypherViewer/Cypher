@@ -108,7 +108,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (RECORDING, 9),
+    (RECORDING, 10),
     (RECORDING_ARCHIVE, 1),
     (RECORDING_ARCHIVE_CAMERA, 1),
     (RECORDING_ARCHIVE_EVENTS, 1),
@@ -355,6 +355,22 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         return Err(ToolError::new(
             ErrorCode::Unsupported,
             "Update the viewer for recording camera tracks",
+        ));
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && arguments["config"]["camera"].is_object()
+        && (arguments["config"]["camera"].get("secondary_hz").is_some()
+            || arguments["config"]["camera"]["hz"].as_u64().is_some_and(|hz| {
+                hz > 2
+                    || arguments["config"]["duration_ms"]
+                        .as_u64()
+                        .is_some_and(|ms| ms.saturating_mul(hz).div_ceil(1000) > 120)
+            }))
+        && viewer.get(RECORDING).is_none_or(|version| *version < 10)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for high-rate or long camera recordings",
         ));
     }
     if spec.name == crate::protocol::recording::CREATE

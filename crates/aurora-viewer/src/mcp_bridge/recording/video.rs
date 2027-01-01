@@ -6,6 +6,7 @@ use base64::Engine as _;
 use folderstorm_mcp_bridge::recording::CameraFrame;
 use folderstorm_mcp_bridge::server::Pending;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::{
     fs, io,
     path::Path,
@@ -55,7 +56,7 @@ struct Segment {
     source_requested_us: Option<u64>,
 }
 
-fn plan(frames: &[CameraFrame], start: u64, end: u64, period: u64) -> Vec<Segment> {
+fn plan(frames: &[Arc<CameraFrame>], start: u64, end: u64, period: u64) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut cursor = start;
     let gap = |start, end| Segment {
@@ -64,20 +65,27 @@ fn plan(frames: &[CameraFrame], start: u64, end: u64, period: u64) -> Vec<Segmen
         source_sequence: None,
         source_requested_us: None,
     };
-    for frame in frames
+    let mut originals = frames
         .iter()
         .filter(|f| f.jpeg_base64.is_some() && f.requested_us >= start && f.requested_us < end)
-    {
+        .peekable();
+    while let Some(frame) = originals.next() {
         if frame.requested_us > cursor {
             segments.push(gap(cursor, frame.requested_us));
         }
-        if let Some(previous) = segments.last_mut()
-            && previous.source_sequence.is_some()
-            && previous.end_us > frame.requested_us
-        {
-            previous.end_us = frame.requested_us;
-        }
-        let next = frame.requested_us.saturating_add(period).min(end);
+        // Consecutive scheduled slots may carry timestamp jitter. Present the
+        // real preceding image until the following observed one arrives, without
+        // inserting a spurious black frame for fractional-period rounding.
+        let next = originals.peek().map_or_else(
+            || frame.requested_us.saturating_add(period).min(end),
+            |following| {
+                if following.scheduled_us.saturating_sub(frame.scheduled_us) <= period + 1 {
+                    following.requested_us.min(end)
+                } else {
+                    frame.requested_us.saturating_add(period).min(following.requested_us).min(end)
+                }
+            },
+        );
         segments.push(Segment {
             start_us: frame.requested_us,
             end_us: next,
@@ -166,14 +174,14 @@ fn encoder(format: Format, dir: &Path, deadline: Instant, candidates: Vec<PathBu
     Ok(None)
 }
 
-fn bake(frames: Vec<CameraFrame>, start: u64, end: u64, period: u64, format: Format) -> io::Result<Value> {
+fn bake(frames: Vec<Arc<CameraFrame>>, start: u64, end: u64, period: u64, format: Format) -> io::Result<Value> {
     let dir = tempfile::Builder::new()
         .prefix("cypher-camera-video-")
         .tempdir_in(crate::settings::config_dir())?;
     bake_in(frames, start, end, period, format, dir.path(), configured_candidates())
 }
 fn bake_in(
-    frames: Vec<CameraFrame>,
+    frames: Vec<Arc<CameraFrame>>,
     start: u64,
     end: u64,
     period: u64,
@@ -182,6 +190,7 @@ fn bake_in(
     candidates: Vec<PathBuf>,
 ) -> io::Result<Value> {
     let segments = plan(&frames, start, end, period);
+    let source_frames: std::collections::BTreeMap<_, _> = frames.iter().map(|frame| (frame.sequence, frame)).collect();
     if !segments.iter().any(|segment| segment.source_sequence.is_some()) {
         return Ok(json!({"available":false,"reason":"no_committed_color_frames"}));
     }
@@ -212,9 +221,8 @@ fn bake_in(
     for (i, segment) in segments.iter().enumerate() {
         let name = if let Some(sequence) = segment.source_sequence {
             let name = format!("frame_{i:03}.jpg");
-            let jpeg = frames
-                .iter()
-                .find(|frame| frame.sequence == sequence)
+            let jpeg = source_frames
+                .get(&sequence)
                 .and_then(|frame| frame.jpeg_base64.as_ref())
                 .ok_or_else(|| io::Error::other("missing source frame"))?;
             let bytes = base64::engine::general_purpose::STANDARD.decode(jpeg).map_err(io::Error::other)?;
@@ -296,7 +304,7 @@ fn bake_in(
     let bytes = fs::read(path)?;
     let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     Ok(
-        json!({"available":true,"mime_type":format.mime(),"sha256":digest,"bytes":bytes.len(),"video_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"start_us":start,"end_us":end,"baked_timebase_us":1000,"source_size":size,"baked_size":size.map(|edge|edge.next_multiple_of(2)),"gap_policy":"black_until_next_original_frame","segments":segments}),
+        json!({"available":true,"mime_type":format.mime(),"sha256":digest,"bytes":bytes.len(),"video_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"start_us":start,"end_us":end,"baked_timebase_us":1000,"source_size":size,"baked_size":size.map(|edge|edge.next_multiple_of(2)),"gap_policy":"black_until_next_original_frame","source_frames":segments.iter().filter(|segment|segment.source_sequence.is_some()).count(),"segments":segments}),
     )
 }
 
@@ -361,13 +369,12 @@ impl Recordings {
         super::camera_track::config_access(objects, world, camera, now)?;
         let mut frames = run
             .camera
-            .committed_frames(run.writer.status().camera_frames_written)
+            .committed_shared(run.writer.status().camera_frames_written)
             .filter(|frame| frame.view_index == args.view_index && (args.start_us..args.end_us).contains(&frame.requested_us))
             .cloned()
             .collect::<Vec<_>>();
         frames.sort_by_key(|frame| frame.requested_us);
-        // Each selected view in a dual camera track has half of the aggregate rate.
-        let period = 1_000_000 * camera.view_count() as u64 / u64::from(camera.hz);
+        let period = 1_000_000_u64.div_ceil(u64::from(camera.view_hz(args.view_index).unwrap_or(1).max(1)));
         let recording_id = args.recording_id.clone();
         let (send, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -391,18 +398,18 @@ impl Recordings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn frame(sequence: u64, requested_us: u64) -> CameraFrame {
+    fn frame(sequence: u64, requested_us: u64) -> Arc<CameraFrame> {
         frame_size(sequence, requested_us, [128, 128])
     }
 
-    fn frame_size(sequence: u64, requested_us: u64, size: [u32; 2]) -> CameraFrame {
+    fn frame_size(sequence: u64, requested_us: u64, size: [u32; 2]) -> Arc<CameraFrame> {
         let mut image = image::RgbImage::new(size[0], size[1]);
         for pixel in image.pixels_mut() {
-            *pixel = image::Rgb([sequence as u8 * 40, 60, 100]);
+            *pixel = image::Rgb([(sequence as u8).wrapping_mul(40), 60, 100]);
         }
         let mut bytes = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut bytes).encode_image(&image).unwrap();
-        CameraFrame {
+        Arc::new(CameraFrame {
             sequence,
             view_index: 1,
             scheduled_us: requested_us,
@@ -415,7 +422,7 @@ mod tests {
             jpeg_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
             diagnostic_images: vec![],
             dropped_reason: None,
-        }
+        })
     }
     #[test]
     fn video_timeline_tracks_original_elapsed_intervals_and_gaps() {
@@ -436,6 +443,93 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn video_plan_keeps_consecutive_thirty_hz_slots_without_false_gaps() {
+        let mut frames = Vec::new();
+        for slot in 0..60_u64 {
+            if slot == 20 {
+                continue;
+            }
+            let due = (slot * 1_000_000).div_ceil(30);
+            let mut frame = frame(slot + 1, due + (slot % 2) * 1000);
+            Arc::get_mut(&mut frame).unwrap().scheduled_us = due;
+            frames.push(frame);
+        }
+        let segments = plan(&frames, 0, 2_000_000, 33_334);
+        assert_eq!(segments.iter().filter(|row| row.source_sequence.is_some()).count(), 59);
+        let gaps: Vec<_> = segments.iter().filter(|row| row.source_sequence.is_none()).collect();
+        assert_eq!(gaps.len(), 1);
+        assert!(gaps[0].end_us - gaps[0].start_us > 30_000);
+    }
+
+    #[test]
+    fn existing_ffmpeg_preserves_sixty_distinct_thirty_hz_observations() {
+        let required = std::env::var_os("CYPHER_TEST_REQUIRE_FFMPEG").is_some();
+        let Some(program) = std::env::var_os("PATH").as_deref().and_then(crate::recorder::find_on_path) else {
+            assert!(!required, "Pinned FFmpeg fixture is missing");
+            return;
+        };
+        for format in [Format::Mp4, Format::Webm] {
+            let dir = tempfile::tempdir().unwrap();
+            let frames = (0..60_u64).map(|slot| frame(slot + 1, (slot * 1_000_000).div_ceil(30))).collect();
+            let result = bake_in(frames, 0, 2_000_000, 33_334, format, dir.path(), vec![program.clone()]).unwrap();
+            if result["reason"] == "compatible_ffmpeg_encoder_unavailable" {
+                assert!(!required, "Pinned codec unavailable");
+                continue;
+            }
+            assert_eq!(result["available"], true, "{result}");
+            assert_eq!(result["source_frames"], 60);
+            assert_eq!(result["segments"].as_array().unwrap().len(), 60);
+            let readback = dir.path().join("fps-timing.txt");
+            let mut probe = command(&program);
+            probe
+                .current_dir(dir.path())
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "info",
+                    "-i",
+                    &format!("video.{}", format.recorder().extension()),
+                    "-vf",
+                    "showinfo",
+                    "-an",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&readback).unwrap());
+            assert!(run(probe, Instant::now() + Duration::from_secs(10)).unwrap());
+            let log = fs::read_to_string(readback).unwrap();
+            let times = log
+                .lines()
+                .filter_map(|line| {
+                    line.split_once("pts_time:")
+                        .and_then(|(_, rest)| rest.split_whitespace().next())
+                        .and_then(|v| v.parse::<f64>().ok())
+                })
+                .collect::<Vec<_>>();
+            for slot in 0..60 {
+                let expected = slot as f64 / 30.0;
+                assert!(
+                    times.iter().any(|time| (*time - expected).abs() < 0.005),
+                    "{} missing original 30 Hz timestamp {expected}",
+                    format.mime()
+                );
+            }
+            assert!(
+                (60..=61).contains(&times.len()),
+                "unexpected extra or missing encoded frames: {times:?}"
+            );
+            println!(
+                "Verified actual {} 30 Hz video: 60 source observations, {} decoded frame timestamps, {} bytes",
+                format.mime(),
+                times.len(),
+                result["bytes"]
+            );
+        }
+    }
+
     #[test]
     fn existing_ffmpeg_encodes_both_timed_formats_when_available() {
         let required = std::env::var_os("CYPHER_TEST_REQUIRE_FFMPEG").is_some();

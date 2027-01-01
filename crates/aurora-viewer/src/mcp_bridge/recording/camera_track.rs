@@ -5,13 +5,35 @@ use folderstorm_mcp_bridge::recording::{
     CameraConfig, CameraDiagnostic, CameraFrame, CameraMode, CameraPass, CameraPose, CameraTargetLoss,
 };
 use glam::{Quat, Vec3};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 pub const TAG_BIT: u64 = 1 << 62;
 const DIAGNOSTIC_BIT: u64 = 1 << 61;
 static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
 const ENCODE_LIMIT: usize = 128 * 1024;
-const TIMEOUT_US: u64 = 5_000_000;
+pub(super) const TIMEOUT_US: u64 = 5_000_000;
+pub(super) const MAX_PENDING: usize = 8;
+static ENCODERS: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+static ENCODING_JOBS: AtomicU64 = AtomicU64::new(0);
+
+struct EncodeSlot;
+impl EncodeSlot {
+    fn acquire() -> Option<Self> {
+        ENCODING_JOBS
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_PENDING as u64).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+impl Drop for EncodeSlot {
+    fn drop(&mut self) {
+        ENCODING_JOBS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct Capture {
     pub tag: u64,
@@ -46,11 +68,12 @@ struct PendingFrame {
     rgba: Option<ImagePixels>,
     raw: Option<ImagePixels>,
     encoding: Option<mpsc::Receiver<EncodedImage>>,
+    finished: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Track {
-    next_us: u64,
+    next_slot: [u64; recording::MAX_CAMERA_VIEWS],
     attempted: u64,
     missed: u64,
     queue_drops: u64,
@@ -58,12 +81,17 @@ pub(super) struct Track {
     fixed_regions: [Option<u64>; recording::MAX_CAMERA_VIEWS],
     last_resolved: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
     smoothed: [Option<(u64, CameraPose)>; recording::MAX_CAMERA_VIEWS],
-    frames: Vec<CameraFrame>,
-    frame_ordinals: Vec<u64>,
+    frames: VecDeque<Arc<CameraFrame>>,
+    frame_ordinals: VecDeque<u64>,
     accepted_frames: u64,
     accepted_images: u64,
     accepted_per_view: [u64; recording::MAX_CAMERA_VIEWS],
-    pending: Option<PendingFrame>,
+    attempted_per_view: [u64; recording::MAX_CAMERA_VIEWS],
+    missed_per_view: [u64; recording::MAX_CAMERA_VIEWS],
+    images_per_view: [u64; recording::MAX_CAMERA_VIEWS],
+    first_image_us: [Option<u64>; recording::MAX_CAMERA_VIEWS],
+    last_image_us: [Option<u64>; recording::MAX_CAMERA_VIEWS],
+    pending: VecDeque<PendingFrame>,
 }
 
 fn allowed(world: &World) -> bool {
@@ -378,41 +406,86 @@ impl Track {
                 .and_then(|index| self.accepted_per_view.get_mut(index as usize))
             {
                 *count = count.saturating_add(1);
+                if frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty() {
+                    let slot = usize::from(frame.view_index - 1);
+                    self.images_per_view[slot] = self.images_per_view[slot].saturating_add(1);
+                    self.first_image_us[slot].get_or_insert(frame.requested_us);
+                    self.last_image_us[slot] = Some(frame.requested_us);
+                }
             }
-            self.frame_ordinals.push(self.accepted_frames);
-            self.frames.push(frame);
+            self.frame_ordinals.push_back(self.accepted_frames);
+            self.frames.push_back(Arc::new(frame));
         } else {
             self.queue_drops = self.queue_drops.saturating_add(1);
         }
     }
 
-    pub(super) fn cancel(&mut self, writer: &Writer, reason: &str) {
-        if let Some(mut pending) = self.pending.take() {
-            pending.frame.dropped_reason = Some(reason.into());
-            self.commit(pending.frame, writer);
+    fn finish_pending(pending: &mut PendingFrame, reason: &str) {
+        pending.frame.dropped_reason = Some(reason.into());
+        pending.frame.jpeg_base64 = None;
+        pending.frame.diagnostic_images.clear();
+        pending.rgba = None;
+        pending.raw = None;
+        pending.encoding = None;
+        pending.finished = true;
+    }
+
+    fn flush(&mut self, writer: &Writer) {
+        // Preserve issue order even when a later readback or encoder completes first.
+        while self.pending.front().is_some_and(|pending| pending.finished) {
+            if let Some(pending) = self.pending.pop_front() {
+                self.commit(pending.frame, writer);
+            }
         }
     }
 
-    fn is_due(&self, elapsed: u64) -> bool {
-        elapsed >= self.next_us && self.attempted < recording::MAX_CAMERA_FRAMES
+    pub(super) fn draining(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(super) fn cancel(&mut self, writer: &Writer, reason: &str) {
+        for pending in &mut self.pending {
+            if !pending.finished || reason.contains("permission") {
+                Self::finish_pending(pending, reason);
+            }
+        }
+        self.flush(writer);
+    }
+
+    // Select the earliest overdue view; that view catches up to its last due slot.
+    // Integer rational slots avoid accumulating 30/60 Hz period rounding errors.
+    fn due(&self, config: &CameraConfig, elapsed: u64) -> Option<(u8, u64, u64)> {
+        (1..=config.view_count() as u8)
+            .filter_map(|view| {
+                let hz = u64::from(config.view_hz(view)?.max(1));
+                let phase = config.view_phase_us(view);
+                let next = self.next_slot[usize::from(view - 1)];
+                let planned = phase + (next * 1_000_000).div_ceil(hz);
+                if elapsed < planned {
+                    return None;
+                }
+                let latest = (elapsed - phase) * hz / 1_000_000;
+                Some((view, planned, latest))
+            })
+            .min_by_key(|(_, planned, _)| *planned)
     }
 
     fn begin(&mut self, config: &CameraConfig, writer: &Writer, elapsed: u64, pose: Result<ResolvedPose, &'static str>) -> Option<Capture> {
-        if elapsed < self.next_us || self.attempted >= recording::MAX_CAMERA_FRAMES {
-            return None;
-        }
-        let interval = 1_000_000 / u64::from(config.hz);
-        let missed = (elapsed - self.next_us) / interval;
+        let (view_index, _, latest) = self.due(config, elapsed)?;
+        let slot = usize::from(view_index - 1);
+        let hz = u64::from(config.view_hz(view_index)?.max(1));
+        let missed = latest.saturating_sub(self.next_slot[slot]);
+        self.next_slot[slot] = latest.saturating_add(1);
         self.missed = self.missed.saturating_add(missed);
-        let scheduled = self.next_us.saturating_add(missed * interval);
-        self.next_us = scheduled.saturating_add(interval);
+        self.missed_per_view[slot] = self.missed_per_view[slot].saturating_add(missed);
+        let scheduled = config.view_phase_us(view_index) + (latest * 1_000_000).div_ceil(hz);
         self.attempted += 1;
-        if self.pending.is_some() {
+        self.attempted_per_view[slot] += 1;
+        if self.pending.len() >= MAX_PENDING || writer.status().queue_depth >= recording_store::QUEUE_CAPACITY {
             self.busy_drops = self.busy_drops.saturating_add(1);
             return None;
         }
-        let view_index = config.scheduled_view(scheduled);
-        let mut frame = CameraFrame {
+        let frame = CameraFrame {
             sequence: self.attempted,
             view_index,
             scheduled_us: scheduled,
@@ -426,27 +499,30 @@ impl Track {
             diagnostic_images: Vec::new(),
             dropped_reason: None,
         };
+        let mut pending = PendingFrame {
+            tag: 0,
+            frame,
+            jpeg_quality: config.jpeg_quality,
+            passes: config.passes.clone(),
+            object_ids: config.object_ids.clone(),
+            records: Vec::new(),
+            aspect: config.width as f32 / config.height as f32,
+            rgba: None,
+            raw: None,
+            encoding: None,
+            finished: false,
+        };
         match pose {
             Ok(resolved) => {
                 let pose = resolved.pose;
                 if config.view_at(view_index).is_some_and(CameraMode::region_local) {
-                    self.fixed_regions[usize::from(view_index - 1)] = Some(pose.region_handle);
+                    self.fixed_regions[slot] = Some(pose.region_handle);
                 }
                 let tag = TAG_BIT | (NEXT_TAG.fetch_add(1, Ordering::Relaxed) & (DIAGNOSTIC_BIT - 1));
-                frame.pose = Some(pose.clone());
-                frame.held_from_us = resolved.held_from_us;
-                self.pending = Some(PendingFrame {
-                    tag,
-                    frame,
-                    jpeg_quality: config.jpeg_quality,
-                    passes: config.passes.clone(),
-                    object_ids: config.object_ids.clone(),
-                    records: Vec::new(),
-                    aspect: config.width as f32 / config.height as f32,
-                    rgba: None,
-                    raw: None,
-                    encoding: None,
-                });
+                pending.tag = tag;
+                pending.frame.pose = Some(pose.clone());
+                pending.frame.held_from_us = resolved.held_from_us;
+                self.pending.push_back(pending);
                 Some(Capture {
                     tag,
                     pose,
@@ -455,8 +531,9 @@ impl Track {
                 })
             }
             Err(reason) => {
-                frame.dropped_reason = Some(reason.into());
-                self.commit(frame, writer);
+                Self::finish_pending(&mut pending, reason);
+                self.pending.push_back(pending);
+                self.flush(writer);
                 None
             }
         }
@@ -466,14 +543,15 @@ impl Track {
         let diagnostic = tag & DIAGNOSTIC_BIT != 0;
         let Some(pending) = self
             .pending
-            .as_mut()
-            .filter(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT) && pending.encoding.is_none())
+            .iter_mut()
+            .find(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT) && !pending.finished && pending.encoding.is_none())
         else {
             return;
         };
         pending.frame.readback_us = Some(elapsed);
         let Some(pixels) = pixels else {
-            self.cancel(writer, "render_unavailable");
+            Self::finish_pending(pending, "render_unavailable");
+            self.flush(writer);
             return;
         };
         if diagnostic {
@@ -492,12 +570,30 @@ impl Track {
         let records = std::mem::take(&mut pending.records);
         let raw = pending.raw.take();
         let Some(pose) = pending.frame.pose.clone() else {
-            self.cancel(writer, "invalid_diagnostic_pose");
+            Self::finish_pending(pending, "invalid_diagnostic_pose");
+            self.flush(writer);
             return;
         };
         let aspect = pending.aspect;
+        let Some(slot) = EncodeSlot::acquire() else {
+            Self::finish_pending(pending, "encoder_busy");
+            self.flush(writer);
+            return;
+        };
+        let Some(pool) = ENCODERS.get_or_init(|| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .thread_name(|index| format!("cypher-camera-encode-{index}"))
+                .build()
+                .ok()
+        }) else {
+            Self::finish_pending(pending, "encoder_start_failed");
+            self.flush(writer);
+            return;
+        };
         let (send, receive) = mpsc::sync_channel(1);
-        let worker = std::thread::Builder::new().name("cypher-camera-encode".into()).spawn(move || {
+        pool.spawn(move || {
+            let _slot = slot;
             let result = (|| {
                 if width == 0 || height == 0 || width > recording::MAX_CAMERA_EDGE || height > recording::MAX_CAMERA_EDGE {
                     return Err("image_size_outside_budget");
@@ -535,62 +631,53 @@ impl Track {
             })();
             let _ = send.send(result);
         });
-        if worker.is_ok() {
-            pending.encoding = Some(receive);
-        } else {
-            self.cancel(writer, "encoder_start_failed");
-        }
+        pending.encoding = Some(receive);
     }
 
-    fn poll(&mut self, writer: &Writer, elapsed: u64, permit: bool) {
-        let Some(pending) = self.pending.as_mut() else {
-            return;
-        };
-        if !permit {
-            self.cancel(writer, "camera_permission_revoked");
-            return;
-        }
-        if elapsed.saturating_sub(pending.frame.requested_us) > TIMEOUT_US {
-            self.cancel(writer, "camera_timeout");
-            return;
-        }
-        let Some(receive) = &pending.encoding else {
-            return;
-        };
-        let answer = match receive.try_recv() {
-            Ok(answer) => answer,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("encoder_stopped"),
-        };
-        let Some(mut pending) = self.pending.take() else {
-            return;
-        };
-        pending.frame.completed_us = Some(elapsed);
-        match answer {
-            Ok((size, jpeg, diagnostics)) => {
-                pending.frame.size = Some(size);
-                pending.frame.jpeg_base64 = jpeg;
-                pending.frame.diagnostic_images = diagnostics;
+    fn poll(&mut self, writer: &Writer, elapsed: u64, permit: [bool; recording::MAX_CAMERA_VIEWS]) {
+        for pending in &mut self.pending {
+            if !permit[usize::from(pending.frame.view_index - 1)] {
+                Self::finish_pending(pending, "camera_permission_revoked");
+                continue;
             }
-            Err(reason) => pending.frame.dropped_reason = Some(reason.into()),
+            if pending.finished {
+                continue;
+            }
+            if elapsed.saturating_sub(pending.frame.requested_us) > TIMEOUT_US {
+                Self::finish_pending(pending, "camera_timeout");
+                continue;
+            }
+            let Some(receive) = &pending.encoding else { continue };
+            let answer = match receive.try_recv() {
+                Ok(answer) => answer,
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Disconnected) => Err("encoder_stopped"),
+            };
+            pending.frame.completed_us = Some(elapsed);
+            match answer {
+                Ok((size, jpeg, diagnostics)) => {
+                    pending.frame.size = Some(size);
+                    pending.frame.jpeg_base64 = jpeg;
+                    pending.frame.diagnostic_images = diagnostics;
+                    pending.finished = true;
+                    pending.encoding = None;
+                }
+                Err(reason) => Self::finish_pending(pending, reason),
+            }
         }
-        self.commit(pending.frame, writer);
+        self.flush(writer);
     }
 
     pub(super) fn prune_before(&mut self, cutoff: u64) {
-        // Completion of an older pending frame can follow a newer busy-gap
-        // record. Keep the original enqueue ordinal for commit accounting.
-        let frames = &self.frames;
-        let mut index = 0;
-        self.frame_ordinals.retain(|_| {
-            let keep = frames[index].requested_us >= cutoff;
-            index += 1;
-            keep
-        });
-        self.frames.retain(|frame| frame.requested_us >= cutoff);
+        // Issued sequence and requested time commit in order. Evict only the
+        // expired prefix rather than scanning a high-rate retained history.
+        while self.frames.front().is_some_and(|frame| frame.requested_us < cutoff) {
+            self.frames.pop_front();
+            self.frame_ordinals.pop_front();
+        }
     }
 
-    pub(super) fn committed_frames(&self, committed: u64) -> impl Iterator<Item = &CameraFrame> {
+    pub(super) fn committed_shared(&self, committed: u64) -> impl Iterator<Item = &Arc<CameraFrame>> {
         self.frames
             .iter()
             .zip(&self.frame_ordinals)
@@ -598,11 +685,20 @@ impl Track {
             .map(|(frame, _)| frame)
     }
 
+    pub(super) fn committed_frames(&self, committed: u64) -> impl Iterator<Item = &CameraFrame> {
+        self.committed_shared(committed).map(Arc::as_ref)
+    }
+
     pub(super) fn nearest_image(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<&CameraFrame> {
-        self.committed_frames(committed)
-            .filter(|frame| frame.view_index == view_index && frame.jpeg_base64.is_some())
+        let first = self.frames.partition_point(|frame| frame.requested_us < time.saturating_sub(gap));
+        self.frames
+            .iter()
+            .zip(&self.frame_ordinals)
+            .skip(first)
+            .take_while(|(frame, _)| frame.requested_us <= time.saturating_add(gap))
+            .filter(|(frame, ordinal)| **ordinal <= committed && frame.view_index == view_index && frame.jpeg_base64.is_some())
+            .map(|(frame, _)| frame.as_ref())
             .min_by_key(|frame| frame.requested_us.abs_diff(time))
-            .filter(|frame| frame.requested_us.abs_diff(time) <= gap)
     }
     pub(super) fn nearest_ref(&self, time: u64, gap: u64, committed: u64, view_index: u8) -> Option<Value> {
         let frame = self.nearest_image(time, gap, committed, view_index)?;
@@ -653,8 +749,14 @@ impl Track {
     }
 
     pub(super) fn status(&self) -> Value {
+        let achieved_hz = std::array::from_fn::<_, { recording::MAX_CAMERA_VIEWS }, _>(|slot| {
+            self.first_image_us[slot].zip(self.last_image_us[slot]).and_then(|(first, last)| {
+                let span = last.saturating_sub(first);
+                (span > 0).then(|| self.images_per_view[slot].saturating_sub(1) as f64 * 1_000_000.0 / span as f64)
+            })
+        });
         json!({"attempted":self.attempted,"missed":self.missed,"queue_drops":self.queue_drops,"busy_drops":self.busy_drops,"frames":self.accepted_frames,"retained_frames":self.frames.len(),
-            "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty()).count(),"frames_per_view":self.accepted_per_view,"pending":self.pending.is_some()})
+            "images":self.accepted_images,"retained_images":self.frames.iter().filter(|frame|frame.jpeg_base64.is_some() || !frame.diagnostic_images.is_empty()).count(),"frames_per_view":self.accepted_per_view,"images_per_view":self.images_per_view,"attempted_per_view":self.attempted_per_view,"missed_per_view":self.missed_per_view,"achieved_hz":achieved_hz,"pending":!self.pending.is_empty(),"pending_frames":self.pending.len()})
     }
 }
 
@@ -662,7 +764,7 @@ impl Recordings {
     pub(crate) fn camera_enabled(&self) -> bool {
         self.runs
             .values()
-            .any(|run| run.timeline.phase == Phase::Running && run.timeline.config.camera.is_some())
+            .any(|run| run.timeline.phase == Phase::Running && run.timeline.config.camera.is_some() || run.camera.draining())
     }
 
     pub(crate) fn camera_due(
@@ -677,23 +779,25 @@ impl Recordings {
         let elapsed = clock.elapsed(now);
         for run in self.runs.values_mut() {
             if let Some(config) = &run.timeline.config.camera
-                && let Some(pending) = &run.camera.pending
+                && !run.camera.pending.is_empty()
             {
                 let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
-                let access = permit
-                    && config
-                        .view_at(pending.frame.view_index)
-                        .is_some_and(|view| target_access(objects, world, view, now).is_ok())
-                    && selected_access(objects, world, config, now).is_ok();
-                if !access {
-                    let slot = usize::from(pending.frame.view_index - 1);
-                    run.camera.last_resolved[slot] = None;
-                    run.camera.smoothed[slot] = None;
+                let selected_allowed = permit && selected_access(objects, world, config, now).is_ok();
+                let access = std::array::from_fn(|slot| {
+                    selected_allowed
+                        && config
+                            .view_at(slot as u8 + 1)
+                            .is_some_and(|view| target_access(objects, world, view, now).is_ok())
+                });
+                for (slot, allowed) in access.iter().enumerate() {
+                    if !allowed {
+                        run.camera.last_resolved[slot] = None;
+                        run.camera.smoothed[slot] = None;
+                    }
                 }
                 run.camera.poll(&run.writer, age, access);
             }
         }
-        let mut busy = self.runs.values().any(|run| run.camera.pending.is_some());
         let mut capture = None;
         for run in self.runs.values_mut().filter(|run| run.timeline.phase == Phase::Running) {
             let Some(config) = &run.timeline.config.camera else {
@@ -705,24 +809,22 @@ impl Recordings {
                 continue;
             }
             let age = elapsed.saturating_sub(run.timeline.started_us.unwrap_or(elapsed));
-            if !run.camera.is_due(age) {
+            let Some((view_index, _, _)) = run.camera.due(config, age) else {
                 continue;
-            }
-            let view_index = config.scheduled_view(age);
+            };
             let Some(view) = config.view_at(view_index) else {
                 continue;
             };
             let fixed_region = run.camera.fixed_regions[usize::from(view_index - 1)];
             let pose = if view.region_local() && fixed_region.is_some() && fixed_region != world.main_region {
                 Err("fixed_region_changed")
-            } else if !renderer_available || busy {
+            } else if !renderer_available || capture.is_some() || run.camera.pending.len() >= MAX_PENDING {
                 Err("renderer_or_encoder_busy")
             } else {
                 let authorized = target_access(objects, world, view, now).is_ok() && selected_access(objects, world, config, now).is_ok();
                 run.camera.pose_at(world, config, age, view_index, authorized)
             };
             if let Some(job) = run.camera.begin(config, &run.writer, age, pose) {
-                busy = true;
                 capture = Some(job);
             }
         }
@@ -732,7 +834,7 @@ impl Recordings {
     pub(crate) fn camera_object_ids(&self, tag: u64) -> Vec<Uuid> {
         self.runs
             .values()
-            .filter_map(|run| run.camera.pending.as_ref())
+            .flat_map(|run| run.camera.pending.iter())
             .find(|pending| pending.tag == tag)
             .map(|pending| {
                 pending
@@ -748,7 +850,7 @@ impl Recordings {
         if let Some(pending) = self
             .runs
             .values_mut()
-            .filter_map(|run| run.camera.pending.as_mut())
+            .flat_map(|run| run.camera.pending.iter_mut())
             .find(|pending| pending.tag == tag)
         {
             pending.records = records;
@@ -760,12 +862,11 @@ impl Recordings {
             return;
         };
         let elapsed = clock.elapsed(Instant::now());
-        if let Some(run) = self.runs.values_mut().find(|run| {
-            run.camera
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT))
-        }) {
+        if let Some(run) = self
+            .runs
+            .values_mut()
+            .find(|run| run.camera.pending.iter().any(|pending| pending.tag == (tag & !DIAGNOSTIC_BIT)))
+        {
             run.camera.drawn(
                 tag,
                 pixels,
@@ -890,6 +991,7 @@ mod tests {
                 horizon_lock: true,
             },
             secondary_view: None,
+            secondary_hz: None,
             passes: recording::default_camera_passes(),
             object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
@@ -1038,6 +1140,7 @@ mod tests {
                 ],
             },
             secondary_view: None,
+            secondary_hz: None,
             passes: recording::default_camera_passes(),
             object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
@@ -1086,6 +1189,100 @@ mod tests {
     }
 
     #[test]
+    fn pipelined_independent_views_keep_original_clock_over_120_frames() {
+        let root = tempfile::tempdir().expect("isolated journal");
+        let view = json!({"mode":"fixed","position":[4,8,20],"focus":[8,8,20]});
+        let camera: CameraConfig = serde_json::from_value(
+            json!({"view":view,"secondary_view":view,"hz":30,"secondary_hz":15,"width":128,"height":128,"fov_degrees":45}),
+        )
+        .unwrap();
+        let config = serde_json::from_value(json!({"duration_ms":6000,"tracks":[{"track_id":"root","object_id":"00000000-0000-0000-0000-000000000001","fields":["transform.position"],"cadence":{"mode":"hz","hz":5}}],"camera":camera})).unwrap();
+        let mut writer = Writer::open(
+            root.path().into(),
+            Manifest {
+                schema_version: recording::VERSION,
+                recording_id: "rec-ab12".into(),
+                viewer_session: "vs-test".into(),
+                created_at_unix_ms: 1,
+                clock_anchor_unix_ms: 1,
+                config,
+            },
+        )
+        .unwrap();
+        let pose = CameraPose {
+            region_handle: 1,
+            position: [4.0, 8.0, 20.0],
+            focus: [8.0, 8.0, 20.0],
+            up: [0.0, 0.0, 1.0],
+            fov_degrees: 45.0,
+            target_object_id: None,
+            target_avatar_id: None,
+            target_full_update_serial: None,
+            near_clip_m: 0.05,
+        };
+        let mut track = Track::default();
+        let mut completions = VecDeque::new();
+        // 60 actual render ticks/s, two independent rates with staggered slots.
+        // A readback/encoder returns four viewer frames later, out of order.
+        for tick in 0..360_u64 {
+            let elapsed = (tick * 1_000_000).div_ceil(60);
+            while completions.front().is_some_and(|(ready, _, _)| *ready <= tick) {
+                let (_, sequence, sender): (u64, u64, mpsc::SyncSender<EncodedImage>) = completions.pop_front().unwrap();
+                sender.send(Ok(([128, 128], Some(format!("fixture-{sequence}")), vec![]))).unwrap();
+            }
+            track.poll(&writer, elapsed, [true; 2]);
+            if let Some(job) = track.begin(&camera, &writer, elapsed, Ok(pose.clone().into())) {
+                let pending = track.pending.iter_mut().find(|p| p.tag == job.tag).unwrap();
+                let (sender, receiver) = mpsc::sync_channel(1);
+                pending.frame.readback_us = Some(elapsed + 1);
+                pending.encoding = Some(receiver);
+                let ready = tick + if pending.frame.sequence % 2 == 0 { 2 } else { 4 };
+                let at = completions
+                    .iter()
+                    .position(|(next, _, _)| *next > ready)
+                    .unwrap_or(completions.len());
+                completions.insert(at, (ready, pending.frame.sequence, sender));
+            }
+            if tick % 16 == 0 {
+                let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                while writer.status().queue_depth > 16 && Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+        for (_, sequence, sender) in completions {
+            sender.send(Ok(([128, 128], Some(format!("fixture-{sequence}")), vec![]))).unwrap();
+        }
+        track.poll(&writer, 6_100_000, [true; 2]);
+        assert!(!track.draining());
+        assert_eq!(track.attempted_per_view, [180, 90]);
+        assert_eq!(track.missed_per_view, [0, 0]);
+        assert_eq!(track.images_per_view, [180, 90]);
+        assert_eq!(track.busy_drops, 0);
+        assert_eq!(track.queue_drops, 0);
+        assert!(
+            track
+                .frames
+                .iter()
+                .zip(track.frames.iter().skip(1))
+                .all(|(first, second)| first.sequence < second.sequence)
+        );
+        let status = track.status();
+        assert!((status["achieved_hz"][0].as_f64().unwrap() - 30.0).abs() < 0.02);
+        assert!((status["achieved_hz"][1].as_f64().unwrap() - 15.0).abs() < 0.02);
+        writer.finish(Terminal {
+            end_us: 6_000_000,
+            reason: "duration_complete".into(),
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while !writer.status().finalized && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(writer.status().finalized);
+        assert_eq!(writer.status().camera_frames_written, 270);
+    }
+
+    #[test]
     fn stalled_camera_encoder_drops_due_work_and_cancels_without_waiting() {
         let root = tempfile::tempdir().expect("isolated journal");
         let camera = CameraConfig {
@@ -1094,6 +1291,7 @@ mod tests {
                 focus: [8.0, 8.0, 20.0],
             },
             secondary_view: None,
+            secondary_hz: None,
             passes: recording::default_camera_passes(),
             object_ids: Vec::new(),
             target_loss: CameraTargetLoss::Gap,
@@ -1106,7 +1304,7 @@ mod tests {
             tracking_smoothing_ms: None,
         };
         let config = serde_json::from_value(json!({
-            "duration_ms":3000,
+            "duration_ms":6000,
             "tracks":[{
                 "track_id":"root",
                 "object_id":"00000000-0000-0000-0000-000000000001",
@@ -1143,28 +1341,39 @@ mod tests {
         let initial = track.begin(&camera, &writer, 0, Ok(pose.clone().into())).expect("first frame");
         // An encoder that has received readback but cannot yet return a JPEG.
         let (sender, receiver) = mpsc::sync_channel(1);
-        let pending = track.pending.as_mut().expect("pending frame");
+        let pending = track.pending.front_mut().expect("pending frame");
         pending.frame.readback_us = Some(100_000);
         pending.encoding = Some(receiver);
-        track.poll(&writer, 400_000, true);
-        assert!(track.pending.is_some());
-        assert!(track.begin(&camera, &writer, 500_000, Ok(pose.clone().into())).is_none());
+        track.poll(&writer, 400_000, [true; 2]);
+        assert!(!track.pending.is_empty());
+        for slot in 1..MAX_PENDING {
+            assert!(
+                track
+                    .begin(&camera, &writer, slot as u64 * 500_000, Ok(pose.clone().into()))
+                    .is_some()
+            );
+        }
+        assert!(
+            track
+                .begin(&camera, &writer, MAX_PENDING as u64 * 500_000, Ok(pose.clone().into()))
+                .is_none()
+        );
         assert_eq!(track.busy_drops, 1);
-        assert_eq!(track.pending.as_ref().expect("original pending").tag, initial.tag);
+        assert_eq!(track.pending.front().expect("original pending").tag, initial.tag);
 
-        track.poll(&writer, 600_000, false);
-        assert!(track.pending.is_none());
+        track.poll(&writer, 4_100_000, [false; 2]);
+        assert!(track.pending.is_empty());
         assert_eq!(track.frames[0].dropped_reason.as_deref(), Some("camera_permission_revoked"));
         assert!(sender.send(Err("late result")).is_err());
         let replacement = track
-            .begin(&camera, &writer, 1_000_000, Ok(pose.into()))
+            .begin(&camera, &writer, 4_500_000, Ok(pose.into()))
             .expect("admission after cancel");
         assert_ne!(initial.tag, replacement.tag);
         track.cancel(&writer, "user_cancelled");
-        assert_eq!(track.frames.len(), 2);
-        assert_eq!(track.frames[1].dropped_reason.as_deref(), Some("user_cancelled"));
+        assert_eq!(track.frames.len(), MAX_PENDING + 1);
+        assert_eq!(track.frames[MAX_PENDING].dropped_reason.as_deref(), Some("user_cancelled"));
         writer.finish(Terminal {
-            end_us: 1_100_000,
+            end_us: 4_600_000,
             reason: "user_cancelled".into(),
         });
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
@@ -1172,6 +1381,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(writer.status().finalized);
-        assert_eq!(writer.status().camera_frames_written, 2);
+        assert_eq!(writer.status().camera_frames_written, MAX_PENDING as u64 + 1);
     }
 }

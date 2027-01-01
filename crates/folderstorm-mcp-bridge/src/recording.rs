@@ -276,7 +276,8 @@ fn valid_token(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-pub const MAX_CAMERA_FRAMES: u64 = 120;
+pub const MAX_CAMERA_HZ: u8 = 60;
+pub const MAX_CAMERA_AGGREGATE_HZ: u8 = 60;
 pub const MAX_CAMERA_EDGE: u32 = 512;
 pub const MAX_CAMERA_KEYFRAMES: usize = 32;
 pub const MAX_CAMERA_VIEWS: usize = 2;
@@ -413,6 +414,9 @@ pub struct CameraConfig {
     #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: u8,
     pub hz: u8,
+    /// Explicit independent secondary rate. Omitted dual-view configuration retains legacy aggregate 2 Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_hz: Option<u8>,
     pub width: u32,
     pub height: u32,
     pub fov_degrees: f32,
@@ -510,9 +514,23 @@ impl CameraConfig {
             _ => None,
         }
     }
-    pub fn scheduled_view(&self, elapsed_us: u64) -> u8 {
-        let interval = 1_000_000 / u64::from(self.hz.max(1));
-        (elapsed_us / interval % self.view_count() as u64) as u8 + 1
+    /// Rate of each independent view. Legacy dual-view `hz:2` means 1+1 Hz.
+    pub fn view_hz(&self, index: u8) -> Option<u8> {
+        match (index, self.secondary_view.is_some(), self.secondary_hz) {
+            (1, true, None) => Some(self.hz / 2),
+            (1, _, _) => Some(self.hz),
+            (2, true, Some(hz)) => Some(hz),
+            (2, true, None) => Some(self.hz / 2),
+            _ => None,
+        }
+    }
+    /// Stagger the second view to avoid coinciding deadlines at equal rates.
+    pub fn view_phase_us(&self, index: u8) -> u64 {
+        if index == 2 {
+            500_000 / u64::from(self.view_hz(2).unwrap_or(1).max(self.view_hz(1).unwrap_or(1)).max(1))
+        } else {
+            0
+        }
     }
     pub fn validate(&self, duration_ms: u64, tracks: &[TrackConfig]) -> bool {
         self.view.validate(duration_ms, tracks)
@@ -531,10 +549,16 @@ impl CameraConfig {
             } else {
                 self.object_ids.is_empty()
             })
-            && self
-                .secondary_view
-                .as_ref()
-                .is_none_or(|view| self.hz == 2 && view.validate(duration_ms, tracks))
+            && match (&self.secondary_view, self.secondary_hz) {
+                (None, None) => true,
+                (Some(view), None) => self.hz == 2 && view.validate(duration_ms, tracks),
+                (Some(view), Some(hz)) => {
+                    (1..=MAX_CAMERA_HZ).contains(&hz)
+                        && self.hz.saturating_add(hz) <= MAX_CAMERA_AGGREGATE_HZ
+                        && view.validate(duration_ms, tracks)
+                }
+                (None, Some(_)) => false,
+            }
             && match self.target_loss {
                 CameraTargetLoss::Gap => true,
                 CameraTargetLoss::HoldLastPose { max_age_ms } => {
@@ -543,7 +567,7 @@ impl CameraConfig {
                 }
             }
             && (40..=90).contains(&self.jpeg_quality)
-            && (1..=2).contains(&self.hz)
+            && (1..=MAX_CAMERA_HZ).contains(&self.hz)
             && (128..=MAX_CAMERA_EDGE).contains(&self.width)
             && (128..=MAX_CAMERA_EDGE).contains(&self.height)
             && (5.0..=120.0).contains(&self.fov_degrees)
@@ -551,7 +575,6 @@ impl CameraConfig {
             && self.tracking_smoothing_ms.is_none_or(|ms| {
                 (50..=5000).contains(&ms) && (self.view.has_target() || self.secondary_view.as_ref().is_some_and(CameraMode::has_target))
             })
-            && duration_ms.saturating_mul(u64::from(self.hz)).div_ceil(1000) <= MAX_CAMERA_FRAMES
     }
 }
 
@@ -1511,6 +1534,35 @@ mod tests {
         assert!(config.validate(1000, &tracks));
         config.passes.push(CameraPass::Depth);
         assert!(!config.validate(1000, &tracks));
+    }
+
+    #[test]
+    fn independent_camera_rates_and_duration_replace_snapshot_count_limit() {
+        let tracks = vec![track("root", Cadence::Hz { hz: 1 })];
+        let mut camera: CameraConfig = serde_json::from_value(
+            json!({"view":{"mode":"fixed","position":[0,0,0],"focus":[1,0,0]},"hz":30,"width":128,"height":128,"fov_degrees":60}),
+        )
+        .unwrap();
+        assert!(camera.validate(MAX_DURATION_MS, &tracks));
+        assert_eq!(camera.view_hz(1), Some(30));
+        camera.secondary_view = Some(camera.view.clone());
+        assert!(!camera.validate(10_000, &tracks));
+        camera.secondary_hz = Some(15);
+        assert!(camera.validate(MAX_DURATION_MS, &tracks));
+        assert_eq!([camera.view_hz(1), camera.view_hz(2)], [Some(30), Some(15)]);
+        camera.secondary_hz = Some(31);
+        assert!(!camera.validate(10_000, &tracks));
+        camera.hz = 2;
+        camera.secondary_hz = None;
+        assert!(camera.validate(MAX_DURATION_MS, &tracks));
+        assert_eq!([camera.view_hz(1), camera.view_hz(2)], [Some(1), Some(1)]);
+        assert_eq!(camera.view_phase_us(2), 500_000);
+        camera.secondary_view = None;
+        camera.secondary_hz = Some(1);
+        assert!(!camera.validate(10_000, &tracks));
+        camera.secondary_hz = None;
+        camera.hz = 61;
+        assert!(!camera.validate(10_000, &tracks));
     }
 
     #[test]

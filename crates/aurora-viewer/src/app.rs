@@ -14169,6 +14169,7 @@ impl App {
                 && !gfx.renderer.device_lost()
                 && !gfx.renderer.failed()
                 && !self.last_render.video_memory_full
+                && gfx.renderer.films_in_flight() < 16
                 && gfx.renderer.film_request.is_none(),
         );
         cull.second = self.second_camera_planes();
