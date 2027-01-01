@@ -516,6 +516,9 @@ impl Track {
                     None
                 };
                 let diagnostics = if let Some((rw, rh, raw)) = raw {
+                    if [rw, rh] != [128, 128] {
+                        return Err("diagnostic_size_outside_budget");
+                    }
                     if [rw, rh] != [width, height] {
                         return Err("diagnostic_size_mismatch");
                     }
@@ -839,16 +842,18 @@ impl Recordings {
             metadata["has_image"] = json!(frame.jpeg_base64.is_some());
             if let Some(object) = metadata.as_object_mut() {
                 object.remove("jpeg_base64");
-                object.insert(
-                    "diagnostic_images".into(),
-                    json!(
-                        frame
-                            .diagnostic_images
-                            .iter()
-                            .map(|image| json!({"pass":image.pass,"encoding":image.encoding,"has_image":true}))
-                            .collect::<Vec<_>>()
-                    ),
-                );
+                if !frame.diagnostic_images.is_empty() {
+                    object.insert(
+                        "diagnostic_images".into(),
+                        json!(
+                            frame
+                                .diagnostic_images
+                                .iter()
+                                .map(|image| json!({"pass":image.pass,"encoding":image.encoding,"has_image":true}))
+                                .collect::<Vec<_>>()
+                        ),
+                    );
+                }
             }
             frames.push(metadata);
         }

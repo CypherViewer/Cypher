@@ -152,7 +152,7 @@ fn encoder(format: Format, dir: &Path, deadline: Instant, candidates: Vec<PathBu
             .encoders()
             .iter()
             .copied()
-            .find(|candidate| encoders.iter().any(|found| found == candidate))
+            .find(|candidate| encoders.iter().any(|found| found.as_str() == *candidate))
         {
             return Ok(Some((program, encoder)));
         }

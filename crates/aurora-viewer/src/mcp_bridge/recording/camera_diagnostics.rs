@@ -49,6 +49,7 @@ fn normal(pixels: &[Pixel], x: usize, y: usize, width: usize, height: usize, pos
         (pix.record == center.record)
             .then(|| position(pix, nx, ny, width, height, pose, aspect))
             .flatten()
+            .filter(|q| (q.z - p.z).abs() <= (p.z.abs() * 0.1).max(0.05))
     };
     let right = (x + 1 < width)
         .then(|| neighbor(x + 1, y))
