@@ -173,6 +173,60 @@ pub const FIELDS: &[FieldSpec] = &[
         "Native CLICK_ACTION code from a full object update."
     ),
     field!(
+        "object.sale_type",
+        Integer,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Native sale mode from received object properties, 0 none, 1 original, 2 copy, 3 contents."
+    ),
+    field!(
+        "object.sale_price",
+        Integer,
+        "L$",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Native configured sale price from received object properties."
+    ),
+    field!(
+        "flags.include_in_search",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Native search visibility flag from a full object update."
+    ),
+    field!(
+        "permissions.group_share",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "All native group share bits (Move, Copy, Modify); requires personal owner properties."
+    ),
+    field!(
+        "permissions.everyone_move",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Everyone Move permission; requires personal owner properties."
+    ),
+    field!(
+        "permissions.everyone_copy",
+        Bool,
+        "",
+        Received,
+        false,
+        Some("build_object_edit"),
+        "Everyone Copy permission; requires personal owner properties."
+    ),
+    field!(
         "object.root_id",
         Uuid,
         "",

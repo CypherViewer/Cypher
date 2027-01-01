@@ -40,7 +40,7 @@ The matrix covers the integrated native Build adapters exposed through MCP. All 
 | Native control / source | Integrated MCP actions and permission requirements | Observations and remaining limits |
 |---|---|---|
 | General: name and description (`build/ui/general.rs`, `build/edits.rs`) | `build_object_edit` with a permission-stamped revision and effective Modify | `object.name`, `object.description`. Refreshed properties when requested |
-| General: owner/group, deed, sale, click action, search, permission masks | `build_object_edit` click action requires a received volume, effective Modify and fresh permission revision. Buy requires an existing sale. `build_object_next_owner_set` requires personal root ownership, effective Modify and fresh owner Transfer rights. Inventory permissions use their own guards | Base/owner/next-owner CMT, effective flags, action eligibility and numeric click action. Sale, search, ownership transfer and group deed remain unsupported |
+| General: owner/group, deed, sale, click action, search, permission masks | `build_object_edit` click action requires a received volume, effective Modify and fresh permission revision. Buy requires an existing sale. `build_object_next_owner_set` requires personal root ownership, effective Modify and fresh owner Transfer rights. Inventory permissions use their own guards | Base/owner/next-owner CMT, effective flags, action eligibility and numeric click action. Native sale listing, search, group assignment, group sharing, everyone Move/Copy and group deed use guarded General edits |
 | Object: position, rotation, size and fixed pivots (`build/ui/object.rs`) | `build_object_transform` requires native Move for root movement and rotation. Child movement and resize require both native Move and Modify. Fixed pivot rotation preserves the specified anchor | `transform.*` including coordinate frames. Physical roots support direct movement and rotation. Physical child transforms, physical resize and linked-root resize are refused |
 | Object: link/unlink, root and children | `build_object_link`, `build_object_unlink`, `build_object_edit` aliases require native linked Move plus Modify and nonphysical rezzed objects | `build_linkset_inspect` paginates loaded topology. A loaded member list is not authoritative server topology |
 | Object: rez, duplicate, delete, return | `build_rez_primitive`, `build_rez_inventory`, `build_object_edit` duplicate/delete/return. Rez and duplicate require a buildable destination. Duplicate additionally requires native root Copy. Delete and return require personal ownership, root Move and an unoccupied, nonphysical rezzed root | Existing receipt and confirmation rules. Duplicate identifies observed candidate roots rather than assuming a returned ID |
@@ -56,7 +56,7 @@ The matrix covers the integrated native Build adapters exposed through MCP. All 
 
 ## Tests
 
-The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. The specialist Build regression refuses unsupported sale, group deed, search visibility, particle, media, sound and mesh conversion writes before any command is sent. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Recording and native Build adapters use this contract. New field definitions and adapters must update the matrix.
+The typed schema tests cover version round-tripping, unavailable fields and value/frame change detection. The specialist Build regression refuses unsupported arbitrary agent-owner transfer, particle, media, sound and mesh conversion writes before any command is sent. Viewer tests exercise selective reads against the demo fixture, permission denial and changes since revision. A recording fixture can serialize the same snapshot type without converting or inventing data. Recording and native Build adapters use this contract. New field definitions and adapters must update the matrix.
 
 ## Paginated loaded linksets (Build capability v5)
 
@@ -317,3 +317,16 @@ in metres derived from all five terrain scale-box probes. It is available
 for inspection, recording, numerical summaries and triggers, with the same
 location restrictions as `spatial.terrain_probes`. Any missing probe makes
 the minimum unknown.
+
+### Native General property editing
+
+Use `build_object_edit` with an exact owned or eligible group root revision.
+`sale` takes `{"type":"none|original|copy|contents","price":0}`;
+the native sale type, owner rights, price and eligible click-action transition
+are checked. `include_in_search`, `group_share`, `everyone_move` and
+`everyone_copy` accept booleans. `group` accepts a group UUID (nil removes
+assignment), and `deed_to_group` requires the already assigned group,
+membership, native deed power, owner Transfer and group Move. The operation
+awaits simulator readback. A resident-to-resident ownership transfer uses
+the native sale or inventory transfer protocol; the General editor does
+not grant arbitrary administrative ownership changes.

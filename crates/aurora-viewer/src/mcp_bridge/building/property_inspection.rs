@@ -306,6 +306,12 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
         "object.name" => "name",
         "object.description" => "description",
         "object.click_action" => "click_action",
+        "object.sale_type" => "sale_type",
+        "object.sale_price" => "sale_price",
+        "flags.include_in_search" => "include_in_search",
+        "permissions.group_share" => "group_share",
+        "permissions.everyone_move" => "everyone_move",
+        "permissions.everyone_copy" => "everyone_copy",
         "object.root_id" => "root_id",
         "object.creator_id" => "creator_id",
         "object.owner_id" => "owner_id",
@@ -331,8 +337,15 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
         path if spec.face => path.strip_prefix("face.").unwrap_or(path),
         _ => return Observation::unavailable(Availability::Unsupported),
     };
-    if matches!(spec.path, "permissions.base" | "permissions.owner" | "permissions.next_owner")
-        && legacy["effective_rights"]["personal_owner"] == false
+    if matches!(
+        spec.path,
+        "permissions.base"
+            | "permissions.owner"
+            | "permissions.next_owner"
+            | "permissions.group_share"
+            | "permissions.everyone_move"
+            | "permissions.everyone_copy"
+    ) && legacy["effective_rights"]["personal_owner"] == false
     {
         return Observation::unavailable(Availability::PermissionDenied);
     }
@@ -347,6 +360,11 @@ fn sample_value(spec: &FieldSpec, legacy: &Value, frame: Option<Frame>, refreshe
                 | "permissions.base"
                 | "permissions.owner"
                 | "permissions.next_owner"
+                | "permissions.group_share"
+                | "permissions.everyone_move"
+                | "permissions.everyone_copy"
+                | "object.sale_type"
+                | "object.sale_price"
         ) {
         Freshness::Refreshed
     } else {
