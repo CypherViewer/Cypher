@@ -1468,6 +1468,7 @@ function render(state) {
   if (!attached) viewportEnabled = false;
   show("idleScene", attached && !viewportEnabled);
   show("scene", viewportEnabled);
+  show("mcpActivity", attached && viewportEnabled && s.desktop && s.mcp_activity === true);
   updateShell();
   monitor(viewportEnabled ? selected + "/" + s.instance : "");
   const activeTools = attached ? desktop.visible() : new Set();
@@ -1567,6 +1568,24 @@ function render(state) {
   );
   if (!events.length) put("events", "No activity yet.");
 }
+$("cancelMcpActivity").onclick = async () => {
+  if (!current?.status.mcp_activity || !inManager) return;
+  const profile = current.name;
+  const instance = current.status.instance;
+  const button = $("cancelMcpActivity");
+  button.disabled = true;
+  try {
+    await command("viewer", { action: "cancel_mcp_activity" });
+    if (current?.name === profile && current.status.instance === instance) {
+      show("mcpActivity", false);
+    }
+    await refresh();
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    button.disabled = false;
+  }
+};
 async function refresh() {
   if (!sessionStorage.cypher || refreshing || busy) return;
   refreshing = true;
@@ -1577,6 +1596,7 @@ async function refresh() {
     }
   } catch (e) {
     put("link", "Reconnecting…");
+    show("mcpActivity", false);
     notice(e.message);
   } finally {
     refreshing = false;

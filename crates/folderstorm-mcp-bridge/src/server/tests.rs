@@ -655,3 +655,63 @@ fn viewport_cancellation_invalidates_an_accepted_call_and_the_listener_accepts_a
     pending.answer(Ok(json!({"done":true})));
     assert_eq!(thread.join().expect("call").expect("answer")["done"], true);
 }
+
+#[test]
+fn explicit_activity_session_is_isolated_by_client_and_login() {
+    let (bridge, calls) = start(VIEWER_TIMEOUT, None);
+    bridge.set_login(1, true);
+    let login = bridge.viewer_session().expect("login");
+    let first = Client::new(bridge.port(), bridge.token().clone());
+    let other = Client::new(bridge.port(), bridge.token().clone());
+    let viewer = responder(calls);
+    assert!(!bridge.automation_active());
+    let opened = first
+        .call_in(protocol::assistant::ACTIVITY, json!({"action":"begin"}), Some(&login))
+        .expect("begin");
+    let id = opened["activity_id"].as_str().expect("activity id");
+    assert!(bridge.automation_active());
+    first.call_in("worn_items", json!({}), Some(&login)).expect("normal call");
+    assert!(bridge.automation_active());
+    assert_eq!(
+        code(
+            other
+                .call_in(
+                    protocol::assistant::ACTIVITY,
+                    json!({"action":"finish","activity_id":id}),
+                    Some(&login)
+                )
+                .expect_err("other client")
+        ),
+        ErrorCode::NotFound
+    );
+    first
+        .call_in(
+            protocol::assistant::ACTIVITY,
+            json!({"action":"finish","activity_id":id}),
+            Some(&login),
+        )
+        .expect("finish");
+    assert!(!bridge.automation_active());
+    first
+        .call_in(protocol::assistant::ACTIVITY, json!({"action":"begin"}), Some(&login))
+        .expect("next session");
+    first
+        .call_in(protocol::assistant::ACTIVITY, json!({"action":"disconnect"}), Some(&login))
+        .expect("disconnect");
+    assert!(!bridge.automation_active());
+    first
+        .call_in(protocol::assistant::ACTIVITY, json!({"action":"begin"}), Some(&login))
+        .expect("begin again");
+    bridge.set_login(2, true);
+    assert!(!bridge.automation_active());
+    assert_eq!(
+        code(
+            first
+                .call_in(protocol::assistant::ACTIVITY, json!({"action":"begin"}), Some(&login))
+                .expect_err("stale login")
+        ),
+        ErrorCode::SessionChanged
+    );
+    bridge.stop();
+    assert_eq!(viewer.join().expect("responder"), 1);
+}

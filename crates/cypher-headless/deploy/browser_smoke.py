@@ -419,6 +419,10 @@ with sync_playwright() as pw:
         if req.url.endswith("/api/action") and req.post_data_json["op"] == "viewer":
             body = req.post_data_json
             action = body.get("action")
+            if action == "cancel_mcp_activity":
+                assert body["name"] == "example1" and body["instance"] == "example"
+                state["profiles"][0]["status"]["mcp_activity"] = False
+                return route.fulfill(json={"cancelled": True})
             if action == "inspect_selection":
                 assert body["target"] == "selection:fixture"
                 return route.fulfill(
@@ -523,6 +527,18 @@ with sync_playwright() as pw:
     page.click("#enableViewport")
     canvas = page.locator("#scene canvas")
     page.wait_for_selector("#mouselookToggle:enabled", state="attached")
+    assert not page.is_visible("#mcpActivity")
+    state["profiles"][0]["status"]["mcp_activity"] = True
+    page.wait_for_selector("#mcpActivity", state="visible")
+    captures = os.environ.get("CYPHER_ACTIVITY_SMOKE_CAPTURE_DIR")
+    if captures:
+        Path(captures).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(captures) / "hosted-mcp-active.png"))
+    page.click("#cancelMcpActivity")
+    page.wait_for_selector("#mcpActivity", state="hidden")
+    if captures:
+        page.screenshot(path=str(Path(captures) / "hosted-mcp-cancelled.png"))
+    assert state["profiles"][0]["status"]["mcp_activity"] is False
     # Rendering Types keeps the native flyout open while testing layers.
     page.click("#cypherMenu > summary")
     page.click("#advancedHeading")

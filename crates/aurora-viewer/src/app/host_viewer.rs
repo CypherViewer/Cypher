@@ -22,6 +22,10 @@ impl App {
         let mut save = false;
         match action {
             "state" => {}
+            "cancel_mcp_activity" => {
+                crate::mcp_bridge::cancel_activity();
+                return Ok(json!({"cancelled":true}));
+            }
             "window_claim" => return self.claim_window(&args["target"]),
             "inspect_selection" => return self.inspect_hosted_selection(&args["target"]),
             "camera_views" | "camera_view" | "delete_camera_view" => {

@@ -306,3 +306,19 @@ On Windows, input eligibility also checks the native foreground window and
 minimized state. The status reports this effective focus even if the window
 event has not arrived yet. Analog movement axis values remain outside this
 semantic digital input interface.
+
+## Multi-call automation activity
+
+Cypher highlights accepted MCP work and keeps the highlight visible for eight
+seconds between ordinary calls. An idle connection or health probe by itself
+does not activate it. For a known multi-tool task, call
+`assistant_activity({"action":"begin"})` once before the first viewer action,
+retain the returned `activity_id`, and call
+`assistant_activity({"action":"finish","activity_id":"..."})` after the final
+result. The highlight then clears immediately when outstanding native work
+settles. Each connector and viewer login has an independent activity. A clean
+connector disconnect ends its own activity, and an unclean disconnect is bounded
+by the eight-second implicit window or the 120-second explicit idle expiry.
+Viewport Cancel invalidates current queued activity and releases native work;
+it does not disconnect the MCP listener. A stale finish cannot clear a newer
+activity or another connector's session.

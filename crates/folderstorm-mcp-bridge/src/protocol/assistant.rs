@@ -33,6 +33,7 @@ use std::time::Duration;
 pub fn bound_group(group: &str) -> bool {
     group == binding::RECEIPTS
         || group == binding::OPERATIONS
+        || group == binding::ACTIVITY
         || group == binding::NAVIGATION
         // Folderstorm: script_test_stop needs no class (mcp-script-testing.md)
         || group == binding::SCRIPT_TESTING
@@ -41,6 +42,11 @@ pub fn bound_group(group: &str) -> bool {
 }
 
 pub const CANCEL: &str = "assistant_operation_cancel";
+pub const ACTIVITY: &str = "assistant_activity";
+
+fn activity_schema() -> Value {
+    json!({"type":"object","properties":{"action":{"type":"string","enum":["begin","finish"]},"activity_id":{"type":"string","description":"ID returned by begin; required by finish."}},"required":["action"],"additionalProperties":false})
+}
 
 /// Whether a call of `spec` with these arguments answers early (once the
 /// viewer took it) rather than when it ends.
@@ -146,6 +152,15 @@ fn execute_schema() -> Value {
 
 /// The tools of this file.
 pub const ASSISTANT_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        name: ACTIVITY,
+        description: "Keep the viewport automation indicator visible through a multi-tool task. Call begin once before a task and finish with the returned activity_id after your last result. The session is scoped to this connection and viewer login; it expires after 120 seconds of inactivity. Ordinary calls automatically share an eight-second activity window. Finishing never cancels another client's work.",
+        class: None,
+        also: None,
+        schema: activity_schema,
+        group: binding::ACTIVITY,
+        wait: Duration::ZERO,
+    },
     ToolSpec {
         name: "assistant_operation_status",
         description: "What became of a change you asked for: its state (waiting, asking, queued, running, done, failed, refused, cancelled, stopped, stale, unconfirmed), the user's decision, what was sent and what the server said, by operation_id or client_request_id. Without arguments: your newest 20 operations on this login. Use it after a timeout or a lost answer instead of retrying. Names only when inventory reads are allowed.",

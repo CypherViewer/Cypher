@@ -49,6 +49,8 @@ pub const PLANS: &str = "plans";
 /// Guarded operations (mcp-receipts.md, section 5): early answers,
 /// `assistant_operation_cancel`, the `cancelled` code.
 pub const OPERATIONS: &str = "operations";
+/// Explicit MCP session activity boundaries.
+pub const ACTIVITY: &str = "activity";
 /// Folderstorm: the navigation tools (phase 3, part 4): `navigation_*`, the
 /// `navigation` permission class.
 pub const NAVIGATION: &str = "navigation";
@@ -100,9 +102,10 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (WORLD, 1),
     (LOGIN_BINDING, 1),
     (SESSIONS, 1),
-    (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
-    (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
-    (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
+    (RECEIPTS, 1),   // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
+    (PLANS, 1),      // Folderstorm: batch plans (checkpoint 4)
+    (OPERATIONS, 1), // Folderstorm: guarded operations (checkpoint 5)
+    (ACTIVITY, 1),
     (NAVIGATION, 7),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
@@ -733,6 +736,7 @@ mod tests {
                 RECEIPTS,
                 PLANS,
                 OPERATIONS,
+                ACTIVITY,
                 NAVIGATION,
                 CONTENT,
                 OBJECTS,

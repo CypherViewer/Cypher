@@ -46,6 +46,8 @@ pub const PROBE_HEADER: &str = "x-folderstorm-probe";
 /// The header the sidecar passes the MCP client's own name in
 /// (`clientInfo.name`), for the Ask dialog.
 pub const CLIENT_HEADER: &str = "x-folderstorm-client";
+/// Random ID shared by clones of one sidecar's viewer link.
+pub const ACTIVITY_CLIENT_HEADER: &str = "x-folderstorm-activity-client";
 /// The longest client name kept.
 pub const CLIENT_NAME_MAX: usize = 48;
 
@@ -304,11 +306,12 @@ impl Bridge {
     /// generation `generation`, logged in (or the demo) or not. A new
     /// generation gets a new `viewer_session`.
     pub fn set_login(&self, generation: u64, logged_in: bool) {
-        self.shared
-            .binding
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .update(generation, logged_in);
+        let mut binding = self.shared.binding.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = binding.session().map(str::to_owned);
+        binding.update(generation, logged_in);
+        if before.as_deref() != binding.session() {
+            self.shared.automation.cancel();
+        }
     }
 
     /// The `viewer_session` of the login now; None while logged out.
@@ -509,6 +512,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Value, ToolError> {
     }
     let probe = head.header(PROBE_HEADER).is_some();
     let client = head.header(CLIENT_HEADER).and_then(clean_client);
+    let activity_client = head.header(ACTIVITY_CLIENT_HEADER).filter(|id| receipts::is_operation_id(id));
     let method = head.first[0].as_str();
     let path = head.first[1].as_str();
     match (method, path) {
@@ -534,7 +538,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Value, ToolError> {
         ("POST", "/v1/call") => {
             let call: CallRequest =
                 serde_json::from_slice(&body).map_err(|_| ToolError::new(ErrorCode::BadRequest, "the body is not a tool call"))?;
-            let result = call_tool(shared, &call, client);
+            let result = call_tool(shared, &call, client, activity_client, probe);
             if !probe {
                 record(shared, &call.tool, &result);
             }
@@ -552,7 +556,13 @@ pub(crate) fn clean_client(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Result<Value, ToolError> {
+fn call_tool(
+    shared: &Shared,
+    call: &CallRequest,
+    client: Option<String>,
+    activity_client: Option<&str>,
+    probe: bool,
+) -> Result<Value, ToolError> {
     if protocol::NEVER.contains(&call.tool.as_str()) {
         return Err(ToolError::new(ErrorCode::PermissionDenied, protocol::NEVER_MESSAGE));
     }
@@ -580,6 +590,9 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
         if current.as_deref() != Some(pinned.as_str()) {
             return Err(binding::session_changed(current.as_deref()));
         }
+    }
+    if call.tool == protocol::assistant::ACTIVITY {
+        return activity_control(shared, &call.arguments, activity_client, call.session.as_deref());
     }
     let permissions = *shared.permissions.lock().unwrap_or_else(PoisonError::into_inner);
     // Folderstorm: a plan's execute needs the plan's class, which only the
@@ -613,7 +626,8 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
         session: call.session.clone(),
         operation_id: operation_id.clone(),
         early,
-        automation: (spec.class.is_some()
+        automation: (!probe
+            && spec.class.is_some()
             && !matches!(
                 call.tool.as_str(),
                 "viewer_status"
@@ -624,7 +638,7 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
                     | "recording_list"
                     | "recording_capabilities"
             ))
-        .then(|| shared.automation.begin()),
+        .then(|| shared.automation.begin(activity_client)),
         ..pending
     };
     match shared.queue.try_send(pending) {
@@ -640,6 +654,45 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
         Ok(result) => result,
         Err(RecvTimeoutError::Timeout) => Err(timed_out(operation_id)),
         Err(RecvTimeoutError::Disconnected) => Err(ToolError::new(ErrorCode::Unavailable, "the call was dropped")),
+    }
+}
+
+fn activity_control(shared: &Shared, arguments: &Value, client: Option<&str>, pinned: Option<&str>) -> Result<Value, ToolError> {
+    let client = client.ok_or_else(|| ToolError::new(ErrorCode::Unsupported, "activity boundaries require a session-aware MCP client"))?;
+    let binding = shared.binding.lock().unwrap_or_else(PoisonError::into_inner);
+    if pinned.is_some() && pinned != binding.session() {
+        return Err(crate::binding::session_changed(binding.session()));
+    }
+    if binding.session().is_none() {
+        return Err(ToolError::new(ErrorCode::NotAllowed, "activity requires a logged-in viewer"));
+    }
+    let action = arguments.get("action").and_then(Value::as_str);
+    match action {
+        Some("begin") => {
+            let id = receipts::new_operation_id().map_err(|_| ToolError::new(ErrorCode::Internal, "activity ID unavailable"))?;
+            let id = shared
+                .automation
+                .open(client, id, std::time::Instant::now())
+                .ok_or_else(|| ToolError::new(ErrorCode::Busy, "too many active MCP clients"))?;
+            Ok(json!({"activity_id": id, "active": true}))
+        }
+        Some("finish") => {
+            let id = arguments
+                .get("activity_id")
+                .and_then(Value::as_str)
+                .filter(|id| receipts::is_operation_id(id))
+                .ok_or_else(|| ToolError::new(ErrorCode::InvalidArguments, "finish requires a valid activity_id"))?;
+            if !shared.automation.finish(client, Some(id)) {
+                return Err(ToolError::new(ErrorCode::NotFound, "activity is no longer current"));
+            }
+            Ok(json!({"finished": true}))
+        }
+        // Internal sidecar notification on clean stdio shutdown, not an advertised tool action.
+        Some("disconnect") => Ok(json!({"finished": shared.automation.finish(client, None)})),
+        _ => Err(ToolError::new(
+            ErrorCode::InvalidArguments,
+            "activity action must be begin or finish",
+        )),
     }
 }
 

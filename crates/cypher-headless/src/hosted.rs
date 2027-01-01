@@ -299,6 +299,10 @@ impl Hosted {
                         {
                             v["window_offer"] = offer;
                         }
+                        v["mcp_activity"] = (!restricted
+                            && self.worker.ready()
+                            && dispatch("mcp_activity_status", &Value::Null).is_ok_and(|value| value == true))
+                        .into();
                         v["desktop"] = true.into();
                         v["camera_input"] = true.into();
                         v["camera_keys"] = true.into();

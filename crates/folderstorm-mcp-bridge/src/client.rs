@@ -4,7 +4,7 @@
 use crate::discovery::Discovery;
 use crate::http;
 use crate::protocol::{CallRequest, ErrorCode, Health, ToolError};
-use crate::server::{CLIENT_HEADER, PROBE_HEADER};
+use crate::server::{ACTIVITY_CLIENT_HEADER, CLIENT_HEADER, PROBE_HEADER};
 use crate::token::Token;
 use serde_json::Value;
 use std::io::Write;
@@ -48,6 +48,7 @@ pub struct Client {
     timeout: Duration,
     probe: bool,
     client: Option<String>,
+    activity_client: Option<String>,
 }
 
 impl Client {
@@ -58,6 +59,7 @@ impl Client {
             timeout: DEFAULT_TIMEOUT,
             probe: false,
             client: None,
+            activity_client: crate::receipts::new_operation_id().ok(),
         }
     }
 
@@ -154,6 +156,12 @@ impl Client {
         if self.probe {
             head.push_str(PROBE_HEADER);
             head.push_str(": 1\r\n");
+        }
+        if let Some(client) = &self.activity_client {
+            head.push_str(ACTIVITY_CLIENT_HEADER);
+            head.push_str(": ");
+            head.push_str(client);
+            head.push_str("\r\n");
         }
         if let Some(client) = &self.client {
             head.push_str(CLIENT_HEADER);
