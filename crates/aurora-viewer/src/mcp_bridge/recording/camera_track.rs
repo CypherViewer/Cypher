@@ -22,7 +22,7 @@ struct EncodeSlot;
 impl EncodeSlot {
     fn acquire() -> Option<Self> {
         ENCODING_JOBS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < MAX_PENDING as u64).then_some(count + 1)
             })
             .ok()
