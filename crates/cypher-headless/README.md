@@ -33,6 +33,8 @@ cargo build --locked -p cypher-headless --features native-render
 cp target/debug/cypher-viewport .scratch/worker-install/
 ```
 
+The dashboard lists accounts by avatar or saved login name and generates an internal ID for new accounts. Existing service IDs, credential files and account data remain in place; saved names are recovered from the encrypted credential store. Enabling a viewport on a connected lightweight account promotes that account to the full hosted renderer and MCP sidecar, using the shared installed binaries. The supervisor resumes the same saved account after the old worker exits. Closing a viewport leaves the full viewer warm to avoid repeated login interruptions. Promotion requires host capacity and an installed desktop and MCP component; each account retains separate runtime, state and cache directories.
+
 The dashboard installer supplies cypher-viewport@.service. Its private
 socket accepts frame requests for the matching profile. Only this
 on-demand process needs access to the GPU.
@@ -107,7 +109,7 @@ portrait placeholder. Under Card preview choose a desktop portrait and a
 last-place image to display them locally for the life of this page. Neither
 image is uploaded. The renderer-free service cannot generate a live picture.
 
-Select an idle profile, enter a signed-out avatar's username and password,
+Select an idle account, enter a signed-out avatar's username and password,
 then select Save and connect. The grid starts at the last location.
 If challenged, submit a fresh MFA code with the saved login. Only In world
 confirms arrival. The supervisor uses per-profile user-encrypted credentials
@@ -121,12 +123,11 @@ saved sessions after process or host restarts. Keep user lingering enabled.
 Network loss and generic login failures use staggered backoff with six
 retries by default. Rejected credentials, fresh MFA challenges, conflicting sessions,
 viewer notices and grid-initiated disconnects pause automatic login. Check
-the reason before reconnecting manually. Use **Log out avatar** before
-switching to a desktop viewer. This disables auto-login across restarts.
+the reason before reconnecting manually. Use **Log out avatar** before switching to a separate viewer outside Cypher Web. This disables auto-login across restarts.
 Use **Forget account** after logout to delete the saved login.
 
 The UI estimates spare capacity from system-wide CPU load and available
-RAM. This is an uncalibrated guide, with no fixed profile cap. Each worker
+RAM. This is an uncalibrated guide, with no fixed account cap. Full-viewer promotion checks CPU headroom and at least 2 GiB of available RAM beyond the configured reserve. Each worker
 keeps its own nearby chat and direct IM history in memory (50 entries
 each). Select a sender to address a direct reply. Delivery is not guaranteed
 by a queued acknowledgement. The folders command returns a login snapshot.
@@ -136,9 +137,9 @@ renewing its walking input.
 
 ### Viewport and Preferences
 
-Open an online profile and choose Enable viewport. Until then, the world
+Open an online account and choose Enable viewport. Until then, the world
 area shows Cypher rain. Tools stay in the web shell and can be collapsed.
-Disabling the viewport releases the stream. The avatar worker remains online.
+A lightweight worker is replaced with the full viewer while its saved account reconnects. Disabling the viewport releases the stream and keeps the full viewer online.
 
 Click the world to focus keyboard controls. WASD and arrow keys move relative
 to the camera. Combine directions to move diagonally. E or Page Up jumps,

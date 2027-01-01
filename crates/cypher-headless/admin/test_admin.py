@@ -1,6 +1,8 @@
 """Linux integration tests. Synthetic worker, fresh state, real systemd credentials."""
 
 import asyncio
+import os
+import subprocess
 import fcntl
 import json
 import secrets
@@ -11,6 +13,45 @@ from unittest.mock import patch
 
 import server
 from aiohttp.test_utils import TestClient, TestServer
+
+
+class PromotionScript(unittest.TestCase):
+    def test_transaction_restores_worker_when_full_start_fails(self):
+        helper = Path(__file__).resolve().parents[1] / "deploy/cypher-promote-viewer"
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            binary = home / ".local/bin"
+            binary.mkdir(parents=True)
+            path = home / "commands"
+            path.mkdir()
+            templates = home / ".local/share/cypher-admin"
+            templates.mkdir(parents=True)
+            for name in ("desktop.conf", "assistant.conf"):
+                (templates / name).write_text("[Service]\n")
+            for name in ("cypher-desktop", "cypher-start-desktop", "cypher-mcp", "cypher-host-mcp", "cypher-headless"):
+                script = binary / name
+                script.write_text("#!/bin/sh\nexit 0\n")
+                script.chmod(0o700)
+            (path / "sleep").write_text("#!/bin/sh\nexit 0\n")
+            (path / "systemctl").write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\n'
+                'if [ "$2" = start ] && [ "${FAIL_START:-0}" = 1 ]; then exit 1; fi\n'
+            )
+            for script in path.iterdir():
+                script.chmod(0o700)
+            env = dict(os.environ, HOME=folder, XDG_RUNTIME_DIR=folder,
+                       PATH=str(path) + ":" + os.environ["PATH"], FAIL_START="1")
+            result = subprocess.run(["sh", str(helper), "qa-account"], env=env, check=False)
+            drop = home / ".config/systemd/user/cypher@qa-account.service.d"
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((drop / "desktop.conf").exists())
+            self.assertFalse((drop / "assistant.conf").exists())
+            self.assertIn("--user restart cypher@qa-account.service", (home / "calls").read_text())
+            env["FAIL_START"] = "0"
+            result = subprocess.run(["sh", str(helper), "qa-account"], env=env, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue((drop / "desktop.conf").is_file())
+            self.assertTrue((drop / "assistant.conf").is_file())
 
 
 class Supervisor(unittest.IsolatedAsyncioTestCase):
@@ -51,6 +92,63 @@ class Supervisor(unittest.IsolatedAsyncioTestCase):
             "enroll",
             {"instance": "initial", "username": "Example", "password": self.secret},
         )
+
+    async def test_account_name_migration_and_generated_id(self):
+        old = {"account": server.digest("example resident"), "desired": False}
+        self.fleet.profiles["main"] = old.copy()
+        self.fleet.save()
+        async def cred(name):
+            return {"username": "Example"}
+        async def unit(name, op):
+            self.assertEqual(op, "start")
+        self.enterContext(patch.object(server, "credential", cred))
+        self.enterContext(patch.object(server, "unit", unit))
+        await self.fleet.migrate_accounts()
+        self.assertEqual(self.fleet.state()["profiles"][0]["username"], "example resident")
+        self.assertEqual(server.Fleet().profiles["main"]["account"], old["account"])
+        result = await self.fleet.action(None, "add_account", {})
+        self.assertRegex(result["name"], r"^account-[a-f0-9]{20}$")
+        self.assertIn(result["name"], server.Fleet().profiles)
+
+    async def test_promotion_uses_one_account_and_preserves_auto_login(self):
+        self.worker.update(phase="in_world", avatar="Example Resident")
+        p = self.fleet.profiles["main"]
+        p.update(account=server.digest("example resident"), desired=False)
+        self.fleet.profiles["other"] = {"desired": True}
+        async def cred(name, data=None):
+            self.assertEqual(name, "main")
+            return {"username": "Example", "hash": self.login_hash}
+        def sample():
+            self.fleet.metrics = {"free": 9000, "cpu": 10}
+        async def execute(*args, **kwargs):
+            self.assertEqual(args[-1], "main")
+            self.worker.update(phase="idle", instance="new", desktop=True)
+        self.enterContext(patch.object(server, "credential", cred))
+        self.enterContext(patch.object(server, "execute", execute))
+        self.enterContext(patch.object(self.fleet, "sample", sample))
+        await self.fleet.action("main", "enable_full_viewport", {"instance": "initial"})
+        self.assertTrue(self.fleet.status["main"]["desktop"])
+        self.assertTrue(p["resume"])
+        self.assertFalse(p["desired"])
+        self.assertEqual(self.fleet.profiles["other"], {"desired": True})
+        self.assertTrue(server.Fleet().profiles["main"]["resume"])
+        await self.fleet.reconcile("main")
+        self.assertEqual(self.worker["phase"], "logging_in")
+        self.assertFalse(p["desired"])
+        self.worker.update(phase="in_world", avatar="Example Resident")
+        await self.fleet.reconcile("main")
+        self.assertNotIn("resume", p)
+        self.assertFalse(p["desired"])
+        self.assertEqual(self.fleet.profiles["other"], {"desired": True})
+
+    async def test_promotion_refuses_low_memory_before_restart(self):
+        self.worker.update(phase="demo", demo=True)
+        def sample():
+            self.fleet.metrics = {"free": 100, "cpu": 10}
+        self.enterContext(patch.object(self.fleet, "sample", sample))
+        with self.assertRaisesRegex(server.Refused, "memory"):
+            await self.fleet.action("main", "enable_full_viewport", {"instance": "initial"})
+        self.assertEqual(self.worker["instance"], "initial")
 
     async def test_host_route_snapshots_are_private_and_never_execute(self):
         self.worker.update(phase="in_world")

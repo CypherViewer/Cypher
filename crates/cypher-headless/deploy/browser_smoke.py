@@ -185,7 +185,9 @@ with sync_playwright() as pw:
     page.wait_for_selector("#experiences")
     assert not page.is_visible("#movement")
     page.click("[data-window=experiences] [data-float=close]")
-    page.click("#enableViewport")
+    # The legacy renderer remains independently testable, but account viewports now
+    # request a native viewer. Exercise its controls directly in this fixture.
+    page.evaluate("viewportEnabled = true; render(latest)")
     page.locator("#scene output").filter(has_text="nearby shapes").wait_for()
     print(page.locator("#gpuInfo").text_content())
     page.set_viewport_size({"width": 1440, "height": 920})
@@ -384,6 +386,8 @@ with sync_playwright() as pw:
             camera_hover_leave=True,
             camera_editor=True,
         )
+    state["profiles"][0]["status"]["desktop"] = False
+    promotions = []
     ops, delayed = [], []
     active = False
     hold = False
@@ -416,6 +420,11 @@ with sync_playwright() as pw:
         req = route.request
         if req.url.endswith("/api/frame"):
             return route.fulfill(status=202)
+        if req.url.endswith("/api/action") and req.post_data_json["op"] == "enable_full_viewport":
+            body = req.post_data_json
+            promotions.append(body["name"])
+            state["profiles"][0]["status"]["desktop"] = True
+            return route.fulfill(json={})
         if req.url.endswith("/api/action") and req.post_data_json["op"] == "viewer":
             body = req.post_data_json
             action = body.get("action")
@@ -527,6 +536,7 @@ with sync_playwright() as pw:
     page.click("#enableViewport")
     canvas = page.locator("#scene canvas")
     page.wait_for_selector("#mouselookToggle:enabled", state="attached")
+    assert promotions == ["example1"]
     assert not page.is_visible("#mcpActivity")
     state["profiles"][0]["status"]["mcp_activity"] = True
     page.wait_for_selector("#mcpActivity", state="visible")

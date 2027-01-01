@@ -28,7 +28,8 @@ elif [ -x "$HOME/.local/bin/cypher-desktop" ]; then
     mv "$dir/sectors.json.next" "$dir/sectors.json"
 fi
 install -m 600 sectors.js people.js people.css camera-tools.js globe.js nearby.js nearby.css conversations.js conversations.css server.py stream.js render.py maptiles.py controller.js controller.css pathing.js pathing.css prefs-pointer.js prefs.js prefs-input.js prefs.css avatar.js avatar.css floaters.js floaters.css index.html style.css panels.js panels.css toolbar.js toolbar.css places.js places.css social.js social.css notifications.js notifications.css viewer-actions.js viewer-actions.css build-tools.js build-tools.css director.js director.css audio.js audio.css ground.js app.js graphics.js viewport.js "$dir/"
-install -m 700 cypher-code "$HOME/.local/bin/"
+install -m 700 cypher-code ../deploy/cypher-promote-viewer "$HOME/.local/bin/"
+install -m 600 ../deploy/desktop.conf ../deploy/assistant.conf "$dir/"
 install -m 600 cypher-viewport@.service "$HOME/.config/systemd/user/"
 install -m 600 cypher-admin.service "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
