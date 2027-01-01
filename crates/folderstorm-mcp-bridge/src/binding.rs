@@ -237,9 +237,10 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
     if ((spec.name == building::EDIT
         && matches!(
             arguments["action"].as_str(),
-            Some("sale" | "include_in_search" | "group" | "deed_to_group" | "group_share" | "everyone_move" | "everyone_copy")
+            Some("sale" | "include_in_search" | "group" | "deed_to_group" | "group_share" | "everyone_move" | "everyone_copy" | "media")
         ))
-        || (spec.name == building::SHAPE && arguments["changes"].get("base_type").is_some()))
+        || (spec.name == building::SHAPE && arguments["changes"].get("base_type").is_some())
+        || (spec.name == building::OBJECT_GET && arguments["media"] == true))
         && viewer.get(BUILDING).is_none_or(|version| *version < 9)
     {
         return Err(ToolError::new(

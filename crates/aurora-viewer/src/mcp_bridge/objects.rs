@@ -34,7 +34,9 @@ use crate::build::contents_drop::{self, Target as DropTarget};
 use crate::ui::context::flags;
 use crate::world::World;
 use crate::world::inventory::actions;
+mod media;
 mod physics;
+pub(in crate::mcp_bridge) use media::next_media_tag;
 pub(super) use physics::physics_cap_field;
 
 use aurora_net::build::{BuildCmd, ObjectProps, TaskItem, derez};
@@ -251,6 +253,7 @@ pub struct Objects {
     permissions: HashMap<Uuid, Option<ObjectProps>>,
     permission_order: VecDeque<Uuid>,
     physics: physics::Reads,
+    media: media::Reads,
 }
 
 /// One prim the tools may act on.
@@ -902,7 +905,10 @@ impl Objects {
     pub fn observe(&mut self, event: &aurora_net::NetEvent, now: Instant) {
         use aurora_net::NetEvent;
         match event {
-            NetEvent::CapReply { tag, result } => self.physics.observe(*tag, result, now),
+            NetEvent::CapReply { tag, result } => {
+                self.physics.observe(*tag, result, now);
+                self.media.observe(*tag, result, now);
+            }
             NetEvent::ObjectProperties(list) => {
                 if self.owners.len() > 256 {
                     self.owners.clear();

@@ -21,6 +21,7 @@ pub struct DemoSim {
     running: HashMap<(Uuid, Uuid), (bool, aurora_net::scripts::CompileTarget)>,
     pending_running: HashMap<(Uuid, Uuid), bool>,
     physics: HashMap<Uuid, PhysicsParams>,
+    media: HashMap<Uuid, (u32, Vec<Llsd>)>,
     /// Simulator-side removals awaiting the matching flexible-to-line shape update.
     removed_flexible: HashSet<Uuid>,
     /// The reports of transform edits held for a round trip
@@ -1566,6 +1567,17 @@ impl DemoSim {
                 .unwrap_or(1.0)
         };
         match cap {
+            "ObjectMedia" => {
+                let id = body["object_id"].as_uuid();
+                let entry = self.media.entry(id).or_default();
+                if body["verb"].to_string_value() == "UPDATE" {
+                    entry.0 = entry.0.saturating_add(1);
+                    entry.1 = body["object_media_data"].as_array().to_vec();
+                    llsd_map! {"success"=>true}
+                } else {
+                    llsd_map! {"object_id"=>id,"object_media_version"=>format!("x-mv:{}",entry.0),"object_media_data"=>Llsd::Array(entry.1.clone())}
+                }
+            }
             "GetObjectCost" => {
                 let mut m = Llsd::new_map();
                 for v in body["object_ids"].as_array() {
