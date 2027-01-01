@@ -3964,6 +3964,7 @@ fn native_feature_patch_preserves_unselected_channels_and_waits_for_full_readbac
 
 #[test]
 fn native_general_commands_are_guarded_and_wait_for_received_readback() {
+    use folderstorm_mcp_bridge::protocol::building::EDIT;
     let mut world = plaza();
     let mut desk = desk_with(allow_all());
     let now = Instant::now();
