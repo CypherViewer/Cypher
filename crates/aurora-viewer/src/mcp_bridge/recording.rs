@@ -160,7 +160,7 @@ struct Run {
 }
 impl Run {
     fn retention_start(&self) -> Option<u64> {
-        self.retained_cutoff_us
+        self.retained_cutoff_us.max(self.writer.status().retained_start_us)
     }
 
     fn prune_rolling(&mut self) {
