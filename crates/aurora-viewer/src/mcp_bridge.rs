@@ -1302,7 +1302,11 @@ pub fn content_saving(item: Uuid) -> bool {
 /// Folderstorm: what the object tools need sent now: an object's
 /// properties or its contents (mcp-objects.md).
 pub fn physics_wants() -> Vec<aurora_net::build::BuildCmd> {
-    with(|rt| rt.desk.objects().physics_wants())
+    with(|rt| {
+        let mut commands = rt.desk.objects().physics_wants();
+        commands.extend(rt.desk.objects().media_wants());
+        commands
+    })
 }
 
 pub fn object_wants() -> Vec<objects::Want> {

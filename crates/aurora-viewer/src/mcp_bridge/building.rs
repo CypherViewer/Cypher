@@ -32,6 +32,7 @@ mod features;
 mod general;
 mod legacy_edit;
 mod linksets;
+mod media;
 mod pbr_edit;
 mod physics_edit;
 mod property_inspection;
@@ -295,6 +296,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         o.update_flags.hash(&mut h);
         o.prim_material.hash(&mut h);
         o.click_action.hash(&mut h);
+        o.media_url.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
         // or recycling its local number must invalidate that revision too.
@@ -664,6 +666,8 @@ struct Revision {
 struct GetWait {
     call: Pending,
     permissions: bool,
+    media: bool,
+    media_tag: Option<u64>,
     object: Uuid,
     deadline: Instant,
 }
@@ -684,6 +688,7 @@ enum Expect {
     Removed(u64),
     NextOwner(u32),
     General(general::Readback),
+    Media(media::Readback),
     Transform {
         position: Option<Vec3>,
         rotation: Option<Quat>,
@@ -1016,12 +1021,13 @@ impl Building {
     /// the server's properties arrive.
     pub fn start_get(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
         let start = (|| {
-            let args = known(&call.arguments, &["object_id", "permissions"])?;
+            let args = known(&call.arguments, &["object_id", "permissions", "media"])?;
             let object = uuid(args, "object_id")?;
             let permissions = args.contains_key("permissions") && boolean(args, "permissions")?;
-            Ok::<_, ToolError>((object, world(cx)?, permissions))
+            let media = args.contains_key("media") && boolean(args, "media")?;
+            Ok::<_, ToolError>((object, world(cx)?, permissions || media, media))
         })();
-        let (object, world, permissions) = match start {
+        let (object, world, permissions, media) = match start {
             Ok(found) => found,
             Err(e) => return call.answer(Err(e)),
         };
@@ -1042,6 +1048,8 @@ impl Building {
                     call,
                     object,
                     permissions,
+                    media,
+                    media_tag: None,
                     deadline: now + GET_WAIT,
                 });
             }
@@ -1259,6 +1267,9 @@ impl Building {
                 (args, text(args, "action")?)
             }
         };
+        if action == "media" {
+            return self.plan_media(args, objects, cx, now, at_send);
+        }
         if general::handles(action) {
             return self.plan_general(args, action, objects, cx, now, at_send);
         }
@@ -2151,6 +2162,9 @@ impl Building {
         if let BuildCmd::SetNewObjectNextOwner { handle, local_id, .. } = send.command {
             objects.request_permissions(send.object, handle, local_id);
         }
+        if let Expect::Media(readback) = &send.expect {
+            objects.media_update_started(readback.target.clone(), readback.tag, now);
+        }
         match &send.expect {
             Expect::Rez { position } => {
                 let before = owned_roots(world);
@@ -2238,7 +2252,12 @@ impl Building {
                 pbr(world, idx, *face) == Some(*asset) && pbr_edit::seen(over, &crate::build::BuildTool::gltf_override(world, idx, *face))
             }),
             Expect::Linkset(change) => change.seen(world),
-            Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) | Expect::General(_) => false,
+            Expect::Text { .. }
+            | Expect::Removed(_)
+            | Expect::Rez { .. }
+            | Expect::NextOwner(_)
+            | Expect::General(_)
+            | Expect::Media(_) => false,
         }
     }
 
@@ -2250,11 +2269,39 @@ impl Building {
             props: &[],
         };
         self.tick_inspection(objects, world, &scene, now);
-        for wait in std::mem::take(&mut self.gets) {
+        for mut wait in std::mem::take(&mut self.gets) {
             match objects.prim_or_ask(&scene, world, wait.object) {
                 Err(e) => wait.call.answer(Err(e)),
                 Ok(Some(t)) if !wait.permissions || objects.permissions(wait.object).is_some() => {
-                    let result = self.read(objects, &scene, world, &t, now, wait.permissions);
+                    if wait.media {
+                        if !crate::build::can_modify(world, t.idx)
+                            || crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn)
+                        {
+                            wait.call.answer(Err(not_allowed("media settings require Modify on a rezzed prim")));
+                            continue;
+                        }
+                        if wait.media_tag.is_none() {
+                            wait.media_tag = objects.request_media(&t, now);
+                            if wait.media_tag.is_none() {
+                                wait.call.answer(Err(err(ErrorCode::Busy, "media read queue is full")));
+                                continue;
+                            }
+                        }
+                        if wait.media_tag.is_some_and(|tag| objects.media_pending(tag, now)) && now < wait.deadline {
+                            self.gets.push(wait);
+                            continue;
+                        }
+                    }
+                    let result = self.read(objects, &scene, world, &t, now, wait.permissions).and_then(|mut result| {
+                        if wait.media {
+                            let Some((tag, data)) = objects.media_baseline(&t, now).filter(|(tag, _)| Some(*tag) == wait.media_tag) else {
+                                return Err(err(ErrorCode::NotReady, "ObjectMedia capability did not return the selected prim"));
+                            };
+                            result["media_revision"] = json!(format!("media-{tag}"));
+                            result["media_faces"] = json!(media::redacted_faces(&data.faces));
+                        }
+                        Ok(result)
+                    });
                     wait.call.answer(result);
                 }
                 Ok(_) if now >= wait.deadline => wait.call.answer(Err(err(
@@ -2277,6 +2324,7 @@ impl Building {
                         && (if *description { &p.description } else { &p.name }).as_str() == value.as_str()
                 }),
                 Expect::General(wanted) => wanted.seen(objects, world, sent.object),
+                Expect::Media(wanted) => objects.media_verified(&wanted.target, wanted.tag, &wanted.faces, now),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
                     .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == *wanted),

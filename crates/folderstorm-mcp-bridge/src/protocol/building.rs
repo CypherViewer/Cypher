@@ -209,7 +209,7 @@ fn object_get_schema() -> Value {
     json!({
         "type": "object",
         "properties": {"object_id": id(OBJECT_ID), "permissions": {"type":"boolean", "default":false,
-            "description":"Request current permission masks. Required for each prim named in build_object_link, build_object_unlink, build_object_edit or build_object_next_owner_set."}},
+            "description":"Request current permission masks. Required for each prim named in build_object_link, build_object_unlink, build_object_edit or build_object_next_owner_set."},"media":{"type":"boolean","default":false,"description":"Fetch authorized ObjectMedia settings and an edit revision; URL strings remain redacted."}},
         "required": ["object_id"],
         "additionalProperties": false
     })
@@ -262,8 +262,8 @@ fn edit_schema() -> Value {
         "properties":{
             "object_id": id(OBJECT_ID),
             "revision":id(EDIT_REVISION),
-            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return","sale","include_in_search","group","deed_to_group","group_share","everyone_move","everyone_copy"]},
-            "value":{"oneOf":[{"type":"string","maxLength":127},{"type":"boolean"},{"type":"object","additionalProperties":false,"required":["type","price"],"properties":{"type":{"enum":["none","original","copy","contents"]},"price":{"type":"integer","minimum":0,"maximum":2147483647}}}],"description":"Text or click action; exact group UUID for group/deed_to_group; boolean for search/sharing; sale type and nonnegative price for sale."},
+            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return","sale","include_in_search","group","deed_to_group","group_share","everyone_move","everyone_copy","media"]},
+            "value":{"oneOf":[{"type":"string","maxLength":127},{"type":"boolean"},{"type":"object","additionalProperties":false,"required":["type","price"],"properties":{"type":{"enum":["none","original","copy","contents"]},"price":{"type":"integer","minimum":0,"maximum":2147483647}}},{"type":"object","additionalProperties":false,"required":["media_revision","face"],"properties":{"media_revision":{"type":"string"},"face":{"type":"integer","minimum":0,"maximum":63},"changes":{"type":"object"},"remove":{"const":true}}}],"description":"Text or click action; exact group UUID for group/deed_to_group; boolean for search/sharing; sale type and nonnegative price for sale."},
             "offset":vector(3,-64.0,64.0,"For duplicate only, native region-space displacement in metres."),
             "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
             "all":all_children()

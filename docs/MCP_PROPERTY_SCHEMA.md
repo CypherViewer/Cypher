@@ -48,7 +48,7 @@ The matrix covers the integrated native Build adapters exposed through MCP. All 
 | Features: flex, light, projector, animated mesh and reflection probes | `build_object_feature` requires a received volume, fresh permission revision and effective Modify. Coupled flex/probe changes require confirmed root Modify. New projector texture requires effective Copy, Modify and Transfer on an inventory item | `feature.*`. Supported compound native transitions are confirmed together. Sculpt/mesh conversion for parametric reflection probes is refused |
 | Physics: shape, friction, density, gravity multiplier, restitution, physical material, physical/phantom/temporary flags (`build/ui/features.rs`) | `build_object_physics` requires effective Modify and current revision. Per-link parameter writes also require fresh complete `physics.revision`. Flags only on root. Native material preset code supported | `physics.*` where capability response provides values. No mass or collision dimensions inferred. Unverified mesh shape changes and root shape None are refused. Collision visualization remains UI-only |
 | Texture: color/opacity, glow, fullbright, UV transform, bump, shiny and mapping (`build/ui/texture`) | `build_object_surface` requires effective Modify on an eligible nonphysical rezzed prim. Selected faces or all faces. Replacement inventory textures require effective Copy, Modify and Transfer | `face.color`, `face.glow`, `face.fullbright`, `face.uv_*` and legacy bump/shiny/mapping. This path refuses PBR faces |
-| Texture: legacy normal/specular maps, alpha modes, PBR materials and overrides | `build_object_material` requires effective Modify on a nonphysical rezzed prim and a current object revision that includes override state. Selected faces or all faces. Replacement inventory material/map items require effective Copy, Modify and Transfer. Supports native legacy patch/reset, PBR asset selection/override/reset | Permission-filtered legacy definitions, stored PBR override values, anonymous texture states and media presence. Effective protected base asset values and identities remain unavailable. Media settings and independent occlusion are unsupported |
+| Texture: legacy normal/specular maps, alpha modes, PBR materials and overrides | `build_object_material` requires effective Modify on a nonphysical rezzed prim and a current object revision that includes override state. Selected faces or all faces. Replacement inventory material/map items require effective Copy, Modify and Transfer. Supports native legacy patch/reset, PBR asset selection/override/reset | Permission-filtered legacy definitions, stored PBR override values, anonymous texture states and media presence. Effective protected base asset values and identities remain unavailable. Media settings use the guarded ObjectMedia capability. Independent occlusion remains outside the simulator material model |
 | Contents (`build/ui/contents.rs`) | `object_contents_list`, put/rename/remove, take, script creation and script tools with fresh contents snapshot and applicable personal ownership, effective Modify and item rights | Contents are a separate permission-filtered snapshot. Passive capture can record only bounded aggregate counts, age and inventory serial from an existing verified listing. Protected asset IDs remain hidden |
 | Arrangement: align, grid snap, transform handles and reversible batches (`build/edits.rs`, `build/ui/tools.rs`) | `build_objects_align`, `build_objects_snap_xy` require distinct current-region roots with native Move and fresh permission revisions. `build_batch_preview`, `build_batch_start`, `build_batch_status`, `build_batch_cancel`, `build_batch_restore_preview` reuse ordinary guarded operations and selected-value checks | Loaded-linkset bounds, grid transforms, per-step receipts and conflict-aware restoration. UI clipboard, visual transform handles and edit-history interface operations remain local. Asset-changing, material-preset and topology changes are excluded from reversible batches |
 | Particles, media configuration and other specialist editors | No generic MCP editor for these fields | Unsupported mutation. Native particle, attached-sound, media-presence and texture-animation configuration and bound/pending LOD are observed without URLs or asset IDs |
@@ -329,3 +329,19 @@ membership, native deed power, owner Transfer and group Move. The operation
 awaits simulator readback. A resident-to-resident ownership transfer uses
 the native sale or inventory transfer protocol; the General editor does
 not grant arbitrary administrative ownership changes.
+
+### Native media face settings
+
+Call `build_object_get` with `media:true` on an eligible rezzed prim to
+read each face's settings and a separate media revision. Current and home
+URL strings and whitelist entries are redacted; presence and counts are
+reported. Use `build_object_edit` with `action:"media"` and a value
+containing `media_revision`, `face`, and either `changes` or
+`remove:true`. Settings accept the native ObjectMedia keys: home/current
+URL (HTTP(S), about:blank, or empty), interaction and control masks,
+dimensions, controls, autoplay, looping, scale, zoom, first-click
+interaction, alternative-image and whitelist options. Unselected face
+entries and unrequested keys are preserved from the current received
+ObjectMedia data. The viewer acknowledges the update and independently
+reads the capability again before confirming the change. Revision and
+topology changes invalidate an edit.
