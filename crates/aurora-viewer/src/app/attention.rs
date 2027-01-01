@@ -536,6 +536,23 @@ impl App {
     }
 }
 
+/// Whether this viewer's thread desktop currently receives user input. UOI_IO is
+/// false on a locked/secure desktop even when a previous foreground notification lingers.
+#[cfg(windows)]
+pub(super) fn interactive_desktop() -> bool {
+    use windows_sys::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_IO};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    let mut input = 0i32;
+    // SAFETY: query the current thread's borrowed desktop handle into a BOOL; the
+    // handle is not owned here and must not be closed.
+    unsafe {
+        let desktop = GetThreadDesktop(GetCurrentThreadId());
+        !desktop.is_null()
+            && GetUserObjectInformationW(desktop, UOI_IO, (&mut input as *mut i32).cast(), 4, std::ptr::null_mut()) != 0
+            && input != 0
+    }
+}
+
 /// The window is the foreground window and not minimized.
 #[cfg(windows)]
 pub(super) fn window_in_front(window: &winit::window::Window) -> bool {

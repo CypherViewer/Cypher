@@ -53,6 +53,7 @@ pub struct Native {
     /// anchor, `movelock::blocks_walk`).
     pub blocks_walk: bool,
     pub focused: bool,
+    pub background_input_available: bool,
     pub pointer: Option<Pointer>,
 }
 
@@ -1263,6 +1264,10 @@ pub enum Control {
     Mouselook(bool),
     Fire,
     Held(Vec<super::held_input::Request>),
+    AutomationMode {
+        background_inputs: Option<bool>,
+        foreground_rendering: Option<bool>,
+    },
     Aim(f32, f32),
     Pointer(f32, f32),
     Message(Option<Uuid>, String),
@@ -1388,6 +1393,23 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
             Some("mouselook") => {
                 known(args, &["action", "enabled"])?;
                 Control::Mouselook(args["enabled"].as_bool().ok_or_else(|| invalid("expected enabled boolean"))?)
+            }
+            Some("automation_mode") => {
+                known(args, &["action", "background_inputs", "foreground_rendering"])?;
+                let flag = |key: &str| -> Result<Option<bool>, ToolError> {
+                    args.get(key)
+                        .map(|value| value.as_bool().ok_or_else(|| invalid(format!("expected boolean {key}"))))
+                        .transpose()
+                };
+                let background_inputs = flag("background_inputs")?;
+                let foreground_rendering = flag("foreground_rendering")?;
+                if background_inputs.is_none() && foreground_rendering.is_none() {
+                    return Err(invalid("give at least one automation mode setting"));
+                }
+                Control::AutomationMode {
+                    background_inputs,
+                    foreground_rendering,
+                }
             }
             Some("held_input") => {
                 known(args, &["action", "keys", "duration_ms"])?;

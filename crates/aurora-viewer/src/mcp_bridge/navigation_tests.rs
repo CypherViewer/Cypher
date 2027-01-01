@@ -1251,3 +1251,27 @@ fn ordinary_pointer_and_lsl_left_button_capture_are_supported() {
     assert_eq!(status["script_buttons"]["left"]["exclusive"], true);
     assert_eq!(status["script_buttons"]["mouselook_left"]["captured"], false);
 }
+
+#[test]
+fn automation_mode_is_explicit_and_reset_by_login_or_cancel() {
+    let mut desk = Desk::default();
+    desk.set_login(1, Some("vs-first".into()));
+    assert!(!desk.automation_mode.enabled());
+    desk.set_automation_mode(Some(true), Some(true));
+    assert!(desk.automation_mode.background_inputs && desk.automation_mode.foreground_rendering);
+    desk.set_automation_mode(None, Some(false));
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
+    let now = Instant::now();
+    desk.held_input.replace(
+        super::held_input::Request::parse(&json!({"keys":["forward", "turn_left"], "duration_ms":1000})).expect("valid hold"),
+        now,
+    );
+    desk.set_automation_mode(Some(false), None);
+    assert!(!desk.held_input.active(now));
+    desk.set_automation_mode(Some(true), Some(true));
+    desk.cancel_activity();
+    assert!(!desk.automation_mode.enabled());
+    desk.set_automation_mode(Some(true), Some(true));
+    desk.set_login(2, Some("vs-next".into()));
+    assert!(!desk.automation_mode.enabled());
+}

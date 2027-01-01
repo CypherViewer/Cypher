@@ -318,7 +318,11 @@ impl App {
     }
 
     fn hold_cursor_from(&mut self, focus: bool, origin: (f32, f32)) {
-        if self.gfx.is_none() || self.clicks.scripted() {
+        if self.gfx.is_none()
+            || self.clicks.scripted()
+            || !self.focused
+            || crate::mcp_bridge::automation_mode().background_inputs && !self.mcp_input_focused()
+        {
             // AURORA_DEMO_CLICKS: several camera drags a second must not
             // take the real cursor of someone using the PC
             return;
@@ -373,6 +377,7 @@ impl App {
     /// shown and released where it is; mouselook takes it again when the
     /// window has the focus back.
     pub(super) fn release_cursor(&mut self, focus_lost: bool) {
+        let focus_lost = focus_lost || !self.focused || crate::mcp_bridge::automation_mode().background_inputs && !self.mcp_input_focused();
         if self.gfx.is_none() {
             // the window is the frame's for now: forgetting the hold here
             // left the cursor hidden and locked for good. A Wayland release
@@ -440,6 +445,9 @@ impl App {
     }
 
     fn move_cursor(&mut self, (x, y): (f32, f32)) {
+        if crate::mcp_bridge::automation_mode().background_inputs && !self.mcp_input_focused() {
+            return;
+        }
         let Some(g) = &self.gfx else {
             return;
         };

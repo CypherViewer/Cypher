@@ -5,6 +5,28 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Explicit temporary automation policy for this login. Defaults to ordinary foreground input and pacing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Mode {
+    pub background_inputs: bool,
+    pub foreground_rendering: bool,
+}
+
+impl Mode {
+    pub fn enabled(self) -> bool {
+        self.background_inputs || self.foreground_rendering
+    }
+
+    pub fn patch(&mut self, background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
+        if let Some(enabled) = background_inputs {
+            self.background_inputs = enabled;
+        }
+        if let Some(enabled) = foreground_rendering {
+            self.foreground_rendering = enabled;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Forward,
@@ -213,6 +235,23 @@ impl Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renewing_a_combined_hold_before_expiry_keeps_both_levels_continuous() {
+        let start = Instant::now();
+        let keys = json!({"keys":["forward", "turn_left"], "duration_ms":1000});
+        let mut lease = Lease::default();
+        lease.replace(Request::parse(&keys).expect("hold"), start);
+        let renewal = start + Duration::from_millis(700);
+        assert_eq!(lease.frame(true, renewal), vec![Key::Forward, Key::TurnLeft]);
+        lease.replace(Request::parse(&keys).expect("renewal"), renewal);
+        assert_eq!(
+            lease.frame(true, start + Duration::from_millis(1100)),
+            vec![Key::Forward, Key::TurnLeft]
+        );
+        lease.cancel("manual_movement");
+        assert!(lease.frame(true, start + Duration::from_millis(1200)).is_empty());
+    }
 
     #[test]
     fn replace_expire_and_cancel_only_owned_keys() {

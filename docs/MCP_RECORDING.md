@@ -877,3 +877,10 @@ specified interval. The report includes observed distance, original elapsed
 anchor and search bounds. Missing samples, excessive gaps, expired history and
 region transitions before the crossing invalidate the anchor. The aligned trial
 grid then uses the existing nearest-observation policy.
+
+
+### Background simulated control and rendering mode
+
+`navigation_control` with `action: "automation_mode"` and either or both `background_inputs` and `foreground_rendering` sets temporary per-login options. The viewer defaults both to false. Use `navigation_status` to inspect the resulting `automation_mode`, `focused`, `background_input_available` and held-input state. Background input uses the same native movement levels, script-captured clicks, viewport coordinates and mouselook deltas as ordinary MCP controls. It does not send operating-system keys, move the system pointer or capture the unfocused desktop cursor. Secure or locked desktops detected by the viewer, minimize, loss of world state, manual viewer input, cancellation and permission revocation release held controls. A focus change releases a spanning pointer gesture; a separately authorized background press is admitted only in an available viewport. Both options clear at logout, access revocation and the green automation Cancel control. The render option removes the background frame cap for that login while preserving the configured foreground/CLI cap, other viewer peer throttling, power/thermal throttling and intentional minimized gaming mode. It does not promise frame throughput the GPU cannot sustain.
+
+For continuous driving, renew overlapping finite holds before their deadline. Combining `forward` and `turn_left` in one lease keeps both native levels present. Use a lookahead target on a continuous route, keep throttle held during turns, reduce the command rate only as needed, and release all levels on stop. Record actual control and motion timing to distinguish vehicle behavior from input timing.

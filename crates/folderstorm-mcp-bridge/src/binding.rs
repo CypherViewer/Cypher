@@ -103,7 +103,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 6),     // Folderstorm: navigation (phase 3, part 4)
+    (NAVIGATION, 7),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
@@ -284,6 +284,7 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         let required = match arguments["action"].as_str() {
             Some("pointer_move") => 5,
             Some("input_sequence") => 6,
+            Some("automation_mode") => 7,
             Some("held_input")
                 if arguments["keys"]
                     .as_array()
@@ -642,6 +643,10 @@ mod tests {
         let right = serde_json::json!({"action":"held_input","keys":["mouse_right"],"duration_ms":200});
         assert_eq!(check_arguments(&old, spec, &right).unwrap_err().code, ErrorCode::Unsupported);
         assert!(check_arguments(&capabilities(), spec, &right).is_ok());
+        let mode = serde_json::json!({"action":"automation_mode","background_inputs":true,"foreground_rendering":true});
+        old.insert(NAVIGATION.into(), 6);
+        assert_eq!(check_arguments(&old, spec, &mode).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &mode).is_ok());
     }
 
     #[test]

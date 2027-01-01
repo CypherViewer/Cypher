@@ -1141,6 +1141,15 @@ pub fn held_input_set(requests: Vec<held_input::Request>) {
     with(|rt| rt.desk.held_input.replace_sequence(requests, Instant::now()));
 }
 
+/// Temporary automation policy, scoped to the current login and cleared on cancel/access loss.
+pub fn automation_mode() -> held_input::Mode {
+    with(|rt| rt.desk.automation_mode)
+}
+
+pub fn set_automation_mode(background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
+    with(|rt| rt.desk.set_automation_mode(background_inputs, foreground_rendering));
+}
+
 pub fn held_input_cancel(reason: &'static str) {
     with(|rt| rt.desk.held_input_cancel(reason, Instant::now()));
 }

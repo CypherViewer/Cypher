@@ -51,6 +51,7 @@ impl App {
                 mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
                 focused: self.mcp_input_focused(),
+                background_input_available: self.mcp_background_input_available(),
                 pointer: self.gfx.as_ref().map(|gfx| {
                     let (width, height) = gfx.renderer.size();
                     navigation::Pointer {
@@ -102,6 +103,10 @@ impl App {
         self.assistant_release_due();
         if !self.in_world() {
             mcp_bridge::held_input_cancel("world_unavailable");
+            self.assistant_cancel_mouse();
+        } else if mcp_bridge::automation_mode().background_inputs && !self.mcp_background_input_available() {
+            mcp_bridge::held_input_cancel("background_input_unavailable");
+            mcp_bridge::set_automation_mode(Some(false), None);
             self.assistant_cancel_mouse();
         }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
@@ -775,6 +780,19 @@ impl App {
                     self.toggle_mouselook();
                 }
                 return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
+            }
+            Control::AutomationMode {
+                background_inputs,
+                foreground_rendering,
+            } => {
+                if background_inputs == Some(true) && !self.mcp_background_input_available() {
+                    return Err(denied());
+                }
+                mcp_bridge::set_automation_mode(background_inputs, foreground_rendering);
+                if background_inputs == Some(false) {
+                    self.assistant_cancel_mouse();
+                }
+                return Ok(());
             }
             Control::Held(requests) => {
                 let keys = || requests.iter().flat_map(|request| request.keys.iter().copied());

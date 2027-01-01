@@ -223,6 +223,7 @@ pub struct Desk {
     /// part 4).
     nav: Navigator,
     pub(super) held_input: super::held_input::Lease,
+    pub(super) automation_mode: super::held_input::Mode,
     /// Folderstorm: this login's content snapshots, reads and saves.
     content: Content,
     /// Folderstorm: this login's object snapshots, listings and watches.
@@ -505,6 +506,8 @@ impl Desk {
             let ours = self.nav.moving_tool().is_some();
             let result = navigation::status(cx, &self.nav, ours, now).map(|mut value| {
                 value["held_input"] = self.held_input.status(now);
+                value["automation_mode"] = json!(self.automation_mode);
+                value["background_input_available"] = json!(cx.nav.native.background_input_available);
                 value
             });
             return call.answer(result);
@@ -1225,6 +1228,10 @@ impl Desk {
             self.touch_grants.clear();
         }
         self.permissions = permissions;
+        if self.automation_mode.enabled() && decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse {
+            self.automation_mode = Default::default();
+            self.held_input_cancel("permissions_changed", Instant::now());
+        }
     }
 
     /// The login generation now and its `viewer_session`, given each frame
@@ -1233,6 +1240,7 @@ impl Desk {
     /// `session_changed`. Changes already sent wait for their answer.
     pub fn set_login(&mut self, generation: u64, session: Option<String>) {
         if self.session != session {
+            self.automation_mode = Default::default();
             self.held_input.clear();
         }
         self.session = session;
@@ -1244,6 +1252,7 @@ impl Desk {
         self.refuse_waiting(&refusal);
         // Folderstorm: a move or teleport under way belonged to the old login
         self.nav.login_changed(Instant::now());
+        self.automation_mode = Default::default();
         self.held_input.clear();
         // Folderstorm: the old login's receipts and plans go (Activity
         // lines stay)
@@ -1394,6 +1403,7 @@ impl Desk {
         self.nav.automation_in_progress()
             || self.testing.automation_in_progress()
             || self.held_input.active(Instant::now())
+            || self.automation_mode.enabled()
             || self.recordings.automation_in_progress()
             || self.build_batches.busy()
             || self.scenario.active()
@@ -1872,6 +1882,14 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn set_automation_mode(&mut self, background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
+        let previous = self.automation_mode;
+        self.automation_mode.patch(background_inputs, foreground_rendering);
+        if previous.background_inputs && !self.automation_mode.background_inputs {
+            self.held_input_cancel("background_input_disabled", Instant::now());
+        }
+    }
+
     pub fn held_input_cancel(&mut self, reason: &'static str, now: Instant) {
         let active = self.held_input.active(now);
         self.held_input.cancel(reason);

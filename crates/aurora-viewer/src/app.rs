@@ -8689,10 +8689,11 @@ impl App {
     fn session_locked(&mut self) -> Option<bool> {
         #[cfg(target_os = "linux")]
         {
-            if !self.settings.audio.mute_when_minimized {
+            let automation = crate::mcp_bridge::automation_mode().background_inputs;
+            if !self.settings.audio.mute_when_minimized && !automation {
                 return None;
             }
-            if self.session_lock.is_none() && self.window_hidden.on_wayland() {
+            if self.session_lock.is_none() && (self.window_hidden.on_wayland() || automation) {
                 self.session_lock = Some(crate::session_lock::SessionLock::follow());
             }
             self.session_lock.as_ref().map(crate::session_lock::SessionLock::locked)
@@ -11329,10 +11330,27 @@ impl App {
         self.gfx.as_ref().is_some_and(|gfx| attention::window_in_front(&gfx.window))
     }
 
+    /// An unfocused but interactive desktop may host opt-in internal world input.
+    /// A secure/locked desktop or a minimized window cannot renew it.
+    fn mcp_background_input_available(&self) -> bool {
+        if self.gfx.as_ref().is_some_and(|gfx| gfx.window.is_minimized() == Some(true)) || !self.in_world() {
+            return false;
+        }
+        #[cfg(windows)]
+        if !attention::interactive_desktop() {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if self.session_lock.as_ref().is_some_and(crate::session_lock::SessionLock::locked) {
+            return false;
+        }
+        true
+    }
+
     fn mcp_held_input_allowed(&self) -> bool {
         self.in_world()
             && !self.exit_prompt.open
-            && self.mcp_input_focused()
+            && (self.mcp_input_focused() || crate::mcp_bridge::automation_mode().background_inputs && self.mcp_background_input_available())
             && !self.avatar_studio.active
             && !self.studio_transition.busy()
             && !self.joystick.active
@@ -11449,11 +11467,12 @@ impl App {
                 || self.controls_pad_yaw != 0.0
                 || self.joystick.motion.player_movement_input()
                 || self.game_control_has_movement();
-        let automation_allowed = self.mcp_held_input_allowed() && !typing && !manual_input && self.autopilot.is_none();
+        let automation_typing = typing && (self.mcp_input_focused() || web_or_popup);
+        let automation_allowed = self.mcp_held_input_allowed() && !automation_typing && !manual_input && self.autopilot.is_none();
         if !automation_allowed {
-            let reason = if !self.mcp_input_focused() {
+            let reason = if !self.mcp_input_focused() && !crate::mcp_bridge::automation_mode().background_inputs {
                 "focus_lost"
-            } else if typing {
+            } else if automation_typing {
                 "keyboard_focus"
             } else if manual_input {
                 "manual_movement"
@@ -17075,9 +17094,10 @@ impl App {
         let foreground = self.in_front();
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
         let foreground = foreground || self.hosted.as_ref().is_some_and(cypher_headless::Hosted::watching);
+        let foreground_rendering = crate::mcp_bridge::automation_mode().foreground_rendering && self.in_world();
         let cap = frame_cap(
             &self.settings,
-            foreground,
+            foreground || foreground_rendering,
             self.in_world(),
             monitor_hz,
             timed,
@@ -29984,7 +30004,11 @@ impl ApplicationHandler for App {
                 self.numeric_drag.cancel();
                 self.build.reset_selection_wheel();
                 self.focused = false;
-                crate::mcp_bridge::held_input_cancel("focus_lost");
+                // Preserve movement leases only for the explicitly enabled background mode.
+                // A pointer gesture crossing the focus boundary must release rather than re-click.
+                if !crate::mcp_bridge::automation_mode().background_inputs || self.assistant_mouse_held() {
+                    crate::mcp_bridge::held_input_cancel("focus_lost");
+                }
                 self.assistant_cancel_mouse();
                 self.down.clear();
                 // (the release of a button held when the focus goes never comes)
