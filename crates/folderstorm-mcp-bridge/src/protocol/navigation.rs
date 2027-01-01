@@ -144,18 +144,27 @@ pub const NAVIGATION_TOOLS: &[ToolSpec] = &[
         also: Some(Class::Interact),
         ..change(
             CONTROL,
-            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Verify the simulator's response with navigation_status before the next action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured mouselook button once. Requires client_request_id.",
+            "Control this avatar. sit requires a nearby object_id. unsit requires the current seat_object_id or seat_root_id as object_id. stand accepts the same guard or no target. Sit and stand wait for confirmed simulator seating or return an unconfirmed timeout; navigation_status reports pending and last seat outcomes before another action. face sets yaw_degrees (0 east, 90 north), optionally pitch_degrees. mouselook requires enabled. fire taps a script-captured ordinary or mouselook left button once. pointer_move sets ordinary viewport pixel coordinates. held_input replaces the held movement keys, mouse_left and mouse_right for duration_ms (empty keys releases all). input_sequence runs up to 32 timed holds or empty release intervals, at most 30000 ms total. mouse_delta applies relative mouselook motion in pixels. Authorized simulated inputs are foreground-independent by default. automation_mode independently sets background_inputs and foreground_rendering for this login only; the latter keeps the ordinary foreground frame cap while unfocused, subject to power and resource limits. Requires client_request_id.",
             || {
                 json!({
                     "type":"object", "additionalProperties":false, "required":["action"],
-                    "properties":{"action":{"type":"string","enum":["sit","stand","unsit","face","mouselook","fire"]},
+                    "properties":{"action":{"type":"string","enum":["sit","stand","unsit","face","mouselook","fire","held_input","input_sequence","mouse_delta","pointer_move","automation_mode"]},
                     "object_id":{"type":"string","format":"uuid","description":"Required for sit and unsit. Optional for stand. A guarded stand or unsit fails unless this is the confirmed seat prim or its root."},
                     "enabled":{"type":"boolean"},
+                    "background_inputs":{"type":"boolean","description":"Allow internal simulated world inputs while the viewer is unfocused on an interactive desktop; true by default. Set false to require foreground for this login."},
+                    "foreground_rendering":{"type":"boolean","description":"Use the configured foreground frame cap while unfocused, subject to power and peer resource limits."},
+                    "keys":{"type":"array","uniqueItems":true,"maxItems":11,"items":{"type":"string","enum":["forward","back","turn_left","turn_right","strafe_left","strafe_right","up","down","brake","mouse_left","mouse_right"]}},
+                    "duration_ms":{"type":"integer","minimum":100,"maximum":5000},
+                    "steps":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["keys","duration_ms"],"properties":{"keys":{"type":"array","uniqueItems":true,"maxItems":11,"items":{"type":"string","enum":["forward","back","turn_left","turn_right","strafe_left","strafe_right","up","down","brake","mouse_left","mouse_right"]}},"duration_ms":{"type":"integer","minimum":100,"maximum":5000}}}},
+                    "x":{"type":"number","minimum":0,"maximum":32768,"description":"Ordinary viewport physical pixel X from the left edge."},
+                    "y":{"type":"number","minimum":0,"maximum":32768,"description":"Ordinary viewport physical pixel Y from the top edge."},
+                    "dx":{"type":"number","minimum":-500,"maximum":500},
+                    "dy":{"type":"number","minimum":-500,"maximum":500},
                     "yaw_degrees":{"type":"number","minimum":-360,"maximum":360},
                     "pitch_degrees":{"type":"number","minimum":-89,"maximum":89}}
                 })
             },
-            Duration::from_secs(10),
+            Duration::from_secs(15),
         )
     },
     ToolSpec {

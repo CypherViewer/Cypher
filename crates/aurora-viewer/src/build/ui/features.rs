@@ -20,7 +20,8 @@
 use super::common::{Edit, check, color_swatch, combo, label, linear_to_srgb, row, small};
 use super::{Confirm, Env, FeaturesClip, PickTarget};
 use crate::build::edits::{
-    CLICK_ACTION_SIT, CLICK_ACTION_TOUCH, Extra, FLEX_DEFAULT, LIGHT_DEFAULT, LIGHT_IMAGE_DEFAULT, PHYSICS_SHAPE_NONE, PROBE_DEFAULT,
+    CLICK_ACTION_SIT, CLICK_ACTION_TOUCH, Extra, FLEX_DEFAULT, LIGHT_DEFAULT, LIGHT_IMAGE_DEFAULT, PHYSICS_SHAPE_NONE, PROBE_BOX,
+    PROBE_DEFAULT, PROBE_DYNAMIC, PROBE_MIRROR, PROBE_UPDATE, probe_update_flags,
 };
 use crate::build::{BuildSettings, BuildTool};
 use crate::theme::Palette;
@@ -79,12 +80,6 @@ fn physics_shape_choices(child_selected: bool, prim_allowed: bool, current: Opti
 /// PHYSICS_SHAPE_PRIM (LLViewerObject::PHYSICS_SHAPE_*).
 const PHYSICS_SHAPE_PRIM: u8 = 0;
 
-/// Reflection probe flags (LLReflectionProbeParams).
-const PROBE_BOX: u8 = 0x01;
-const PROBE_DYNAMIC: u8 = 0x02;
-const PROBE_MIRROR: u8 = 0x04;
-const PROBE_UPDATE: u8 = PROBE_DYNAMIC | PROBE_MIRROR;
-
 fn probe_updates() -> [(&'static str, u8); 4] {
     [
         (aurora_i18n::tr!("build-ui-features-probe-static"), 0),
@@ -92,12 +87,6 @@ fn probe_updates() -> [(&'static str, u8); 4] {
         (aurora_i18n::tr!("build-ui-features-probe-mirror-environment"), PROBE_MIRROR),
         (aurora_i18n::tr!("build-ui-features-probe-mirror-everything"), PROBE_UPDATE),
     ]
-}
-
-/// LLPanelVolume::onCommitProbe: mirrors are boxes; keep unrelated flags.
-fn probe_update_flags(flags: u8, update: u8) -> u8 {
-    let flags = (flags & !PROBE_UPDATE) | (update & PROBE_UPDATE);
-    if flags & PROBE_MIRROR != 0 { flags | PROBE_BOX } else { flags }
 }
 
 #[cfg(test)]
@@ -437,12 +426,16 @@ fn set_flexible(tool: &mut BuildTool, world: &mut World, idx: usize, on: bool, c
         tool.set_flags(world, Some(false), None, Some(true));
         tool.set_extra(world, idx, Extra::Flexible(Some(FLEX_DEFAULT)));
     } else {
-        tool.set_flags(world, None, None, Some(false));
         tool.set_extra(world, idx, Extra::Flexible(None));
     }
     if let Some(mut v) = world.objects.get(idx).map(|o| o.volume) {
         v.path.curve_type = if on { LL_PCODE_PATH_FLEXIBLE } else { LL_PCODE_PATH_LINE };
         tool.set_shape(world, idx, v);
+    }
+    if !on {
+        // A flexible path is forced phantom by the simulator. Clearing the
+        // flag before reverting the path can be ignored by the simulator.
+        tool.set_flags(world, None, None, Some(false));
     }
 }
 

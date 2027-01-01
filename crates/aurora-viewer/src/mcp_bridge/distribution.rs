@@ -28,7 +28,7 @@ fn required(args: &Value, key: &str) -> Result<Uuid, ToolError> {
         .ok_or_else(|| invalid("expected a non-nil UUID"))
 }
 
-fn resident_visible(world: &World, id: Uuid) -> bool {
+pub(super) fn resident_visible(world: &World, id: Uuid) -> bool {
     !world.rlva.has("shownearby") && world.social.avatar_names.shows(NameScope::World, &id) && world.rlva_names_giver(id, false)
 }
 

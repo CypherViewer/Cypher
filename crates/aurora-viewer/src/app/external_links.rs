@@ -343,6 +343,12 @@ impl App {
             self.login_form.editing = true;
             self.login_form.adding = true;
         }
+        // An isolated live root starts without account cards or remember
+        // settings. Read only the explicitly authorized existing credential.
+        // The credential backend independently enforces this account scope.
+        if crate::test_root::saved_account_read_allowed(&key.0, &key.1) {
+            self.settings.remember_password = true;
+        }
         // set before the store is asked, so that the cards' first selection
         // (`ui::login::first_selection`) keeps this account
         self.login_form.auto_login = Some(key.clone());

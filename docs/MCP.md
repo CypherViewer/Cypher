@@ -72,7 +72,8 @@ Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {
 | Appearance | `outfits_list`, `outfit_wear`, `items_wear`, `items_take_off`, `worn_items`, `wait_for_bake` |
 | Camera, poses and gestures | `camera_get`, `camera_preset`, `camera_shot`, `camera_snapshot`, `camera_reset`, `pose_start`, `pose_update`, `pose_save`, `gesture_play` |
 | World and navigation | `world_location`, `world_parcel`, `world_nearby_objects`, `world_nearby_avatars`, `navigation_move_to`, `navigation_flying_set`, `navigation_teleport`, `navigation_status`, `navigation_stop` |
-| Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_object_edit`, `build_object_link`, `build_object_unlink`, `build_object_transform`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
+| Build | `build_rez_primitive`, `build_rez_inventory`, `object_rez_identify`, `build_object_get`, `build_property_catalogue`, `build_object_inspect`, `build_object_edit`, `build_object_link`, `build_object_unlink`, `build_object_transform`, `build_object_shape`, `build_object_surface`, `build_object_material`, `object_take`, `object_take_copy` |
+| Recording | `recording_capabilities`, `recording_create`, `recording_start`, `recording_update`, `recording_status`, `recording_query`, `recording_mark`, `recording_events`, `recording_stop`, `recording_list`, `recording_delete` ([recording guide](MCP_RECORDING.md)) |
 | Contents and next-owner permissions | `object_contents_list`, `object_contents_put`, `object_contents_rename`, `object_contents_remove`, `inventory_permissions_get`, `inventory_next_owner_set`, `build_object_next_owner_set` |
 | Notecards and scripts | `inventory_content_get`, `inventory_update_notecard`, `inventory_save_compile_script`, `object_script_create`, `object_script_get`, `object_script_preview`, `object_script_save_compile`, `object_script_status`, `object_script_set_running`, `object_script_reset` |
 | Offline script compilers | `lua_compile`, `lsl_compile` |
@@ -236,3 +237,72 @@ $cypherMcp = Join-Path $env:LOCALAPPDATA 'Programs\Cypher\cypher-mcp.exe'
 - Inventory trash and restore are supported. Permanent inventory deletion, purge and emptying Trash are excluded from MCP. Removing an item's contents from an object can be permanent.
 - The offline demo and local compiler are useful development tools. Simulation does not prove a script works in the grid's runtime. Validate products in-world under the relevant permissions, events and regional conditions.
 - MCP currently focuses on the tools listed above. Features not exposed by a native MCP tool, full headless operation, and viewing another running avatar's live session remain areas for future development.
+
+For versioned property discovery, selective batch reads and changes since a revision, see [MCP object property contract](MCP_PROPERTY_SCHEMA.md).
+
+### Effective Build permissions
+
+`build_object_get` reports `effective_rights` (simulator-provided per-agent root flags) and `action_permissions` (permission-level eligibility plus a reason). A personally owned no-mod object may be inspected. A non-owned object may be inspected and moved or have its surface edited only when the simulator grants the relevant effective permission, including delegated and group editing rights. Root translation/rotation can use Move without Modify; child transforms and scale require the native linked or stretch permissions. Name, description, surface and material changes require Modify. Link operations require effective linked-edit rights and fresh confirmed matching ownership across the named roots. Physical and worn editing have separate restrictions.
+
+The action report is a permission-level check; the operation planner still validates its target, parameters, parcel, required revision, inventory/asset permissions and other restrictions before sending. Owner/base/next-owner masks are returned only for confirmed personal ownership of the selected prim. Contents, delete, take and permissions management retain their stricter personal-ownership rules. Move/Modify or Copy/Transfer flags do not authorize export or reveal protected asset identities. Revocation is rechecked at send and invalidates the affected revision.
+
+For asynchronous, session-bound recordings, see [MCP local recording sessions](MCP_RECORDING.md).
+
+### MCP activity and cancellation
+
+Accepted automation draws a green perimeter gradient and a top-centre **MCP automation active** banner. Idle connections, viewer status and routine diagnostic polls do not keep the indicator visible. Long-running calls, script tests, scheduled and active recording sessions and held controls remain visible, including after an early operation receipt. Prepared recordings that have not started leave the viewport clear.
+
+Select **Click here to cancel** to cancel the current automation generation. Queued requests from that generation are invalidated before they can reach the viewer. Assistant-owned movement and script runs stop, active recordings finalize with their data preserved, camera work and other waiting calls (including recording queries) are refused, and the viewer attempts the native cancellation of an in-flight teleport. Previously committed grid changes may still settle and their receipts remain available. The MCP listener stays connected; a genuinely new operation can be submitted after cancellation. Manual camera, movement and other ordinary input remain available.
+
+
+### Held movement and mouselook input
+
+Navigation capability version 5 adds ordinary viewport pointer and LSL button capture to bounded in-world control. A
+`navigation_control` action of `held_input` replaces the complete set of
+automation-owned controls for 100 to 5000 milliseconds. Supply a new
+`client_request_id` when renewing or replacing a lease.
+
+```json
+{"action":"held_input","keys":["forward","turn_left"],"duration_ms":1200,"client_request_id":"drive-1"}
+```
+
+Keys are `forward`, `back`, `turn_left`, `turn_right`, `strafe_left`,
+`strafe_right`, `up`, `down`, `brake` and `mouse_left`. An empty list
+releases the automation controls. For ordered inputs, use `input_sequence` with a
+`steps` array of up to 32 `{ "keys": [...], "duration_ms": ... }` holds (30 s total).
+`mouse_right` uses the native context menu and camera orbit drag in ordinary
+view, or held zoom in mouselook. LSL has separate normal and mouselook left
+button controls.
+Empty steps are timed release intervals; missed steps expire rather than being
+replayed after a delayed frame. Cancellation releases the entire sequence.
+The status also exposes `last_release_reason` to distinguish timer expiry,
+explicit release, physical input, focus loss and restricted camera or pointer.
+Use `navigation_status.held_input` to
+inspect the active lease and remaining milliseconds.
+
+Controls follow the viewer's movement paths, including seated control
+capture and native permissions. Brake is available where the ordinary
+avatar brake is supported. Vehicle braking depends on the vehicle's
+own captured controls. Mouse left works in ordinary viewport and mouselook
+mode. In ordinary mode, `pointer_move` sets framebuffer pixel coordinates from
+the upper-left corner; `navigation_status.pointer` reports the current pixel,
+viewport dimensions and whether viewer UI covers the pointer. Viewer panels
+retain priority. A held left click follows normal HUD/world picking, or sends
+`CONTROL_LBUTTON` when a script captures it exclusively. Mouselook uses the
+native `CONTROL_ML_LBUTTON` capture or world-touch path. `fire` taps the
+currently captured script button once, in either mode. `navigation_status.script_buttons`
+reports script capture and exclusive ownership for both modes. `mouse_delta` applies a
+relative mouselook motion of up to 500 pixels in either axis. Positive
+dx moves right, positive dy moves down, with the viewer's sensitivity.
+
+```json
+{"action":"mouse_delta","dx":50,"dy":-12,"client_request_id":"aim-1"}
+```
+
+The viewport Cancel control, manual movement or mouse buttons, loss of
+focus, login change, access revocation, and lease expiry release held
+inputs. No operating-system keyboard or mouse events are generated.
+On Windows, input eligibility also checks the native foreground window and
+minimized state. The status reports this effective focus even if the window
+event has not arrived yet. Analog movement axis values remain outside this
+semantic digital input interface.

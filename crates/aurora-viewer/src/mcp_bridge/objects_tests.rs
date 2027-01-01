@@ -107,6 +107,7 @@ fn flags_all() -> u32 {
 
 fn ctx(world: &World) -> Ctx<'_> {
     Ctx {
+        legacy_textures: None,
         inv: &world.inventory,
         session: Session::Demo,
         worn: HashSet::new(),

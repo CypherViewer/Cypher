@@ -400,6 +400,10 @@ impl App {
     pub(super) fn director_films_after(&mut self, renderer: &mut Renderer) {
         let films = std::mem::take(&mut renderer.films);
         for film in films {
+            if crate::mcp_bridge::recording_camera_tag(film.tag) {
+                crate::mcp_bridge::recording_camera_drawn(film.tag, film.pixels);
+                continue;
+            }
             if film.tag & RENDER_TAG != 0 {
                 let answered = match self.director.films.job.as_mut() {
                     Some(job) => job.answer(film.tag, film.pixels),

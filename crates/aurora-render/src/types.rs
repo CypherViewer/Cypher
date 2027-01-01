@@ -3095,6 +3095,15 @@ impl ShaderWork {
     }
 }
 
+/// Completed timestamp observation from the existing asynchronous GPU readback
+/// for a native primary render packet. No extra timestamp queries or waits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrimaryGpuTime {
+    pub frame_index: u64,
+    pub milliseconds: f32,
+    pub harvested_at: std::time::Instant,
+}
+
 /// Per-frame statistics reported by the renderer.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderStats {
@@ -3146,6 +3155,7 @@ pub struct RenderStats {
     pub geometry_used: u64,
     pub records: u32,
     pub gpu_ms: Option<f32>,
+    pub primary_gpu_time: Option<PrimaryGpuTime>,
     /// The world pixels of the frame `gpu_ms` measures (a photo frame's are
     /// the photo's).
     pub gpu_pixels: u64,

@@ -22,7 +22,9 @@ use uuid::Uuid;
 impl App {
     fn local_assistant_view(&self) -> View<'_> {
         View {
+            legacy_textures: &self.scene.textures,
             world: &self.world,
+            recording_scene: Some(&self.scene),
             demo: self.demo,
             protected: &self.settings.inventory.protected,
             // as RLVa reads it (app/rlva.rs): the outfit write, then its
@@ -48,6 +50,19 @@ impl App {
                 pilot: self.autopilot.is_some(),
                 mouselook: self.camera.mouselook(),
                 blocks_walk: self.native_anchor.blocks_walk(self.world.agent.seated, self.world.agent.ground_sit),
+                focused: self.mcp_input_focused(),
+                background_input_available: self.mcp_background_input_available(),
+                pointer: self.gfx.as_ref().map(|gfx| {
+                    let (width, height) = gfx.renderer.size();
+                    navigation::Pointer {
+                        pixels: [self.cursor_pos.0.round() as i32, self.cursor_pos.1.round() as i32],
+                        viewport: [width, height],
+                        over_ui: self.ui_takes_pointer(),
+                        assistant_buttons: self.assistant_button_levels(),
+                        right_orbit: self.right_drag && self.right_gesture.orbit,
+                        mouselook_zoom: self.camera.mouselook_zoom_held(),
+                    }
+                }),
             },
             content_open: self.local_assistant_open_documents(),
             // Folderstorm: the gestures and the pose library (mcp-gestures.md)
@@ -84,7 +99,19 @@ impl App {
 
     /// Once per frame: the bridge's calls, then the changes due now.
     pub(super) fn local_assistant_frame(&mut self) {
+        self.world.legacy_materials = self.scene.legacy_mats.shared_ready();
         self.assistant_release_due();
+        if !self.in_world() {
+            mcp_bridge::held_input_cancel("world_unavailable");
+            self.assistant_cancel_mouse();
+        } else if (mcp_bridge::held_input_active() || mcp_bridge::automation_mode().foreground_rendering)
+            && !self.mcp_input_focused()
+            && !self.mcp_background_input_available()
+        {
+            mcp_bridge::held_input_cancel("background_input_unavailable");
+            mcp_bridge::set_automation_mode(None, Some(false));
+            self.assistant_cancel_mouse();
+        }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
         // the assistant saved (their new asset held on the inventory)
         if self.demo
@@ -176,6 +203,9 @@ impl App {
         // Folderstorm: an object's properties and contents (mcp-objects.md)
         for want in mcp_bridge::object_wants() {
             self.local_assistant_object_want(want);
+        }
+        for command in mcp_bridge::physics_wants() {
+            self.send(NetCommand::Build(command));
         }
         // Folderstorm: scripts inside objects (mcp-task-scripts.md)
         self.local_assistant_task_script_frame();
@@ -592,8 +622,12 @@ impl App {
     /// RezObject), checked for RLVa just before (mcp-building.md). Sent
     /// once: never again automatically.
     fn local_assistant_build(&mut self, call: Pending, reply: serde_json::Value, send: mcp_bridge::building::Send) {
-        let command = NetCommand::Build(send.command.clone());
-        if !self.world.rlva_allows_command(&command, Uuid::nil()) {
+        let commands = std::iter::once(&send.command)
+            .chain(&send.followups)
+            .cloned()
+            .map(NetCommand::Build)
+            .collect::<Vec<_>>();
+        if commands.iter().any(|command| !self.world.rlva_allows_command(command, Uuid::nil())) {
             return call.answer(Err(ToolError::new(ErrorCode::NotAllowed, "an RLV restriction blocks this change")));
         }
         // watched from before the send: the demo answers inside it
@@ -605,7 +639,9 @@ impl App {
             self.world.ui_sounds.push(crate::ui_sound::UiSound::ObjectCreate);
         }
         log::info!("local assistant building change: {}", send.tool);
-        self.send(command);
+        for command in commands {
+            self.send(command);
+        }
     }
 
     fn local_assistant_run(&mut self, call: Pending) {
@@ -742,9 +778,81 @@ impl App {
                     return Err(denied());
                 }
                 if self.camera.mouselook() != enabled {
+                    mcp_bridge::held_input_cancel("camera_mode_changed");
+                    self.assistant_cancel_mouse();
                     self.toggle_mouselook();
                 }
                 return (self.camera.mouselook() == enabled).then_some(()).ok_or_else(denied);
+            }
+            Control::AutomationMode {
+                background_inputs,
+                foreground_rendering,
+            } => {
+                if background_inputs == Some(true) && !self.mcp_background_input_available() {
+                    return Err(denied());
+                }
+                mcp_bridge::set_automation_mode(background_inputs, foreground_rendering);
+                if background_inputs == Some(false) {
+                    self.assistant_cancel_mouse();
+                }
+                return Ok(());
+            }
+            Control::Held(requests) => {
+                let keys = || requests.iter().flat_map(|request| request.keys.iter().copied());
+                if keys().next().is_some()
+                    && (!self.mcp_held_input_allowed()
+                        || self.autopilot.is_some()
+                        || (keys().any(|key| key == mcp_bridge::held_input::Key::Brake) && self.world.agent.is_sitting()))
+                {
+                    return Err(denied());
+                }
+                if keys().any(|key| key == mcp_bridge::held_input::Key::MouseLeft)
+                    && (!self.assistant_mouse_available() || !self.mcp_left_button_allowed())
+                {
+                    return Err(denied());
+                }
+                if keys().any(|key| key == mcp_bridge::held_input::Key::MouseRight)
+                    && (!self.assistant_right_available() || !self.mcp_left_button_allowed())
+                {
+                    return Err(denied());
+                }
+                mcp_bridge::held_input_set(requests);
+                return Ok(());
+            }
+            Control::Pointer(x, y) => {
+                if !self.mcp_held_input_allowed()
+                    || self.camera.mouselook()
+                    || (self.cursor_hold.held() && !self.assistant_mouse_held())
+                    || mcp_bridge::camera::rlva_locked(&self.world.rlva)
+                {
+                    return Err(denied());
+                }
+                let (width, height) = self.gfx.as_ref().ok_or_else(denied)?.renderer.size();
+                if x >= width as f32 || y >= height as f32 {
+                    return Err(ToolError::new(
+                        ErrorCode::InvalidArguments,
+                        "pointer must lie in the current viewport pixels",
+                    ));
+                }
+                let previous = self.cursor_pos;
+                self.cursor_pos = (x, y);
+                if self.assistant_mouse_held() {
+                    self.camera_mouse_delta(x - previous.0, y - previous.1, true);
+                }
+                return Ok(());
+            }
+            Control::Aim(dx, dy) => {
+                if !self.mcp_held_input_allowed()
+                    || !self.camera.mouselook()
+                    || mcp_bridge::camera::rlva_locked(&self.world.rlva)
+                    || self.alt_cursor.free()
+                    || self.clicks.waiting()
+                {
+                    return Err(denied());
+                }
+                let dy = if self.settings.invert_mouse { -dy } else { dy };
+                self.camera_mouse_delta(dx, dy, false);
+                return Ok(());
             }
             Control::Fire => return self.assistant_fire().then_some(()).ok_or_else(denied),
             Control::Message(None, message) => NetCommand::Chat {
@@ -792,6 +900,18 @@ impl App {
             )
         };
         match work {
+            navigation::Work::Control(navigation::Control::Seat(action)) => {
+                if mcp_bridge::navigation_seat_busy() {
+                    return call.answer(Err(busy()));
+                }
+                let Some(region) = self.world.main_region else {
+                    return call.answer(Err(ToolError::new(ErrorCode::NotReady, "region unavailable")));
+                };
+                match self.local_assistant_control(navigation::Control::Seat(action)) {
+                    Ok(()) => mcp_bridge::navigation_seating(call, action, region),
+                    Err(error) => call.answer(Err(error)),
+                }
+            }
             navigation::Work::Control(action) => {
                 call.answer(self.local_assistant_control(action).map(|()| serde_json::json!({"submitted":true})))
             }
@@ -1248,5 +1368,50 @@ impl App {
         self.inventory_ui.consume_clipboard = false;
         self.send(NetCommand::EditInventory { request, change });
         request
+    }
+}
+
+impl App {
+    pub(super) fn set_recorded_controls(&mut self, controls: aurora_net::AgentControls) {
+        if crate::mcp_bridge::recording_controls_enabled() {
+            use aurora_net::control;
+            use folderstorm_mcp_bridge::recording::ControlState;
+            const MASK: u32 = !(control::AWAY | control::FINISH_ANIM);
+            let input = &self.input;
+            let requested_flags = [
+                (input.forward, control::AT_POS),
+                (input.back, control::AT_NEG),
+                (input.strafe_left, control::LEFT_POS),
+                (input.strafe_right, control::LEFT_NEG),
+                (input.turn_left, control::TURN_LEFT),
+                (input.turn_right, control::TURN_RIGHT),
+                (input.up, control::UP_POS),
+                (input.down, control::UP_NEG),
+                (input.stop, control::STOP),
+                (input.run, control::FAST_AT),
+            ]
+            .into_iter()
+            .filter_map(|(held, flag)| held.then_some(flag))
+            .fold(0, |flags, bit| flags | bit);
+            let captured_flags = (0..32)
+                .map(|bit| 1u32 << bit)
+                .filter(|&flag| MASK & flag != 0 && self.world.script_controls.is_grabbed(flag))
+                .fold(0, |flags, bit| flags | bit);
+            let milli = |value: f32| if value.is_finite() { (value * 1000.0).round() as i32 } else { 0 };
+            crate::mcp_bridge::record_control_state(ControlState {
+                requested_flags,
+                prepared_flags: controls.control_flags & MASK,
+                captured_flags,
+                pad_yaw_millirad_per_sec: milli(input.pad_yaw),
+                joystick_yaw_millirad_per_sec: milli(input.joystick_yaw),
+                joystick_pitch_millirad_per_sec: milli(input.joystick_pitch),
+                focused: self.mcp_input_focused(),
+                seated: self.world.agent.is_sitting(),
+                mouselook: self.camera.mouselook(),
+                autopilot: self.autopilot.is_some(),
+                mcp_held: false,
+            });
+        }
+        self.net.set_controls(controls);
     }
 }

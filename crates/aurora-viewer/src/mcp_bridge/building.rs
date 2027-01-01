@@ -5,7 +5,7 @@
 //!
 //! - **Which objects**: the object tools' rules (`Objects::prim`: owned,
 //!   never group-deeded, modifiable, same region, RLVa), then require a rezzed
-//!   movable nonphysical root for a change.
+//!   native edit permissions, including direct physical-root movement.
 //! - **Revisions**: a read gives a revision (120 s) holding a fingerprint
 //!   of what it showed; a change names it and is `stale` when the object
 //!   differs now or the assistant changed it since.
@@ -25,7 +25,19 @@
 //! No asset id ever leaves: textures are named by kind, revisions are random
 //! ids or salted hashes.
 
+mod arrangement;
+pub(crate) mod batch;
+mod configured_probes;
+mod features;
+mod general;
+mod legacy_edit;
 mod linksets;
+mod media;
+mod pbr_edit;
+mod physics_edit;
+mod property_inspection;
+mod shape;
+mod terrain_probes;
 
 use super::changes::{Planned, Work};
 use super::objects::{Objects, Target, shown};
@@ -40,8 +52,8 @@ use aurora_net::inventory::InvItem;
 use aurora_prim::te::{BLANK_TEXTURE, DEFAULT_TEXTURE, TRANSPARENT_TEXTURE, TextureFace};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::building::{
-    EDIT, FACES_MAX, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, REACH, REVISION_SECONDS,
-    REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPES, SURFACE, TRANSFORM, UNLINK,
+    ALIGN, EDIT, FACES_MAX, FEATURE, GET_WAIT, HEIGHT_MAX, LINK, LINK_MAX, MATERIAL, NEXT_OWNER_SET, OBJECT_NEXT_OWNER, PHYSICS, REACH,
+    REVISION_SECONDS, REZ_INVENTORY, REZ_PRIMITIVE, SCALE_MAX, SHAPE, SHAPES, SNAP, SURFACE, TRANSFORM, UNLINK,
 };
 use folderstorm_mcp_bridge::receipts::{self, Late, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
@@ -93,10 +105,11 @@ fn stale(message: &str) -> ToolError {
 }
 
 fn known<'a>(args: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, ToolError> {
-    match args.as_object() {
-        Some(a) if a.keys().all(|k| keys.contains(&k.as_str())) => Ok(a),
-        _ => Err(invalid("unknown argument")),
+    let args = args.as_object().ok_or_else(|| invalid("expected an argument object"))?;
+    if let Some(key) = args.keys().find(|key| !keys.contains(&key.as_str())) {
+        return Err(invalid(format!("unknown argument `{key}`; expected {}", keys.join(", "))));
     }
+    Ok(args)
 }
 
 fn uuid(args: &Map<String, Value>, key: &str) -> Result<Uuid, ToolError> {
@@ -257,14 +270,33 @@ fn pbr(world: &World, idx: usize, face: u8) -> Option<Uuid> {
 
 /// What a read showed of the root `idx`, as a fingerprint: position,
 /// rotation, scale, flags, linked prims, faces, PBR materials.
+/// Active group and role powers are local authorization context, kept
+/// separate from the object's motion fingerprint for snapshot invalidation.
+fn group_permissions_stamp(world: &World) -> u64 {
+    let mut h = DefaultHasher::new();
+    world.groups.active.hash(&mut h);
+    for membership in &world.groups.groups {
+        (membership.id, membership.powers).hash(&mut h);
+    }
+    h.finish()
+}
+
 pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
     let mut h = DefaultHasher::new();
+    // A role or active-group change can revoke a grant before the next
+    // object update arrives. Never use an earlier revision across it.
+    group_permissions_stamp(world).hash(&mut h);
     if let Some(o) = world.objects.get(idx) {
         for v in [o.position.to_array(), o.scale.to_array()] {
             v.iter().for_each(|c| c.to_bits().hash(&mut h));
         }
         o.rotation.to_array().iter().for_each(|c| c.to_bits().hash(&mut h));
+        o.volume.to_raw().hash(&mut h);
+        o.volume.sculpt.map(|s| (s.sculpt_type, s.texture)).hash(&mut h);
         o.update_flags.hash(&mut h);
+        o.prim_material.hash(&mut h);
+        o.click_action.hash(&mut h);
+        o.media_url.hash(&mut h);
         o.parent_id.hash(&mut h);
         // A child read shows the whole family. Reparenting a sibling
         // or recycling its local number must invalidate that revision too.
@@ -277,6 +309,7 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
                     p.key.local_id,
                     p.parent_id,
                     p.update_flags,
+                    p.owner_id,
                     p.extra.extended_mesh_flags,
                 )
                     .hash(&mut h);
@@ -294,7 +327,14 @@ pub(crate) fn fingerprint(world: &World, idx: usize) -> u64 {
         if let Some(te) = &o.te {
             aurora_prim::te::pack_texture_entry(te, face_count(world, idx)).hash(&mut h);
         }
+        aurora_prim::extra::pack_extra_params(&o.extra).hash(&mut h);
         o.extra.render_materials.hash(&mut h);
+        if let Some(overrides) = world.gltf_overrides.get(&o.key) {
+            for (face, over) in overrides.iter() {
+                face.hash(&mut h);
+                over.to_gltf_json().hash(&mut h);
+            }
+        }
     }
     h.finish()
 }
@@ -365,9 +405,11 @@ pub(crate) fn hosted_face_edit(world: &World, target: &Target, index: u8, count:
 }
 
 /// The answer of `build_object_get` for the root `idx`.
-fn describe(world: &World, idx: usize, name: &str) -> Value {
+fn describe(world: &World, idx: usize, name: &str, fields: Option<&[String]>) -> Value {
+    let include_faces = fields.is_none_or(|fields| fields.iter().any(|path| path.starts_with("face.")));
+    let include = |field: &str| fields.is_none_or(|fields| fields.iter().any(|path| path == field));
     let Some(o) = world.objects.get(idx) else { return json!({}) };
-    let faces: Vec<Value> =
+    let faces: Vec<Value> = if include_faces {
         o.te.as_deref()
             .map(|te| {
                 te.faces
@@ -375,23 +417,34 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
                     .take(face_count(world, idx).min(FACES_MAX))
                     .enumerate()
                     .map(|(n, f)| {
-                        json!({
+                        let mut face = json!({
                             "face": n,
                             "color": f.color,
                             "glow": f.glow,
                             "fullbright": f.fullbright(),
+                            "bump": f.bump(),
+                            "shininess": f.shiny(),
+                            "planar": f.planar(),
+                            "media_present": f.has_media(),
+                            "legacy_material_present": !f.material_id.is_nil(),
                             "uv_scale": [f.scale_s, f.scale_t],
                             "uv_offset": [f.offset_s, f.offset_t],
                             "uv_rotation": f.rotation,
                             "texture": texture_kind(f.texture),
                             "pbr_material": pbr(world, idx, n as u8).is_some(),
-                        })
+                            "pbr_override": pbr(world, idx, n as u8).map(|_| pbr_edit::describe(&crate::build::BuildTool::gltf_override(world, idx, n as u8))),
+                        });
+                        if let Some(fields) = face.as_object_mut() { fields.extend(legacy_edit::describe(world,f.material_id)); }
+                        face
                     })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let f = o.update_flags;
-    json!({
+    let mut answer = json!({
         "object_id": o.full_id,
         "name": shown(world, name),
         "position": vec3(o.position),
@@ -402,11 +455,156 @@ fn describe(world: &World, idx: usize, name: &str) -> Value {
         "temporary": f & FLAGS_TEMPORARY_ON_REZ != 0,
         "may_move": f & flags::OBJECT_MOVE != 0,
         "may_copy": f & flags::OBJECT_COPY != 0,
-        "linked_prims": linked(world, idx),
-        "face_count": face_count(world, idx),
+        "click_action": (o.full_update_serial != 0).then_some(o.click_action),
+        "include_in_search": (o.full_update_serial != 0).then_some(f & crate::build::edits::FLAGS_INCLUDE_IN_SEARCH != 0),
         "faces": faces,
         "note": DATA_NOTE,
+    });
+    if fields.is_none() {
+        answer["geometry_controls"] = json!(shape::supported(o).then(|| crate::build::shape_edit::geometry(&o.volume)));
+        answer["linked_prims"] = json!(linked(world, idx));
+    }
+    if include_faces || include("geometry.face_count") {
+        answer["face_count"] = json!(face_count(world, idx));
+    }
+    answer
+}
+
+/// Permission-level eligibility, recomputed from the same native guards at
+/// commit. An eligible action still has to pass its operation-specific checks.
+fn action_permissions(world: &World, target: &Target, personal: bool, props: Option<&aurora_net::build::ObjectProps>) -> Value {
+    let root_flags = world.objects.get(target.root_idx).map_or(0, |root| root.update_flags);
+    let rezzed = crate::build::contents_drop::linkset(world, target.idx).is_some_and(|(_, worn)| !worn);
+    let physical = root_flags & FLAGS_USE_PHYSICS != 0;
+    let editable = rezzed && !physical;
+    let movement = rezzed && (!physical || target.idx == target.root_idx);
+    let modify = crate::build::can_modify(world, target.idx);
+    let root_move = root_flags & flags::OBJECT_MOVE != 0;
+    let move_native = crate::build::can_transform(world, target.idx, target.idx != target.root_idx, crate::build::EditMode::Move);
+    let resize_native = crate::build::can_transform(world, target.idx, target.idx != target.root_idx, crate::build::EditMode::Stretch)
+        && (target.idx != target.root_idx || linked(world, target.idx) == 0);
+    let decision = |eligible: bool, reason: &str| json!({"eligible":eligible,"reason":if eligible {"permission_granted"} else {reason}});
+    let edit = |allowed| {
+        decision(
+            editable && allowed,
+            if editable { "native_permission_denied" } else { "physical_or_worn" },
+        )
+    };
+    let owner_edit = decision(
+        personal && editable && modify && root_move,
+        if personal {
+            "native_permission_denied"
+        } else {
+            "personal_owner_required"
+        },
+    );
+    json!({
+        "move":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
+        "rotate":decision(movement && move_native, if movement { "native_permission_denied" } else { "physical_child_or_worn" }),
+        "resize":edit(resize_native),
+        "shape":decision(editable && modify && world.objects.get(target.idx).is_some_and(shape::native_editable),
+            if !editable { "physical_or_worn" } else if !modify { "native_permission_denied" } else { "unsupported_geometry" }),
+        "surface":edit(modify),
+        "material":edit(modify),
+        "physics":decision(rezzed&&modify,"native_permission_denied"),
+        "physics_flags":decision(rezzed&&modify&&target.idx==target.root_idx,"root_modify_required"),
+        "name":decision(rezzed && modify,"native_modify_permission_required"),
+        "description":decision(rezzed && modify,"native_modify_permission_required"),
+        "click_action":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
+        "feature":decision(rezzed && modify && world.objects.get(target.idx).is_some_and(|o| o.full_update_serial != 0 && o.pcode == aurora_prim::params::LL_PCODE_VOLUME),"native_modify_permission_and_received_volume_required"),
+        "duplicate":decision(rezzed && target.idx == target.root_idx && crate::build::copyable_object(world, target.idx), "native_copy_permission_or_root_required"),
+        "link":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
+        "unlink":edit(crate::build::can_transform(world, target.idx, true, crate::build::EditMode::Move)),
+        "delete":owner_edit,
+        "return":owner_edit,
+        "contents":decision(personal && modify, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "take":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "copy":decision(personal && rezzed && modify && root_move && target.idx == target.root_idx && root_flags & flags::OBJECT_COPY != 0, if personal {"native_permission_denied"} else {"personal_owner_required"}),
+        "next_owner":decision(personal && modify && rezzed && target.idx == target.root_idx && props.is_some_and(|p|p.owner_id == world.agent_id && p.owner_mask & actions::TRANSFER != 0), if personal {"fresh_owner_transfer_permission_required"} else {"personal_owner_required"}),
+        "sale":decision(props.is_some_and(|p| general::allowed(world,target,p,"sale")),"native_sale_right_required"),
+        "include_in_search":decision(props.is_some_and(|p| general::allowed(world,target,p,"include_in_search")),"native_sale_right_required"),
+        "group":decision(props.is_some_and(|p| general::allowed(world,target,p,"group")),"personal_root_owner_required"),
+        "deed_to_group":decision(props.is_some_and(|p| general::allowed(world,target,p,"deed_to_group")),"personal_root_owner_and_deed_power_required"),
+        "group_share":decision(props.is_some_and(|p| general::allowed(world,target,p,"group_share")),"native_permission_manipulate_right_required"),
+        "everyone_move":decision(props.is_some_and(|p| general::allowed(world,target,p,"everyone_move")),"native_permission_manipulate_right_required"),
+        "everyone_copy":decision(props.is_some_and(|p| general::allowed(world,target,p,"everyone_copy")),"native_permission_manipulate_right_required"),
+        "export_asset":decision(false,"asset_specific_permission_required")
     })
+}
+
+/// Build inspection and the recorder share this permission-filtered
+/// description. The recorder can skip face expansion on transform tracks and
+/// never registers a recording sequence as an edit revision.
+fn describe_target(
+    objects: &Objects,
+    scene: &super::objects::Scene,
+    world: &World,
+    t: &Target,
+    props: Option<&aurora_net::build::ObjectProps>,
+    revision: &str,
+    fields: Option<&[String]>,
+) -> Value {
+    let include = |field: &str| fields.is_none_or(|fields| fields.iter().any(|path| path == field));
+    let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object), fields);
+    answer["root_id"] = json!(t.root);
+    if include("object.prim_ids") {
+        answer["prim_ids"] = json!(
+            crate::build::family(world, t.root_idx)
+                .iter()
+                .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
+                .collect::<Vec<_>>()
+        );
+    }
+    if let Some(root) = world.objects.get(t.root_idx)
+        && root.is_attachment()
+    {
+        answer["attachment_point"] = json!(root.attachment_point());
+    } else {
+        answer["attachment_point"] = json!(0);
+    }
+    let personal = objects.personal_build_owner(scene, world, t);
+    let root_flags = world.objects.get(t.root_idx).map_or(0, |root| root.update_flags);
+    answer["effective_rights"] = json!({
+        "personal_owner":personal,
+        "group_owned":root_flags & flags::OBJECT_GROUP_OWNED != 0,
+        "move":root_flags & flags::OBJECT_MOVE != 0,
+        "modify":root_flags & flags::OBJECT_MODIFY != 0,
+        "copy":root_flags & flags::OBJECT_COPY != 0,
+        "transfer":root_flags & flags::OBJECT_TRANSFER != 0
+    });
+    if include("permissions.actions") {
+        answer["action_permissions"] = action_permissions(world, t, personal, props);
+    }
+    if let Some(p) = props {
+        answer["name"] = json!(shown(world, &p.name));
+        answer["description"] = json!(shown(world, &p.description));
+        if !world.rlva.has("shownames") && !world.rlva.has("shownametags") {
+            if !p.creator_id.is_nil() {
+                answer["creator_id"] = json!(p.creator_id);
+            }
+            if !p.owner_id.is_nil() {
+                answer["owner_id"] = json!(p.owner_id);
+            }
+            answer["group_id"] = json!(p.group_id);
+        }
+        answer["sale_type"] = json!(p.sale_type);
+        answer["sale_price"] = json!(p.sale_price);
+        if personal && p.owner_id == world.agent_id {
+            let share = aurora_net::build::perm::MOVE | aurora_net::build::perm::COPY | aurora_net::build::perm::MODIFY;
+            answer["group_share"] = json!(p.group_mask & share == share);
+            answer["everyone_move"] = json!(p.everyone_mask & aurora_net::build::perm::MOVE != 0);
+            answer["everyone_copy"] = json!(p.everyone_mask & aurora_net::build::perm::COPY != 0);
+            answer["group_permissions"] = rights(p.group_mask);
+            answer["everyone_permissions"] = rights(p.everyone_mask);
+            answer["base"] = rights(p.base_mask);
+            answer["owner"] = rights(p.owner_mask);
+            answer["next_owner"] = rights(p.next_owner_mask);
+            answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
+        }
+    }
+    answer["revision"] = json!(revision);
+    answer["revision_seconds"] = json!(REVISION_SECONDS);
+    answer
 }
 
 fn new_revision_id() -> Result<String, ToolError> {
@@ -415,13 +613,52 @@ fn new_revision_id() -> Result<String, ToolError> {
         .map_err(|e| err(ErrorCode::Internal, e.to_string()))
 }
 
+/// Each action asks only for its own native permissions. Personal ownership
+/// remains required for operations which remove or transfer an object.
+#[derive(Clone, Copy)]
+enum EditAuthority {
+    Owner,
+    Transform,
+    Modify,
+    Physics,
+    Link,
+    Copy,
+    Properties,
+    General,
+}
+
+/// The server properties relevant to a fresh guarded edit. Raw permission
+/// masks are retained only internally for the revision check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PermissionStamp {
+    owner: Uuid,
+    group: Uuid,
+    masks: [u32; 5],
+    sale: (u8, i32),
+}
+
+impl PermissionStamp {
+    fn from_props(p: &aurora_net::build::ObjectProps) -> Self {
+        Self {
+            owner: p.owner_id,
+            group: p.group_id,
+            masks: [p.base_mask, p.owner_mask, p.group_mask, p.everyone_mask, p.next_owner_mask],
+            sale: (p.sale_type, p.sale_price),
+        }
+    }
+
+    fn principal(self) -> Uuid {
+        if self.owner.is_nil() { self.group } else { self.owner }
+    }
+}
+
 /// An object read, for the changes that name it.
 #[derive(Debug, Clone)]
 struct Revision {
     id: String,
     object: Uuid,
     fingerprint: u64,
-    permissions: Option<[u32; 3]>,
+    permissions: Option<PermissionStamp>,
     taken: Instant,
     edits: u64,
 }
@@ -429,6 +666,8 @@ struct Revision {
 struct GetWait {
     call: Pending,
     permissions: bool,
+    media: bool,
+    media_tag: Option<u64>,
     object: Uuid,
     deadline: Instant,
 }
@@ -439,23 +678,59 @@ enum Expect {
     Text {
         description: bool,
         value: String,
+        permission_stamp: PermissionStamp,
+    },
+    ClickAction {
+        action: u8,
+        previous_serial: u64,
     },
     Linkset(linksets::Topology),
     Removed(u64),
     NextOwner(u32),
+    General(general::Readback),
+    Media(media::Readback),
     Transform {
         position: Option<Vec3>,
         rotation: Option<Quat>,
         scale: Option<Vec3>,
     },
+    Physics(physics_edit::Change),
+    PhysicsFlags {
+        flags: u32,
+        previous_serial: u64,
+    },
+    PhysicsMaterial {
+        material: u8,
+        previous_serial: u64,
+    },
+    TransformSet {
+        handle: u64,
+        positions: Vec<(Uuid, Vec3)>,
+    },
+    Feature {
+        param_type: u16,
+        expected: Option<Vec<u8>>,
+        previous_serial: u64,
+        coupled: features::CoupledReadback,
+    },
+    Shape {
+        expected: aurora_prim::RawShape,
+        previous_serial: u64,
+    },
+    SculptShape {
+        expected: aurora_prim::RawShape,
+        sculpt: Option<aurora_prim::params::SculptParams>,
+        previous_serial: u64,
+    },
     Face {
-        face: u8,
+        faces: Vec<u8>,
         wanted: Face,
     },
     Material {
-        face: u8,
-        /// Compared here only, never given.
-        asset: Uuid,
+        faces: Vec<(u8, Uuid, aurora_assets::material::PbrOverride)>,
+    },
+    LegacyMaterial {
+        faces: Vec<(u8, Option<crate::scene::legacy_mat::LegacyMaterial>)>,
     },
     Rez {
         position: Vec3,
@@ -468,6 +743,9 @@ struct Face {
     color: Option<[f32; 4]>,
     glow: Option<f32>,
     fullbright: Option<bool>,
+    bump: Option<u8>,
+    shininess: Option<u8>,
+    planar: Option<bool>,
     uv_scale: Option<[f32; 2]>,
     uv_offset: Option<[f32; 2]>,
     uv_rotation: Option<f32>,
@@ -489,6 +767,15 @@ impl Face {
             } else {
                 f.bump_shiny_fullbright & !0x20
             };
+        }
+        if let Some(bump) = self.bump {
+            f.bump_shiny_fullbright = (f.bump_shiny_fullbright & !0x1f) | bump;
+        }
+        if let Some(shininess) = self.shininess {
+            f.bump_shiny_fullbright = (f.bump_shiny_fullbright & !0xc0) | (shininess << 6);
+        }
+        if let Some(planar) = self.planar {
+            f.media_flags = (f.media_flags & !0x06) | if planar { 0x02 } else { 0 };
         }
         if let Some([s, t]) = self.uv_scale {
             f.scale_s = s;
@@ -513,6 +800,9 @@ impl Face {
             .is_none_or(|c| c.iter().zip(f.color).all(|(a, b)| near(*a, b, 1.5 / 255.0)))
             && self.glow.is_none_or(|g| near(g, f.glow, 1.5 / 255.0))
             && self.fullbright.is_none_or(|on| on == f.fullbright())
+            && self.bump.is_none_or(|bump| bump == f.bump())
+            && self.shininess.is_none_or(|shininess| shininess == f.shiny())
+            && self.planar.is_none_or(|planar| planar == f.planar())
             && self
                 .uv_scale
                 .is_none_or(|[s, t]| near(s, f.scale_s, 1e-3) && near(t, f.scale_t, 1e-3))
@@ -532,6 +822,8 @@ pub struct Send {
     pub object: Uuid,
     /// The message the viewer's own tools would send.
     pub command: BuildCmd,
+    /// Further native messages that form the same compound edit.
+    pub followups: Vec<BuildCmd>,
     expect: Expect,
 }
 
@@ -559,6 +851,7 @@ struct RezWait {
 pub struct Building {
     revisions: VecDeque<Revision>,
     gets: Vec<GetWait>,
+    inspection: property_inspection::Inspection,
     sent: Vec<SentWait>,
     rezzes: Vec<RezWait>,
     /// The assistant's edits sent per object.
@@ -733,12 +1026,13 @@ impl Building {
     /// the server's properties arrive.
     pub fn start_get(&mut self, call: Pending, objects: &mut Objects, cx: &Ctx, now: Instant) {
         let start = (|| {
-            let args = known(&call.arguments, &["object_id", "permissions"])?;
+            let args = known(&call.arguments, &["object_id", "permissions", "media"])?;
             let object = uuid(args, "object_id")?;
             let permissions = args.contains_key("permissions") && boolean(args, "permissions")?;
-            Ok::<_, ToolError>((object, world(cx)?, permissions))
+            let media = args.contains_key("media") && boolean(args, "media")?;
+            Ok::<_, ToolError>((object, world(cx)?, permissions || media, media))
         })();
-        let (object, world, permissions) = match start {
+        let (object, world, permissions, media) = match start {
             Ok(found) => found,
             Err(e) => return call.answer(Err(e)),
         };
@@ -759,6 +1053,8 @@ impl Building {
                     call,
                     object,
                     permissions,
+                    media,
+                    media_tag: None,
                     deadline: now + GET_WAIT,
                 });
             }
@@ -779,8 +1075,7 @@ impl Building {
             Some(
                 objects
                     .permissions(t.object)
-                    .filter(|p| p.owner_id == world.agent_id)
-                    .ok_or_else(|| not_allowed("the server did not confirm your ownership"))?,
+                    .ok_or_else(|| not_allowed("the server did not return fresh object properties"))?,
             )
         } else {
             None
@@ -793,33 +1088,12 @@ impl Building {
             id: id.clone(),
             object: t.object,
             fingerprint: fingerprint(world, t.idx),
-            permissions: props.map(|p| [p.base_mask, p.owner_mask, p.next_owner_mask]),
+            permissions: props.map(PermissionStamp::from_props),
             taken: now,
             edits: self.edits.get(&t.object).copied().unwrap_or(0),
         });
-        let mut answer = describe(world, t.idx, &objects.prim_name(scene, t.object));
-        answer["root_id"] = json!(t.root);
-        answer["prim_ids"] = json!(
-            crate::build::family(world, t.root_idx)
-                .iter()
-                .filter_map(|i| world.objects.get(*i).map(|prim| prim.full_id))
-                .collect::<Vec<_>>()
-        );
-        if let Some(root) = world.objects.get(t.root_idx)
-            && root.is_attachment()
-        {
-            answer["attachment_point"] = json!(root.attachment_point());
-        }
-        if let Some(p) = props {
-            answer["name"] = json!(shown(world, &p.name));
-            answer["description"] = json!(shown(world, &p.description));
-            answer["base"] = rights(p.base_mask);
-            answer["owner"] = rights(p.owner_mask);
-            answer["next_owner"] = rights(p.next_owner_mask);
-            answer["next_owner_editable"] = json!(p.owner_mask & actions::TRANSFER != 0);
-        }
-        answer["revision"] = json!(id);
-        answer["revision_seconds"] = json!(REVISION_SECONDS);
+        let mut answer = describe_target(objects, scene, world, t, props, &id, None);
+        answer["physics_fields"] = json!(objects.physics_fields(world, t, None, now));
         Ok(answer)
     }
 
@@ -856,7 +1130,7 @@ impl Building {
         // Do not send a transform, delete, return or any other edit then.
         if self.sent.iter().any(|pending| {
             matches!(&pending.expect,
-            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root))
+            Expect::Linkset(change) if change.affected().any(|id|id==t.object || id==t.root)) || matches!(&pending.expect, Expect::TransformSet { positions, .. } if positions.iter().any(|(id,_)|*id==t.object || *id==t.root))
         }) {
             return Err(err(ErrorCode::Busy, "the linkset is waiting for a simulator update"));
         }
@@ -882,18 +1156,28 @@ impl Building {
     }
 
     /// The prim an edit names, as a change may touch it: the object tools'
-    /// rules, movable nonphysical root, and a fresh revision.
+    /// rules, native edit permissions, and a fresh revision.
     fn editable(
         &self,
         objects: &Objects,
         cx: &Ctx,
-        world: &World,
         args: &Map<String, Value>,
         now: Instant,
         at_send: bool,
+        authority: EditAuthority,
     ) -> Result<Target, ToolError> {
+        let world = world(cx)?;
         let object = uuid(args, "object_id")?;
-        let t = objects.prim(&cx.objects, world, object)?;
+        let t = match authority {
+            EditAuthority::Owner => objects.prim(&cx.objects, world, object)?,
+            EditAuthority::Transform
+            | EditAuthority::Modify
+            | EditAuthority::Physics
+            | EditAuthority::Link
+            | EditAuthority::Copy
+            | EditAuthority::Properties
+            | EditAuthority::General => objects.build_prim(&cx.objects, world, object)?,
+        };
         if crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn) {
             return Err(not_allowed("build edits require a rezzed object"));
         }
@@ -901,11 +1185,44 @@ impl Building {
             .objects
             .get(t.root_idx)
             .ok_or_else(|| err(ErrorCode::NotFound, "no such object"))?;
-        if root.update_flags & flags::OBJECT_MOVE == 0 {
-            return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
+        match authority {
+            EditAuthority::Owner if root.update_flags & flags::OBJECT_MOVE == 0 => {
+                return Err(not_allowed("this object may not be moved: an assistant does not edit it"));
+            }
+            EditAuthority::Copy if t.idx != t.root_idx || !crate::build::copyable_object(world, t.idx) => {
+                return Err(not_allowed("duplicate requires a rezzed root with native Copy rights"));
+            }
+            EditAuthority::Link if !crate::build::can_transform(world, t.idx, true, crate::build::EditMode::Move) => {
+                return Err(not_allowed("the native linked edit permission rules refuse this object"));
+            }
+            EditAuthority::Modify | EditAuthority::Physics | EditAuthority::Properties if !crate::build::can_modify(world, t.idx) => {
+                return Err(not_allowed("the simulator does not grant effective Modify on this object"));
+            }
+            EditAuthority::Transform
+                if !crate::build::can_transform(
+                    world,
+                    t.idx,
+                    t.idx != t.root_idx,
+                    if args.contains_key("scale") {
+                        crate::build::EditMode::Stretch
+                    } else {
+                        crate::build::EditMode::Move
+                    },
+                ) =>
+            {
+                return Err(not_allowed("the native Build transform rules forbid this move or resize"));
+            }
+            _ => {}
         }
-        if root.update_flags & FLAGS_USE_PHYSICS != 0 {
-            return Err(not_allowed("this object is physical: an assistant does not edit it"));
+        if root.update_flags & FLAGS_USE_PHYSICS != 0
+            && !(matches!(
+                authority,
+                EditAuthority::Physics | EditAuthority::Copy | EditAuthority::Properties | EditAuthority::General
+            ) || matches!(authority, EditAuthority::Transform) && t.idx == t.root_idx && !args.contains_key("scale"))
+        {
+            return Err(not_allowed(
+                "physical objects support guarded physics edits and direct root movement or rotation",
+            ));
         }
         self.check_revision(text(args, "revision")?, &t, world, now, !at_send)?;
         Ok(t)
@@ -920,6 +1237,10 @@ impl Building {
             LINK => self.plan_edit(LINK, args, objects, cx, now, at_send),
             UNLINK => self.plan_edit(UNLINK, args, objects, cx, now, at_send),
             TRANSFORM => self.plan_transform(args, objects, cx, now, at_send),
+            ALIGN | SNAP => self.plan_arrangement(call, objects, cx, now, at_send),
+            SHAPE => self.plan_shape(args, objects, cx, now, at_send),
+            PHYSICS => physics_edit::plan(self, args, objects, cx, now, at_send),
+            FEATURE => self.plan_feature(args, objects, cx, now, at_send),
             SURFACE => self.plan_surface(args, objects, cx, now, at_send),
             MATERIAL => self.plan_material(args, objects, cx, now, at_send),
             REZ_PRIMITIVE => self.plan_rez_primitive(args, cx),
@@ -947,31 +1268,47 @@ impl Building {
             LINK => (known(args, &["object_id", "revision", "children"])?, "link"),
             UNLINK => (known(args, &["object_id", "revision", "children", "all"])?, "unlink"),
             _ => {
-                let args = known(args, &["object_id", "revision", "action", "value", "children", "all"])?;
+                let args = known(args, &["object_id", "revision", "action", "value", "children", "all", "offset"])?;
                 (args, text(args, "action")?)
             }
         };
-        if args.contains_key("value") != matches!(action, "name" | "description")
+        if action == "media" {
+            return self.plan_media(args, objects, cx, now, at_send);
+        }
+        if general::handles(action) {
+            return self.plan_general(args, action, objects, cx, now, at_send);
+        }
+        if args.contains_key("value") != matches!(action, "name" | "description" | "click_action")
+            || (args.contains_key("offset") != (action == "duplicate"))
             || (args.contains_key("children") && !matches!(action, "link" | "unlink"))
             || (args.contains_key("all") && (action != "unlink" || !boolean(args, "all")? || args.contains_key("children")))
         {
             return Err(invalid(
-                "use value for text edits, children for selected links, or all=true to unlink an entire linkset",
+                "use value for text or click action edits, offset for duplicate, children for selected links, or all=true to unlink an entire linkset",
             ));
         }
+        let authority = match action {
+            "name" | "description" | "click_action" => EditAuthority::Properties,
+            "link" | "unlink" => EditAuthority::Link,
+            "duplicate" => EditAuthority::Copy,
+            "delete" | "return" => EditAuthority::Owner,
+            _ => return Err(invalid("unknown edit action")),
+        };
         let checked = |args: &Map<String, Value>| {
-            let t = self.editable(objects, cx, world, args, now, at_send)?;
+            let t = self.editable(objects, cx, args, now, at_send, authority)?;
             let rev = text(args, "revision")?;
             // RequestObjectProperties returns a family reply on the grid. Its owner
             // and masks are authoritative; full replies additionally carry inventory data.
             let props = objects
                 .permissions(t.object)
-                .filter(|p| p.owner_id == world.agent_id)
                 .ok_or_else(|| stale("read build_object_get with permissions=true first"))?;
+            if matches!(authority, EditAuthority::Owner) && props.owner_id != world.agent_id {
+                return Err(not_allowed("personally owned object required"));
+            }
             if !self
                 .revisions
                 .iter()
-                .any(|r| r.id == rev && r.permissions == Some([props.base_mask, props.owner_mask, props.next_owner_mask]))
+                .any(|r| r.id == rev && r.permissions == Some(PermissionStamp::from_props(props)))
             {
                 return Err(stale("request a fresh revision with permissions=true"));
             }
@@ -1011,6 +1348,43 @@ impl Building {
                     Expect::Text {
                         description,
                         value: value.into(),
+                        permission_stamp: PermissionStamp::from_props(props),
+                    },
+                )
+            }
+            "click_action" => {
+                let value = text(args, "value")?;
+                let click = match value {
+                    "touch" => 0,
+                    "sit" => 1,
+                    "buy" => 2,
+                    "pay" => 3,
+                    "open" => 4,
+                    "zoom" => 7,
+                    "none" => 8,
+                    "ignore" => 9,
+                    _ => return Err(invalid("unknown native click action")),
+                };
+                let o = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                if o.full_update_serial == 0 || o.pcode != aurora_prim::params::LL_PCODE_VOLUME {
+                    return Err(not_allowed("click action requires a received volume prim"));
+                }
+                if click == crate::build::edits::CLICK_ACTION_BUY && props.sale_type == 0 {
+                    return Err(not_allowed("Buy requires an object already for sale"));
+                }
+                let command = BuildCmd::SetClickAction {
+                    handle,
+                    local_ids,
+                    action: click,
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses click action edit"));
+                }
+                (
+                    command,
+                    Expect::ClickAction {
+                        action: click,
+                        previous_serial: o.full_update_serial,
                     },
                 )
             }
@@ -1022,11 +1396,20 @@ impl Building {
                         .filter(|items| (1..LINK_MAX).contains(&items.len()))
                         .ok_or_else(|| invalid("provide one to 255 selected prims"))?;
                     for item in list {
-                        targets.push(checked(known(item, &["object_id", "revision"])?)?.0);
+                        let (target, child_props) = checked(known(item, &["object_id", "revision"])?)?;
+                        if action == "link" {
+                            let principal = PermissionStamp::from_props(props).principal();
+                            if principal.is_nil() || PermissionStamp::from_props(child_props).principal() != principal {
+                                return Err(not_allowed(
+                                    "linking requires the same confirmed owner or deeded group for every root",
+                                ));
+                            }
+                        }
+                        targets.push(target);
                     }
                 }
                 let (command, expect) = linksets::plan(world, &t, action == "link", args.contains_key("all"), &targets, &|id| {
-                    objects.prim(&cx.objects, world, id)
+                    objects.build_prim(&cx.objects, world, id)
                 })?;
                 if let Expect::Linkset(change) = &expect {
                     let affected: HashSet<_> = change.affected().collect();
@@ -1041,6 +1424,29 @@ impl Building {
                     }
                 }
                 (command, expect)
+            }
+            "duplicate" => {
+                let offset = Vec3::from_array(
+                    numbers::<3>(args, "offset", -REACH, REACH)?.ok_or_else(|| invalid("duplicate requires a region-space offset"))?,
+                );
+                let source = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+                let mut destination = Map::new();
+                destination.insert("position".into(), vec3(source.position + offset));
+                let (rez_handle, position) = Self::rez_place(world, &destination)?;
+                if rez_handle != handle || !world.rlva_can_rez(None) {
+                    return Err(not_allowed("native duplicate destination is not permitted"));
+                }
+                let command = BuildCmd::Duplicate {
+                    handle,
+                    local_ids,
+                    offset,
+                    flags: 0,
+                    group_id: world.group_for_rez(true),
+                };
+                if !world.rlva_allows_build(&command) {
+                    return Err(not_allowed("RLVa refuses duplicate"));
+                }
+                (command, Expect::Rez { position })
             }
             "delete" | "return" => {
                 if t.idx != t.root_idx
@@ -1099,6 +1505,7 @@ impl Building {
                 tool,
                 object: t.object,
                 command,
+                followups: Vec::new(),
                 expect,
             },
             summary.to_string(),
@@ -1108,11 +1515,25 @@ impl Building {
 
     fn plan_transform(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "position", "rotation", "scale"])?;
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
+        let mut args = known(args, &["object_id", "revision", "position", "rotation", "scale", "pivot_local"])?.clone();
+        let t = self.editable(objects, cx, &args, now, at_send, EditAuthority::Transform)?;
+        let rotation = rotation(&args)?;
+        let scale = size(world, &args)?;
+        let pivot = numbers::<3>(&args, "pivot_local", -REACH, REACH)?.map(Vec3::from_array);
+        if let Some(pivot) = pivot {
+            if args.contains_key("position") || scale.is_some() {
+                return Err(invalid("a fixed pivot rotation cannot also set position or scale"));
+            }
+            let new_rotation = rotation.ok_or_else(|| invalid("pivot_local requires rotation"))?;
+            let object = world.objects.get(t.idx).ok_or_else(|| stale("object left the region"))?;
+            // Preserve the chosen object-local point in the same parent frame.
+            // Root fields are region-local; child fields are parent-local.
+            let center = object.position + object.rotation * pivot - new_rotation * pivot;
+            args.insert("position".into(), vec3(center));
+        }
         let position = if t.idx == t.root_idx {
-            place(world, args)?
-        } else if let Some(offset) = numbers::<3>(args, "position", -REACH, REACH)? {
+            place(world, &args)?
+        } else if let Some(offset) = numbers::<3>(&args, "position", -REACH, REACH)? {
             let root = world.objects.get(t.root_idx).ok_or_else(|| stale("missing root"))?;
             let local = Vec3::from_array(offset);
             let absolute = root.position + root.rotation * local;
@@ -1123,8 +1544,6 @@ impl Building {
         } else {
             None
         };
-        let rotation = rotation(args)?;
-        let scale = size(world, args)?;
         if position.is_none() && rotation.is_none() && scale.is_none() {
             return Err(invalid("give `position`, `rotation` or `scale`"));
         }
@@ -1150,6 +1569,16 @@ impl Building {
             change = changes.join(", ")
         );
         let mut reply = json!({"object_id": t.object});
+        if world
+            .objects
+            .get(t.root_idx)
+            .is_some_and(|root| root.update_flags & FLAGS_USE_PHYSICS != 0)
+        {
+            reply["physical_motion"] = json!({"method":"native_transform","momentum":"unknown","seat":"unchanged_by_request"});
+        }
+        if let Some(pivot) = pivot {
+            reply["pivot_local"] = vec3(pivot);
+        }
         if let Some(p) = position {
             reply["position"] = vec3(p);
         }
@@ -1174,6 +1603,7 @@ impl Building {
                         uniform: false,
                     }],
                 },
+                followups: Vec::new(),
                 expect: Expect::Transform { position, rotation, scale },
             },
             summary.to_string(),
@@ -1210,6 +1640,39 @@ impl Building {
         Ok((face, te))
     }
 
+    fn surface_faces(
+        world: &World,
+        target: &Target,
+        args: &Map<String, Value>,
+    ) -> Result<(Vec<u8>, aurora_prim::te::TextureEntry), ToolError> {
+        let selectors = ["face", "faces", "all_faces"].iter().filter(|key| args.contains_key(**key)).count();
+        if selectors != 1 {
+            return Err(invalid("give exactly one of face, faces or all_faces"));
+        }
+        if args.contains_key("face") {
+            let (face, entry) = Self::face(world, target, args)?;
+            return Ok((vec![face], entry));
+        }
+        let mut first = Map::new();
+        first.insert("face".into(), json!(0));
+        let (_, entry) = Self::face(world, target, &first)?;
+        let count = face_count(world, target.idx);
+        let faces: Vec<u8> = if args.get("all_faces") == Some(&json!(true)) {
+            (0..count as u8).collect()
+        } else {
+            serde_json::from_value(args.get("faces").cloned().unwrap_or(Value::Null))
+                .map_err(|_| invalid("expected a list of face indices"))?
+        };
+        if faces.is_empty()
+            || faces.len() > count
+            || faces.iter().any(|face| usize::from(*face) >= count)
+            || faces.iter().collect::<HashSet<_>>().len() != faces.len()
+        {
+            return Err(invalid("face selection is empty, repeated or outside the current topology"));
+        }
+        Ok((faces, entry))
+    }
+
     fn plan_surface(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
         let args = known(
@@ -1218,15 +1681,36 @@ impl Building {
                 "object_id",
                 "revision",
                 "face",
+                "faces",
+                "all_faces",
                 "color",
                 "glow",
                 "fullbright",
+                "bump",
+                "shininess",
+                "planar",
                 "uv_scale",
                 "uv_offset",
                 "uv_rotation",
                 "texture_item",
             ],
         )?;
+        let integer = |key: &str, maximum: u64| -> Result<Option<u8>, ToolError> {
+            args.get(key)
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|n| *n <= maximum)
+                        .map(|n| n as u8)
+                        .ok_or_else(|| invalid(format!("{key} must be an integer from 0 to {maximum}")))
+                })
+                .transpose()
+        };
+        let flag = |key: &str| -> Result<Option<bool>, ToolError> {
+            args.get(key)
+                .map(|value| value.as_bool().ok_or_else(|| invalid(format!("{key} must be boolean"))))
+                .transpose()
+        };
         let mut wanted = Face {
             color: numbers::<4>(args, "color", 0.0, 1.0)?,
             glow: number(args, "glow", 0.0, 1.0)?,
@@ -1234,6 +1718,9 @@ impl Building {
                 None => None,
                 Some(v) => Some(v.as_bool().ok_or_else(|| invalid("`fullbright` is true or false"))?),
             },
+            bump: integer("bump", 31)?,
+            shininess: integer("shininess", 3)?,
+            planar: flag("planar")?,
             uv_scale: numbers::<2>(args, "uv_scale", -100.0, 100.0)?,
             uv_offset: numbers::<2>(args, "uv_offset", -1.0, 1.0)?,
             uv_rotation: number(args, "uv_rotation", -std::f32::consts::TAU, std::f32::consts::TAU)?,
@@ -1246,18 +1733,19 @@ impl Building {
         if wanted.color.is_none()
             && wanted.glow.is_none()
             && wanted.fullbright.is_none()
+            && wanted.bump.is_none()
+            && wanted.shininess.is_none()
+            && wanted.planar.is_none()
             && wanted.uv_scale.is_none()
             && wanted.uv_offset.is_none()
             && wanted.uv_rotation.is_none()
             && texture_item.is_none()
         {
-            return Err(invalid(
-                "give at least one of color, glow, fullbright, uv_scale, uv_offset, uv_rotation, texture_item",
-            ));
+            return Err(invalid("give at least one surface field to change"));
         }
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
-        let (face, mut te) = Self::face(world, &t, args)?;
-        if pbr(world, t.idx, face).is_some() {
+        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
+        let (faces, mut te) = Self::surface_faces(world, &t, args)?;
+        if faces.iter().any(|face| pbr(world, t.idx, *face).is_some()) {
             return Err(not_allowed(
                 "this face has a PBR material: change it with build_object_material or the viewer's Build window",
             ));
@@ -1267,21 +1755,26 @@ impl Building {
             wanted.texture = Some(asset_item(cx, world, id, AT_TEXTURE, "texture")?);
             item_name = cx.inv.items.get(&id).map(|it| shown(world, &it.name));
         }
-        if let Some(f) = te.faces.get_mut(usize::from(face)) {
+        for &face in &faces {
+            let f = te.faces.get_mut(usize::from(face)).ok_or_else(|| stale("face topology changed"))?;
             wanted.apply(f);
         }
         let o = world.objects.get(t.idx).ok_or_else(|| err(ErrorCode::NotFound, "no such object"))?;
         let name = objects.prim_name(&cx.objects, t.object);
+        let face_label = faces.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let summary = match &item_name {
             Some(texture) => aurora_i18n::tr!(
                 "fs-mcp-ask-build-surface-texture",
                 object = label(world, &name),
-                face = face.to_string(),
+                face = face_label.as_str(),
                 texture = texture.as_str()
             ),
-            None => aurora_i18n::tr!("fs-mcp-ask-build-surface", object = label(world, &name), face = face.to_string()),
+            None => aurora_i18n::tr!("fs-mcp-ask-build-surface", object = label(world, &name), face = face_label.as_str()),
         };
-        let mut reply = json!({"object_id": t.object, "face": face});
+        let mut reply = json!({"object_id": t.object, "faces": faces});
+        if args.contains_key("face") {
+            reply["face"] = json!(faces[0]);
+        }
         if let Some(id) = texture_item {
             reply["texture_item"] = json!(id);
         }
@@ -1295,7 +1788,8 @@ impl Building {
                     media_url: o.media_url.clone(),
                     texture_entry: aurora_prim::te::pack_texture_entry(&te, face_count(world, t.idx)),
                 },
-                expect: Expect::Face { face, wanted },
+                followups: Vec::new(),
+                expect: Expect::Face { faces, wanted },
             },
             summary.to_string(),
             reply,
@@ -1304,25 +1798,84 @@ impl Building {
 
     fn plan_material(&self, args: &Value, objects: &Objects, cx: &Ctx, now: Instant, at_send: bool) -> Result<Planned, ToolError> {
         let world = world(cx)?;
-        let args = known(args, &["object_id", "revision", "face", "material_item"])?;
-        let item = uuid(args, "material_item")?;
-        let t = self.editable(objects, cx, world, args, now, at_send)?;
-        let (face, _) = Self::face(world, &t, args)?;
-        let asset = asset_item(cx, world, item, AT_MATERIAL, "material")?;
-        let material = cx.inv.items.get(&item).map(|it| shown(world, &it.name)).unwrap_or_default();
+        let args = known(
+            args,
+            &[
+                "object_id",
+                "revision",
+                "face",
+                "faces",
+                "all_faces",
+                "material_item",
+                "overrides",
+                "reset_overrides",
+                "legacy",
+                "reset_legacy",
+            ],
+        )?;
+        if ["material_item", "overrides", "reset_overrides", "legacy", "reset_legacy"]
+            .iter()
+            .filter(|key| args.contains_key(**key))
+            .count()
+            != 1
+        {
+            return Err(invalid(
+                "give exactly one of material_item, overrides, reset_overrides, legacy or reset_legacy",
+            ));
+        }
+        if args.contains_key("legacy") || args.contains_key("reset_legacy") {
+            return legacy_edit::plan(self, args, objects, cx, now, at_send);
+        }
+        if args.contains_key("reset_overrides") && args["reset_overrides"] != true {
+            return Err(invalid("reset_overrides must be true"));
+        }
+        let t = self.editable(objects, cx, args, now, at_send, EditAuthority::Modify)?;
+        let (selection, _) = Self::surface_faces(world, &t, args)?;
+        let item = args.get("material_item").map(|_| uuid(args, "material_item")).transpose()?;
+        let replacement = item.map(|id| asset_item(cx, world, id, AT_MATERIAL, "material")).transpose()?;
+        let mut expected = Vec::with_capacity(selection.len());
+        let mut body = Vec::with_capacity(selection.len());
+        for &face in &selection {
+            let asset = replacement
+                .or_else(|| pbr(world, t.idx, face))
+                .ok_or_else(|| not_allowed("all selected faces need a PBR material"))?;
+            let over = if let Some(patch) = args.get("overrides") {
+                pbr_edit::patch(cx, world, crate::build::BuildTool::gltf_override(world, t.idx, face), patch)?
+            } else {
+                Default::default()
+            };
+            let mut entry = llsd_map! {"object_id" => t.object,"side" => i32::from(face),
+            "gltf_json" => if over == Default::default() { String::new() } else { over.to_gltf_json() }};
+            if let Some(replacement) = replacement {
+                entry.insert("asset_id", replacement);
+            }
+            body.push(entry);
+            expected.push((face, asset, over));
+        }
+        let face_label = selection.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let name = objects.prim_name(&cx.objects, t.object);
-        let summary = aurora_i18n::tr!(
-            "fs-mcp-ask-build-material",
-            object = label(world, &name),
-            face = face.to_string(),
-            material = material.as_str()
-        );
-        let body = Llsd::Array(vec![llsd_map! {
-            "object_id" => t.object,
-            "side" => i32::from(face),
-            "gltf_json" => String::new(),
-            "asset_id" => asset,
-        }]);
+        let summary = if let Some(item) = item {
+            let material = cx.inv.items.get(&item).map(|it| shown(world, &it.name)).unwrap_or_default();
+            aurora_i18n::tr!(
+                "fs-mcp-ask-build-material",
+                object = label(world, &name),
+                face = face_label.as_str(),
+                material = material.as_str()
+            )
+        } else {
+            aurora_i18n::tr!(
+                "fs-mcp-ask-build-pbr-override",
+                object = label(world, &name),
+                face = face_label.as_str()
+            )
+        };
+        let mut reply = json!({"object_id":t.object,"faces":selection});
+        if args.contains_key("face") {
+            reply["face"] = json!(selection[0]);
+        }
+        if let Some(item) = item {
+            reply["material_item"] = json!(item);
+        }
         Ok(build_work(
             Send {
                 tool: MATERIAL,
@@ -1331,13 +1884,14 @@ impl Building {
                     handle: t.handle,
                     cap: "ModifyMaterialParams".into(),
                     put: false,
-                    body,
+                    body: Llsd::Array(body),
                     tag: MATERIAL_TAG + self.tags,
                 },
-                expect: Expect::Material { face, asset },
+                followups: Vec::new(),
+                expect: Expect::Material { faces: expected },
             },
             summary.to_string(),
-            json!({"object_id": t.object, "face": face, "material_item": item}),
+            reply,
         ))
     }
 
@@ -1377,10 +1931,19 @@ impl Building {
         let args = known(args, &["shape", "position", "rotation", "scale"])?;
         let shape = text(args, "shape")?;
         let index = match shape {
-            "cube" => 0,
+            "cube" | "box" => 0,
+            "prism" => 1,
+            "pyramid" => 2,
+            "tetrahedron" => 3,
             "cylinder" => 4,
+            "half_cylinder" => 5,
             "cone" => 6,
+            "half_cone" => 7,
             "sphere" => 8,
+            "half_sphere" => 9,
+            "torus" => 10,
+            "tube" => 11,
+            "ring" => 12,
             _ => return Err(invalid(format!("`shape` is one of {}", SHAPES.join(", ")))),
         };
         let rotation = rotation(args)?.ok_or_else(|| invalid("`rotation` is required"))?;
@@ -1414,6 +1977,7 @@ impl Building {
                     rotation,
                     state: 0,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1464,6 +2028,7 @@ impl Building {
                     from_task: Uuid::nil(),
                     notecard: None,
                 })),
+                followups: Vec::new(),
                 expect: Expect::Rez { position },
             },
             summary.to_string(),
@@ -1485,7 +2050,7 @@ impl Building {
         let p = objects
             .permissions(object)
             .ok_or_else(|| stale("read build_object_get with permissions=true"))?;
-        if masks != Some([p.base_mask, p.owner_mask, p.next_owner_mask]) {
+        if masks != Some(PermissionStamp::from_props(p)) {
             return Err(stale("permissions changed or missing: read build_object_get with permissions=true"));
         }
         if p.owner_id != world.agent_id || p.owner_mask & actions::TRANSFER == 0 {
@@ -1516,6 +2081,7 @@ impl Building {
                     modify,
                     transfer,
                 },
+                followups: Vec::new(),
                 expect: Expect::NextOwner(wanted),
             },
             summary,
@@ -1590,8 +2156,19 @@ impl Building {
         {
             objects.request_permissions(send.object, handle, local_id);
         }
+        if let BuildCmd::SetSaleInfo { handle, ref local_ids, .. }
+        | BuildCmd::SetGroup { handle, ref local_ids, .. }
+        | BuildCmd::SetOwner { handle, ref local_ids, .. }
+        | BuildCmd::SetPermissions { handle, ref local_ids, .. } = send.command
+            && let Some(&local_id) = local_ids.first()
+        {
+            objects.request_permissions(send.object, handle, local_id);
+        }
         if let BuildCmd::SetNewObjectNextOwner { handle, local_id, .. } = send.command {
             objects.request_permissions(send.object, handle, local_id);
+        }
+        if let Expect::Media(readback) = &send.expect {
+            objects.media_update_started(readback.target.clone(), readback.tag, now);
         }
         match &send.expect {
             Expect::Rez { position } => {
@@ -1611,6 +2188,10 @@ impl Building {
                 if let Expect::Linkset(change) = expect {
                     for id in change.affected() {
                         *self.edits.entry(id).or_default() += 1;
+                    }
+                } else if let Expect::TransformSet { positions, .. } = expect {
+                    for (id, _) in positions {
+                        *self.edits.entry(*id).or_default() += 1;
                     }
                 } else {
                     *self.edits.entry(send.object).or_default() += 1;
@@ -1639,14 +2220,54 @@ impl Building {
                     && rotation.is_none_or(|r| r.angle_between(o.rotation).to_degrees() <= 0.1)
                     && scale.is_none_or(|s| (s - o.scale).abs().max_element() <= 0.001)
             }
-            Expect::Face { face, wanted } => {
-                o.te.as_deref()
-                    .and_then(|te| te.faces.get(usize::from(*face)))
-                    .is_some_and(|f| wanted.seen(f))
+            Expect::Physics(_) => false,
+            Expect::PhysicsFlags { flags, previous_serial } => physics_edit::flags_seen(world, idx, *flags, *previous_serial),
+            Expect::PhysicsMaterial { material, previous_serial } => {
+                o.full_update_serial != *previous_serial && o.prim_material == *material
             }
-            Expect::Material { face, asset } => pbr(world, idx, *face) == Some(*asset),
+            Expect::TransformSet { handle, positions } => {
+                world.main_region == Some(*handle)
+                    && positions.iter().all(|(id, position)| {
+                        world
+                            .objects
+                            .index_of_uuid(id)
+                            .and_then(|idx| world.objects.get(idx))
+                            .is_some_and(|o| o.key.region == *handle && o.parent_id == 0 && o.position.distance(*position) <= 0.01)
+                    })
+            }
+            Expect::ClickAction { action, previous_serial } => o.full_update_serial != *previous_serial && o.click_action == *action,
+            Expect::Feature {
+                param_type,
+                expected,
+                previous_serial,
+                coupled,
+            } => {
+                o.full_update_serial != *previous_serial
+                    && features::bytes(&o.extra, *param_type).as_ref() == expected.as_ref()
+                    && coupled.seen(world, o)
+            }
+            Expect::Shape { expected, previous_serial } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected,
+            Expect::SculptShape {
+                expected,
+                sculpt,
+                previous_serial,
+            } => o.full_update_serial != *previous_serial && o.volume.to_raw() == *expected && o.extra.sculpt == *sculpt,
+            Expect::Face { faces, wanted } => o.te.as_deref().is_some_and(|te| {
+                faces
+                    .iter()
+                    .all(|face| te.faces.get(usize::from(*face)).is_some_and(|f| wanted.seen(f)))
+            }),
+            Expect::LegacyMaterial { faces } => legacy_edit::seen(world, o, faces),
+            Expect::Material { faces } => faces.iter().all(|(face, asset, over)| {
+                pbr(world, idx, *face) == Some(*asset) && pbr_edit::seen(over, &crate::build::BuildTool::gltf_override(world, idx, *face))
+            }),
             Expect::Linkset(change) => change.seen(world),
-            Expect::Text { .. } | Expect::Removed(_) | Expect::Rez { .. } | Expect::NextOwner(_) => false,
+            Expect::Text { .. }
+            | Expect::Removed(_)
+            | Expect::Rez { .. }
+            | Expect::NextOwner(_)
+            | Expect::General(_)
+            | Expect::Media(_) => false,
         }
     }
 
@@ -1657,11 +2278,40 @@ impl Building {
             world: Some(world),
             props: &[],
         };
-        for wait in std::mem::take(&mut self.gets) {
+        self.tick_inspection(objects, world, &scene, now);
+        for mut wait in std::mem::take(&mut self.gets) {
             match objects.prim_or_ask(&scene, world, wait.object) {
                 Err(e) => wait.call.answer(Err(e)),
                 Ok(Some(t)) if !wait.permissions || objects.permissions(wait.object).is_some() => {
-                    let result = self.read(objects, &scene, world, &t, now, wait.permissions);
+                    if wait.media {
+                        if !crate::build::can_modify(world, t.idx)
+                            || crate::build::contents_drop::linkset(world, t.idx).is_none_or(|(_, worn)| worn)
+                        {
+                            wait.call.answer(Err(not_allowed("media settings require Modify on a rezzed prim")));
+                            continue;
+                        }
+                        if wait.media_tag.is_none() {
+                            wait.media_tag = objects.request_media(&t, now);
+                            if wait.media_tag.is_none() {
+                                wait.call.answer(Err(err(ErrorCode::Busy, "media read queue is full")));
+                                continue;
+                            }
+                        }
+                        if wait.media_tag.is_some_and(|tag| objects.media_pending(tag, now)) && now < wait.deadline {
+                            self.gets.push(wait);
+                            continue;
+                        }
+                    }
+                    let result = self.read(objects, &scene, world, &t, now, wait.permissions).and_then(|mut result| {
+                        if wait.media {
+                            let Some((tag, data)) = objects.media_baseline(&t, now).filter(|(tag, _)| Some(*tag) == wait.media_tag) else {
+                                return Err(err(ErrorCode::NotReady, "ObjectMedia capability did not return the selected prim"));
+                            };
+                            result["media_revision"] = json!(format!("media-{tag}"));
+                            result["media_faces"] = json!(media::redacted_faces(&data.faces));
+                        }
+                        Ok(result)
+                    });
                     wait.call.answer(result);
                 }
                 Ok(_) if now >= wait.deadline => wait.call.answer(Err(err(
@@ -1672,15 +2322,23 @@ impl Building {
             }
         }
         for mut sent in std::mem::take(&mut self.sent) {
-            let visible = match sent.expect {
-                Expect::Removed(region) => world.main_region == Some(region) && world.objects.index_of_uuid(&sent.object).is_none(),
-                Expect::Text { description, ref value } => objects
-                    .permissions(sent.object)
-                    .is_some_and(|p| p.owner_id == world.agent_id && (if description { &p.description } else { &p.name }) == value),
+            let visible = match &mut sent.expect {
+                Expect::Physics(change) => change.observe(objects, world, now, &mut sent.reply),
+                Expect::Removed(region) => world.main_region == Some(*region) && world.objects.index_of_uuid(&sent.object).is_none(),
+                Expect::Text {
+                    description,
+                    value,
+                    permission_stamp,
+                } => objects.permissions(sent.object).is_some_and(|p| {
+                    PermissionStamp::from_props(p) == *permission_stamp
+                        && (if *description { &p.description } else { &p.name }).as_str() == value.as_str()
+                }),
+                Expect::General(wanted) => wanted.seen(objects, world, sent.object),
+                Expect::Media(wanted) => objects.media_verified(&wanted.target, wanted.tag, &wanted.faces, now),
                 Expect::NextOwner(wanted) => objects
                     .permissions(sent.object)
-                    .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == wanted),
-                _ => Self::seen(world, sent.object, &sent.expect),
+                    .is_some_and(|p| p.owner_id == world.agent_id && p.next_owner_mask & CMT == *wanted),
+                expect => Self::seen(world, sent.object, expect),
             };
             match sent.call.take() {
                 Some(call) if visible => {
@@ -1748,6 +2406,7 @@ impl Building {
 
     /// Every read waiting is refused (a login change, access off).
     pub fn refuse_all(&mut self, refusal: &ToolError) {
+        self.refuse_inspections(refusal);
         for wait in std::mem::take(&mut self.gets) {
             wait.call.answer(Err(refusal.clone()));
         }

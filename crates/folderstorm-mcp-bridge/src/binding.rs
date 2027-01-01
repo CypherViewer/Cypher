@@ -67,6 +67,10 @@ pub const SCRIPT_TESTING: &str = "script_testing";
 /// Folderstorm: building (mcp-building.md): the `build_*` tools, the
 /// inventory permission tools and the `build` class.
 pub const BUILDING: &str = "building";
+/// Guarded per-link physics writes.
+pub const PHYSICS: &str = "physics";
+pub const BUILD_BATCH: &str = "build_batch";
+pub const BUILD_FEATURES: &str = "build_features";
 /// Folderstorm: gestures (mcp-gestures.md): the `gesture_*` tools and the
 /// `gestures` class.
 pub const GESTURES: &str = "gestures";
@@ -80,6 +84,12 @@ pub const PREFERENCES: &str = "preferences";
 /// Folderstorm: file uploads (mcp-uploads.md): the `inventory_upload_*`
 /// tools, `inventory_snapshot_upload` and the `upload` class.
 pub const UPLOADS: &str = "uploads";
+pub const RECORDING: &str = "recording";
+pub const RECORDING_ARCHIVE: &str = "recording_archive";
+pub const RECORDING_ARCHIVE_CAMERA: &str = "recording_archive_camera";
+pub const RECORDING_ARCHIVE_EVENTS: &str = "recording_archive_events";
+pub const RECORDING_TRIGGERS: &str = "recording_triggers";
+pub const RECORDING_SCRIPT_DIAGNOSTICS: &str = "recording_script_diagnostics";
 
 /// What this build implements. Later groups add theirs.
 pub const CAPABILITIES: &[(&str, u32)] = &[
@@ -93,15 +103,24 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECEIPTS, 1),       // Folderstorm: receipts (mcp-receipts.md, checkpoint 3)
     (PLANS, 1),          // Folderstorm: batch plans (checkpoint 4)
     (OPERATIONS, 1),     // Folderstorm: guarded operations (checkpoint 5)
-    (NAVIGATION, 3),     // Folderstorm: navigation (phase 3, part 4)
+    (NAVIGATION, 7),     // Folderstorm: navigation (phase 3, part 4)
     (CONTENT, 2),        // Folderstorm: content editing (mcp-content.md)
     (OBJECTS, 2),        // Folderstorm: object inspection and lifecycle (mcp-objects.md)
     (TASK_SCRIPTS, 2),   // Folderstorm: scripts inside objects (mcp-task-scripts.md)
     (SCRIPT_TESTING, 1), // Folderstorm: script testing (mcp-script-testing.md)
-    (BUILDING, 3),       // Dedicated link/unlink and grouped edits.
-    (GESTURES, 1),       // Folderstorm: gestures (mcp-gestures.md)
-    (POSING, 1),         // Folderstorm: own posing (mcp-gestures.md)
-    (CAMERA_READ, 1),    // Folderstorm: camera read (mcp-uploads.md)
+    (RECORDING, 10),
+    (RECORDING_ARCHIVE, 1),
+    (RECORDING_ARCHIVE_CAMERA, 1),
+    (RECORDING_ARCHIVE_EVENTS, 1),
+    (RECORDING_TRIGGERS, 2),
+    (RECORDING_SCRIPT_DIAGNOSTICS, 1),
+    (BUILD_FEATURES, 2),
+    (BUILDING, 9), // Native General controls and parametric base transitions.
+    (PHYSICS, 1),
+    (BUILD_BATCH, 1),
+    (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
+    (POSING, 1),      // Folderstorm: own posing (mcp-gestures.md)
+    (CAMERA_READ, 1), // Folderstorm: camera read (mcp-uploads.md)
     (PREFERENCES, 1),
     (UPLOADS, 1), // Folderstorm: file uploads (mcp-uploads.md)
 ];
@@ -124,6 +143,17 @@ pub fn assumed() -> Capabilities {
 pub fn supports(viewer: &Capabilities, spec: &ToolSpec) -> bool {
     let minimum = match spec.name {
         building::LINK | building::UNLINK => 3,
+        building::PROPERTY_CATALOGUE | building::OBJECT_INSPECT => 4,
+        building::LINKSET_INSPECT => 5,
+        crate::protocol::recording::QUERY => 2,
+        crate::protocol::recording::COMPARE | crate::protocol::recording::EXPORT => 5,
+        crate::protocol::recording::CAMERA_FRAMES => 6,
+        crate::protocol::recording::VIDEO_EXPORT => 9,
+        crate::protocol::recording::REPLAY => 7,
+        crate::protocol::recording::SCENARIO => 8,
+        crate::protocol::recording::MARK | crate::protocol::recording::EVENTS => 3,
+        building::SHAPE => 6,
+        building::ALIGN | building::SNAP => 2,
         crate::protocol::objects::CREATE_SCRIPT => 2,
         building::EDIT | "navigation_control" | "navigation_message" | "navigation_events" | "navigation_permission_reply" => 2,
         _ => 1,
@@ -199,8 +229,87 @@ pub fn unsupported(spec: &ToolSpec) -> ToolError {
 /// older viewer would refuse it as an unknown argument, and dropping it
 /// would make a retry unsafe without a word).
 pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde_json::Value) -> Result<(), ToolError> {
+    if spec.name == crate::protocol::recording::QUERY
+        && arguments.get("summary").is_some()
+        && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
+    {
+        return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
+    if ((spec.name == building::EDIT
+        && matches!(
+            arguments["action"].as_str(),
+            Some("sale" | "include_in_search" | "group" | "deed_to_group" | "group_share" | "everyone_move" | "everyone_copy" | "media")
+        ))
+        || (spec.name == building::SHAPE && arguments["changes"].get("base_type").is_some())
+        || (spec.name == building::OBJECT_GET && arguments["media"] == true))
+        && viewer.get(BUILDING).is_none_or(|version| *version < 9)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for native General or base-type editing",
+        ));
+    }
+    if spec.name == building::MATERIAL
+        && (arguments.get("legacy").is_some() || arguments.get("reset_legacy").is_some())
+        && viewer.get(BUILDING).is_none_or(|version| *version < 8)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for native legacy material edits",
+        ));
+    }
+    if ((spec.name == crate::protocol::recording::CREATE && arguments["config"].get("script_diagnostics").is_some())
+        || (spec.name == crate::protocol::recording::EVENTS && arguments["kind"] == "script_diagnostics"))
+        && viewer.get(RECORDING_SCRIPT_DIAGNOSTICS).is_none_or(|version| *version < 1)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for typed recording script diagnostics",
+        ));
+    }
+    if spec.name == crate::protocol::recording::EXPORT
+        && ["include_events", "control_after_sequence", "script_after_sequence"]
+            .iter()
+            .any(|key| arguments.get(*key).is_some())
+        && viewer.get(RECORDING_ARCHIVE_EVENTS).is_none_or(|version| *version < 1)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for anonymous portable recording events",
+        ));
+    }
     // Never let an older viewer treat a targeted stand as unconditional,
     // or a script language choice as the previous Mono default.
+    if spec.name == "navigation_control" {
+        let required = match arguments["action"].as_str() {
+            Some("pointer_move") => 5,
+            Some("input_sequence") => 6,
+            Some("automation_mode") => 7,
+            Some("held_input")
+                if arguments["keys"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == "mouse_right")) =>
+            {
+                6
+            }
+            _ => 0,
+        };
+        if required != 0 && viewer.get(NAVIGATION).is_none_or(|version| *version < required) {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Update the viewer for this native input action",
+            ));
+        }
+    }
+    if spec.name == "navigation_control"
+        && matches!(arguments["action"].as_str(), Some("held_input" | "mouse_delta"))
+        && viewer.get(NAVIGATION).is_none_or(|v| *v < 4)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for held movement and relative mouse input",
+        ));
+    }
     if spec.name == "navigation_control"
         && (arguments["action"] == "unsit" || (arguments["action"] == "stand" && arguments.get("object_id").is_some()))
         && viewer.get(NAVIGATION).is_none_or(|v| *v < 3)
@@ -229,6 +338,73 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
                 "Update the viewer for grouped link and unlink operations",
             ));
         }
+    }
+    if spec.name == crate::protocol::recording::EXPORT
+        && arguments.get("include_camera").is_some()
+        && !viewer.contains_key(RECORDING_ARCHIVE_CAMERA)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for portable camera archives",
+        ));
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && arguments["config"].get("camera").is_some_and(|v| !v.is_null())
+        && viewer.get(RECORDING).is_none_or(|v| *v < 6)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for recording camera tracks",
+        ));
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && arguments["config"]["camera"].is_object()
+        && (arguments["config"]["camera"].get("secondary_hz").is_some()
+            || arguments["config"]["camera"]["hz"].as_u64().is_some_and(|hz| {
+                hz > 2
+                    || arguments["config"]["duration_ms"]
+                        .as_u64()
+                        .is_some_and(|ms| ms.saturating_mul(hz).div_ceil(1000) > 120)
+            }))
+        && viewer.get(RECORDING).is_none_or(|version| *version < 10)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for high-rate or long camera recordings",
+        ));
+    }
+    if spec.name == crate::protocol::recording::CREATE
+        && (arguments["config"]["camera"].get("passes").is_some()
+            || arguments["config"]["camera"].get("object_ids").is_some()
+            || arguments["config"]["tracks"].as_array().is_some_and(|tracks| {
+                tracks.iter().any(|track| {
+                    track["fields"].as_array().is_some_and(|fields| {
+                        fields.iter().any(|field| {
+                            matches!(
+                                field.as_str(),
+                                Some("motion.composed_received_position" | "motion.composed_received_rotation")
+                            )
+                        })
+                    })
+                })
+            }))
+        && viewer.get(RECORDING).is_none_or(|version| *version < 9)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for diagnostic camera passes or composed received poses",
+        ));
+    }
+    if matches!(spec.name, building::SURFACE | building::MATERIAL)
+        && viewer.get(BUILDING).is_none_or(|version| *version < 7)
+        && ["faces", "all_faces", "bump", "shininess", "planar", "overrides", "reset_overrides"]
+            .iter()
+            .any(|key| arguments.get(*key).is_some())
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for face masks and material overrides",
+        ));
     }
     if spec.name == "items_wear" && arguments.get("attachment_point").is_some() && viewer.get(INVENTORY).is_none_or(|version| *version < 2)
     {
@@ -317,14 +493,88 @@ mod tests {
     }
 
     #[test]
+    fn query_capability_does_not_disable_older_recording_lifecycle() {
+        let current = capabilities();
+        let mut old = current.clone();
+        old.insert(RECORDING.to_owned(), 1);
+        let query = protocol::tool(crate::protocol::recording::QUERY).expect("listed");
+        assert!(supports(&current, query));
+        assert!(!supports(&old, query));
+        assert!(supports(&old, protocol::tool(crate::protocol::recording::STATUS).expect("listed")));
+        old.insert(RECORDING.to_owned(), 2);
+        assert!(supports(&old, query));
+        for name in [crate::protocol::recording::MARK, crate::protocol::recording::EVENTS] {
+            let spec = protocol::tool(name).expect("listed");
+            assert!(supports(&current, spec));
+            assert!(!supports(&old, spec));
+        }
+    }
+
+    #[test]
+    fn surface_masks_and_overrides_require_v7_without_breaking_single_faces() {
+        let current = capabilities();
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 6);
+        for (name, patch) in [
+            (building::SURFACE, serde_json::json!({"faces":[0,1],"glow":0.5})),
+            (building::MATERIAL, serde_json::json!({"face":0,"overrides":{"roughness":0.5}})),
+        ] {
+            let spec = protocol::tool(name).expect("tool");
+            assert!(check_arguments(&current, spec, &patch).is_ok());
+            assert_eq!(
+                check_arguments(&previous, spec, &patch).expect_err("older viewer").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&previous, spec, &serde_json::json!({"face":0})).is_ok());
+        }
+    }
+
+    #[test]
+    fn legacy_materials_require_v8_without_breaking_pbr_edits() {
+        let current = capabilities();
+        let mut previous = current.clone();
+        previous.insert(BUILDING.to_owned(), 7);
+        let material = protocol::tool(building::MATERIAL).expect("material tool");
+        for arguments in [json!({"face":0,"legacy":{"glossiness":100}}), json!({"face":0,"reset_legacy":true})] {
+            assert!(check_arguments(&current, material, &arguments).is_ok());
+            assert_eq!(
+                check_arguments(&previous, material, &arguments).expect_err("older viewer").code,
+                ErrorCode::Unsupported
+            );
+        }
+        assert!(check_arguments(&previous, material, &json!({"face":0,"overrides":{"roughness":0.5}})).is_ok());
+    }
+
+    #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 3);
+        assert_eq!(current[BUILDING], 9);
+        let mut v5 = current.clone();
+        v5.insert(BUILDING.to_owned(), 5);
+        let shape = protocol::tool(building::SHAPE).expect("listed");
+        assert!(supports(&current, shape));
+        assert!(!supports(&v5, shape));
+        assert!(supports(&v5, protocol::tool(building::LINKSET_INSPECT).expect("listed")));
+        let mut v4 = current.clone();
+        v4.insert(BUILDING.to_owned(), 4);
+        let page = protocol::tool(building::LINKSET_INSPECT).expect("listed");
+        assert!(supports(&current, page));
+        assert!(!supports(&v4, page));
+        assert!(supports(&v4, protocol::tool(building::OBJECT_INSPECT).expect("listed")));
+        let mut v3 = current.clone();
+        v3.insert(BUILDING.to_owned(), 3);
+        for name in [building::PROPERTY_CATALOGUE, building::OBJECT_INSPECT] {
+            let spec = protocol::tool(name).expect("listed");
+            assert!(supports(&current, spec));
+            assert!(!supports(&v3, spec));
+            assert!(!supports(&assumed(), spec));
+        }
         let mut previous = current.clone();
         previous.insert(BUILDING.to_owned(), 2);
         for name in [building::LINK, building::UNLINK] {
             let spec = protocol::tool(name).expect("listed");
             assert!(supports(&current, spec));
+            assert!(supports(&v3, spec));
             assert!(!supports(&previous, spec));
             assert!(!supports(&assumed(), spec));
         }
@@ -381,6 +631,77 @@ mod tests {
         );
     }
     #[test]
+    fn old_navigation_viewers_do_not_receive_held_input() {
+        let mut old = capabilities();
+        old.insert(NAVIGATION.into(), 3);
+        let spec = protocol::tool("navigation_control").unwrap();
+        for args in [
+            serde_json::json!({"action":"held_input","keys":["forward"],"duration_ms":100}),
+            serde_json::json!({"action":"mouse_delta","dx":20,"dy":0}),
+        ] {
+            assert_eq!(check_arguments(&old, spec, &args).unwrap_err().code, ErrorCode::Unsupported);
+            assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        }
+    }
+
+    #[test]
+    fn pointer_and_sequence_require_their_native_navigation_versions() {
+        let mut old = capabilities();
+        let spec = protocol::tool("navigation_control").unwrap();
+        let pointer = serde_json::json!({"action":"pointer_move","x":10,"y":10});
+        let sequence = serde_json::json!({"action":"input_sequence","steps":[{"keys":["forward"],"duration_ms":200}]});
+        old.insert(NAVIGATION.into(), 4);
+        assert_eq!(check_arguments(&old, spec, &pointer).unwrap_err().code, ErrorCode::Unsupported);
+        old.insert(NAVIGATION.into(), 5);
+        assert!(check_arguments(&old, spec, &pointer).is_ok());
+        assert_eq!(check_arguments(&old, spec, &sequence).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &sequence).is_ok());
+        let right = serde_json::json!({"action":"held_input","keys":["mouse_right"],"duration_ms":200});
+        assert_eq!(check_arguments(&old, spec, &right).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &right).is_ok());
+        let mode = serde_json::json!({"action":"automation_mode","background_inputs":true,"foreground_rendering":true});
+        old.insert(NAVIGATION.into(), 6);
+        assert_eq!(check_arguments(&old, spec, &mode).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(check_arguments(&capabilities(), spec, &mode).is_ok());
+    }
+
+    #[test]
+    fn script_diagnostics_require_their_independent_capability() {
+        let mut older = capabilities();
+        older.remove(RECORDING_SCRIPT_DIAGNOSTICS);
+        for (name, args) in [
+            (
+                crate::protocol::recording::CREATE,
+                serde_json::json!({"config":{"script_diagnostics":["source"]}}),
+            ),
+            (crate::protocol::recording::EVENTS, serde_json::json!({"kind":"script_diagnostics"})),
+        ] {
+            let spec = protocol::tool(name).expect("tool");
+            assert_eq!(
+                check_arguments(&older, spec, &args).expect_err("unsupported viewer").code,
+                ErrorCode::Unsupported
+            );
+            assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        }
+        let spec = protocol::tool(crate::protocol::recording::CREATE).expect("create");
+        assert!(check_arguments(&older, spec, &serde_json::json!({"config":{}})).is_ok());
+    }
+
+    #[test]
+    fn portable_events_are_independently_negotiated() {
+        let mut older = capabilities();
+        older.remove(RECORDING_ARCHIVE_EVENTS);
+        let spec = protocol::tool(crate::protocol::recording::EXPORT).expect("export");
+        let args = serde_json::json!({"format":"archive","include_events":true});
+        assert_eq!(
+            check_arguments(&older, spec, &args).expect_err("older viewer").code,
+            ErrorCode::Unsupported
+        );
+        assert!(check_arguments(&capabilities(), spec, &args).is_ok());
+        assert!(check_arguments(&older, spec, &serde_json::json!({"format":"archive"})).is_ok());
+    }
+
+    #[test]
     fn this_build_supports_its_own_catalogue() {
         let mine = capabilities();
         assert!(protocol::all().all(|t| supports(&mine, t)), "every tool has a group of this build");
@@ -417,7 +738,16 @@ mod tests {
                 OBJECTS,
                 TASK_SCRIPTS,
                 SCRIPT_TESTING,
+                RECORDING,
+                RECORDING_ARCHIVE,
+                RECORDING_ARCHIVE_CAMERA,
+                RECORDING_ARCHIVE_EVENTS,
+                RECORDING_TRIGGERS,
+                RECORDING_SCRIPT_DIAGNOSTICS,
+                BUILD_FEATURES,
                 BUILDING,
+                PHYSICS,
+                BUILD_BATCH,
                 GESTURES,
                 POSING,
                 CAMERA_READ,

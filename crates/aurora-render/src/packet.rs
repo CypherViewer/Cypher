@@ -124,6 +124,10 @@ pub(crate) struct FramePacket {
     pub output: Option<wgpu::Texture>,
     /// Frames handed over before this one.
     pub index: u64,
+    /// Opt-in observation of this native primary frame result.
+    pub track_primary: bool,
+    /// This packet is the native primary view, independent of MCP recording.
+    pub native_primary: bool,
     pub writes: GpuWrites,
     pub uploads: FrameUploads,
     pub scene: SceneGpu,
@@ -164,6 +168,8 @@ pub(crate) struct FramePacket {
     pub thumbnail: Option<u64>,
     /// The second camera's view, drawn after this frame (second_view.rs).
     pub second_view: Option<crate::second_view::SecondViewJob>,
+    /// Independent diagnostic raster; a separately tagged asynchronous readback.
+    pub diagnostic_tag: Option<u64>,
     /// The window's present gate, sent once (present_gate.rs).
     pub present_gate: Option<Box<dyn crate::present_gate::PresentGate>>,
     /// Start the motion history again (`Renderer::cut_motion_history`).
@@ -182,6 +188,8 @@ pub(crate) struct FramePacket {
 
 pub(crate) struct FrameResult {
     pub index: u64,
+    /// Backend completion for a tracked native primary packet only.
+    pub primary_acknowledged_at: Option<Instant>,
     /// The renderer's side of the statistics (the scene's stores add theirs).
     pub stats: RenderStats,
     /// Last hover answer: world position under the requested pixel.

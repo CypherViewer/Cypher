@@ -154,6 +154,12 @@ pub fn display(path: &Path) -> String {
 /// written (else the default folder is used, like initCache's fallback),
 /// and removes the cache the previous run used when it was elsewhere.
 pub fn init() {
+    if crate::test_root::get().is_some() {
+        // An imported setting or an old cache marker must not move or clear
+        // anything outside an isolated test's own directory.
+        let _ = CHOSEN.set(None);
+        return;
+    }
     let wanted = crate::settings::Settings::saved_text("cache_location");
     // held before anything of the demo changes the settings
     if let Some(scripted) = scripted_folder() {

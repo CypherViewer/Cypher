@@ -45,6 +45,7 @@ pub enum Session {
 
 /// What the tools read, gathered by the frame thread.
 pub struct Ctx<'a> {
+    pub legacy_textures: Option<&'a crate::scene::textures::TextureStreamer>,
     pub inv: &'a Inventory,
     pub session: Session,
     /// Worn clothing and body parts (Current Outfit links) and attached
@@ -148,6 +149,8 @@ fn status(cx: &Ctx) -> Value {
         // the login the calls are bound to, and what this viewer implements
         // (folderstorm/plans/mcp-receipts.md, sections 2 and 3)
         "viewer_session": cx.viewer_session,
+        "isolated_demo": crate::test_root::get().is_some() && crate::test_root::live_account().is_none(),
+        "isolated_live": crate::test_root::live_account().is_some() && cx.session == Session::LoggedIn,
         "capabilities": folderstorm_mcp_bridge::binding::capabilities(),
         // which character this is (folderstorm/plans/mcp-routing.md)
         "profile": cx.identity.profile.as_deref().unwrap_or("main"),

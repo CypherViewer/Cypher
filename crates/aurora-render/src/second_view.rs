@@ -17,7 +17,7 @@
 //! through a paint callback (`paint`), with no readback and no wait: the
 //! window shows the picture drawn after the frame before.
 
-use crate::packet::{FramePacket, SurfaceState};
+use crate::packet::{Capture, FramePacket, SurfaceState};
 use crate::types::{DrawCmd, DrawLists};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
@@ -36,6 +36,18 @@ pub struct SecondViewJob {
     /// from its own eye): the main camera's, flown far off, took the rain
     /// and snow from a second camera still near my avatar.
     pub fall_seen: f32,
+    /// Optional asynchronous film readback of this independent view.
+    pub capture_tag: Option<u64>,
+    /// Additional native diagnostic geometry raster, requested only for a capture.
+    pub diagnostic_tag: Option<u64>,
+}
+
+impl SecondViewJob {
+    /// A recording uses the rendered external picture directly, keeping the
+    /// regular second-view rendering context instead of rebuilding photo targets.
+    fn capture(self) -> Option<Capture> {
+        self.capture_tag.map(|tag| Capture::Film(tag, None, None))
+    }
 }
 
 /// Most pixels the picture is drawn with (2560 x 1440): up to that, the
@@ -271,6 +283,8 @@ pub(crate) fn packet(main: &FramePacket, job: &SecondViewJob) -> FramePacket {
     FramePacket {
         output: None,
         index: main.index,
+        track_primary: false,
+        native_primary: false,
         writes: Default::default(),
         uploads: main.uploads.empty_sibling(),
         scene: main.scene.clone(),
@@ -292,12 +306,13 @@ pub(crate) fn packet(main: &FramePacket, job: &SecondViewJob) -> FramePacket {
         picks: Vec::new(),
         drawn: Vec::new(),
         drawn_forgotten: Vec::new(),
-        capture: None,
+        capture: job.capture(),
         memory_free: None,
         equirect: None,
         histogram: None,
         thumbnail: None,
         second_view: None,
+        diagnostic_tag: job.diagnostic_tag,
         present_gate: None,
         motion_cut: main.motion_cut,
         // (each renderer moves its weather memory once, the window's from
@@ -332,24 +347,39 @@ impl Target {
         format: wgpu::TextureFormat,
         size: [u32; 2],
     ) -> Result<Target, String> {
-        let desc = wgpu::TextureDescriptor {
-            label: Some("second camera"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        };
-        let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(format.block_copy_size(None).unwrap_or(4));
-        let (texture, view) = crate::gpu_alloc::try_texture(device, &desc, &Default::default(), bytes, false)?;
+        let (texture, view) = picture_texture(device, format, size, "second camera")?;
         let id = egui.register_native_texture(device, &view, wgpu::FilterMode::Linear);
         Ok(Target { texture, id, size })
+    }
+}
+
+/// Allocate the same caller-owned picture texture for displayed and recorded
+/// second views. Recording keeps its texture independent of the UI.
+pub(crate) fn picture_texture(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    label: &str,
+) -> Result<(wgpu::Texture, wgpu::TextureView), String> {
+    let desc = picture_descriptor(format, size, label);
+    let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(format.block_copy_size(None).unwrap_or(4));
+    crate::gpu_alloc::try_texture(device, &desc, &Default::default(), bytes, false)
+}
+
+fn picture_descriptor(format: wgpu::TextureFormat, size: [u32; 2], label: &str) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
     }
 }
 
@@ -370,6 +400,32 @@ mod tests {
             record,
             bounds: [x, 0.0, 0.0, radius],
         }
+    }
+
+    #[test]
+    fn recording_picture_uses_native_render_target_and_live_readback() {
+        let mut job = SecondViewJob {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+            eye: Vec3::ZERO,
+            fov_y: 1.0,
+            size: [256, 144],
+            fall_seen: 0.0,
+            capture_tag: None,
+            diagnostic_tag: None,
+        };
+        assert_eq!(job.capture(), None);
+        job.capture_tag = Some(42);
+        assert_eq!(job.capture(), Some(Capture::Film(42, None, None)));
+        let descriptor = picture_descriptor(wgpu::TextureFormat::Bgra8Unorm, job.size, "test recording");
+        assert_eq!(descriptor.size.width, 256);
+        assert_eq!(descriptor.size.height, 144);
+        assert_eq!(descriptor.sample_count, 1);
+        assert!(
+            descriptor
+                .usage
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC)
+        );
     }
 
     #[test]

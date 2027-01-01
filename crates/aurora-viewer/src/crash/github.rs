@@ -90,7 +90,7 @@ impl Authorization {
 }
 
 fn entry() -> Option<keyring::Entry> {
-    if aurora_updater::test_environment().is_some() {
+    if aurora_updater::test_environment().is_some() || crate::test_root::get().is_some() {
         return None;
     }
     keyring::Entry::new(SERVICE, ACCOUNT)

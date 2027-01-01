@@ -43,27 +43,53 @@ impl App {
     /// The second camera's view of this frame, once a frame before the
     /// culling (which takes its frustum in, `CullView::second`): None while
     /// its window is closed or cannot show our avatar.
-    pub(super) fn second_camera_frame(&mut self, now: Instant, dt: f32) {
+    pub(super) fn second_camera_frame(&mut self, now: Instant, dt: f32, recording_available: bool) {
         self.second_camera_job = None;
         let picture = self.second_camera_picture.filter(|_| self.panels.second_camera);
         let subject = match (picture, self.second_camera_unavailable()) {
             (Some(_), None) => self.second_camera_subject(now),
             _ => None,
         };
-        let (Some(picture), Some(subject)) = (picture, subject) else {
-            // shown again, the camera starts where its shot is
+        if let (Some(picture), Some(subject)) = (picture, subject) {
+            let shot = self.second_camera.follow(&subject, picture.aspect, dt);
+            self.second_camera_job = Some(aurora_render::second_view::SecondViewJob {
+                view: shot.view(),
+                proj: shot.proj(picture.aspect),
+                eye: shot.eye,
+                fov_y: shot.fov_y,
+                size: picture.size,
+                fall_seen: self.fall_seen_at(shot.eye),
+                capture_tag: None,
+                diagnostic_tag: None,
+            });
+        } else {
             self.second_camera.cut();
-            return;
-        };
-        let shot = self.second_camera.follow(&subject, picture.aspect, dt);
-        self.second_camera_job = Some(aurora_render::second_view::SecondViewJob {
-            view: shot.view(),
-            proj: shot.proj(picture.aspect),
-            eye: shot.eye,
-            fov_y: shot.fov_y,
-            size: picture.size,
-            fall_seen: self.fall_seen_at(shot.eye),
-        });
+        }
+        let available = recording_available
+            && self.in_world()
+            && !self.scene_paused()
+            && !self.panels.second_camera
+            && self.second_camera_job.is_none();
+        if let Some(job) = crate::mcp_bridge::recording_camera_due(&self.world, available) {
+            let eye = Vec3::from_array(job.pose.position);
+            let focus = Vec3::from_array(job.pose.focus);
+            let up = Vec3::from_array(job.pose.up);
+            let fov = job.pose.fov_degrees.to_radians();
+            self.second_camera_job = Some(aurora_render::second_view::SecondViewJob {
+                view: glam::camera::rh::view::look_to_mat4(eye, (focus - eye).normalize(), up),
+                proj: glam::camera::rh::proj::directx::perspective_infinite_reverse(
+                    fov,
+                    job.size[0] as f32 / job.size[1] as f32,
+                    job.pose.near_clip_m,
+                ),
+                eye,
+                fov_y: fov,
+                size: job.size,
+                fall_seen: self.fall_seen_at(eye),
+                capture_tag: Some(job.tag),
+                diagnostic_tag: job.diagnostic_tag,
+            });
+        }
     }
 
     /// The frustum of this frame's second view, for the CPU culling.

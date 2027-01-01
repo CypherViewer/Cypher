@@ -387,6 +387,8 @@ impl App {
     /// A mouse button of the window, pressed or released: handled now, or
     /// in its turn behind the click that waits for its depth.
     pub(super) fn mouse_input(&mut self, button: MouseButton, pressed: bool, over_ui: bool) {
+        crate::mcp_bridge::held_input_cancel("manual_mouse_button");
+        self.assistant_cancel_mouse();
         if self.studio_mouse(button, pressed, over_ui) {
             return;
         }
@@ -398,6 +400,12 @@ impl App {
         } else {
             self.with_mouse_mods(|app| app.mouse_button(button, pressed, over_ui));
         }
+    }
+
+    /// An explicitly authorized viewport press, using the normal HUD and world
+    /// picking path without synthesizing a desktop mouse event.
+    pub(super) fn assistant_pointer_press(&mut self) {
+        self.with_mouse_mods(|app| app.mouse_button(MouseButton::Left, true, false));
     }
 
     fn mouse_button(&mut self, button: MouseButton, pressed: bool, over_ui: bool) {

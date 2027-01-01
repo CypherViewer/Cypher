@@ -18879,12 +18879,15 @@ fs-mcp-test-step-delay = { $n }. Wait { $seconds } s
 fs-mcp-test-errors-allowed = Script errors do not fail this test.
 fs-mcp-ask-build-edit = Apply { $action } to the object “{ $object }”
 fs-mcp-ask-build-transform = Change the object “{ $object }”: { $change }
+fs-mcp-ask-build-shape = Change the primitive shape of “{ $object }”
 fs-mcp-build-move = move it to { $position }
 fs-mcp-build-turn = turn it
 fs-mcp-build-resize = resize it to { $scale } m
 fs-mcp-ask-build-surface = Change face { $face } of the object “{ $object }” (color, glow or texture repeats)
 fs-mcp-ask-build-surface-texture = Change face { $face } of the object “{ $object }” and put the texture “{ $texture }” on it
 fs-mcp-ask-build-material = Put the material “{ $material }” on face { $face } of the object “{ $object }”, clearing its overrides
+fs-mcp-ask-build-physics = Change native physics settings on the object “{ $object }”.
+fs-mcp-ask-build-pbr-override = Change PBR overrides on { $object }, face { $face }.
 fs-mcp-ask-build-rez-primitive = Rez a new { $shape } at { $position } on this parcel
 fs-mcp-ask-build-rez-inventory = Rez a copy of “{ $item }” at { $position } on this parcel (the item stays in your inventory)
 fs-mcp-ask-next-owner = Change what the next owner of “{ $item }” may do: copy { $copy }, modify { $modify }, transfer { $transfer }
@@ -19570,3 +19573,26 @@ folderstorm-controller-ask-restart = Restart “{ $name }” (character { $numbe
 folderstorm-controller-ask-logout = Log “{ $name }” (character { $number }) out and close its viewer
 folderstorm-controller-ask-stop = Stop managing “{ $name }” (character { $number }): its viewer goes on by itself
 folderstorm-controller-ask-note = Closing this window refuses. You can change what is asked in the host's settings › MCP controller.
+
+# MCP viewport automation activity
+fs-mcp-automation-active = MCP automation active
+fs-mcp-replay-history = Historical replay
+fs-mcp-replay-time = { $seconds } s / { $duration } s
+fs-mcp-replay-tracks = { $count } of { $total } tracks visible
+fs-mcp-replay-ghost = Recorded track { $track }
+fs-mcp-replay-archive-ghost = Archive track { $track } (local anchor)
+fs-mcp-replay-placeholder = Recorded track { $track } (bounds unknown)
+fs-mcp-automation-cancel = Click here to cancel
+
+fs-mcp-replay-camera-frame = Recorded track { $track } · view { $view } · { $seconds } s
+
+fs-mcp-replay-velocity = Velocity vector · 0.25 s scale
+fs-mcp-replay-acceleration = Acceleration vector · 0.25 s² scale
+
+fs-mcp-ask-build-feature = Change { $feature } on { $object }.
+
+fs-mcp-ask-build-arrange = Arrange { $count } objects ({ $operation }).
+
+fs-mcp-ask-build-legacy-material = Edit legacy material on { $object }, face(s) { $face }
+
+fs-mcp-replay-local-controls = Track { $track } · Local controls at { $seconds } s: requested { $requested }, prepared { $prepared }, captured { $captured }

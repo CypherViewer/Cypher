@@ -88,7 +88,7 @@ fn service_entry(service: &str, grid: &str, username: &str) -> Option<keyring::E
 /// does not start): a read then says the store refused, not that nothing
 /// is kept.
 fn service_entry_or_refused(service: &str, grid: &str, username: &str) -> Result<Option<keyring::Entry>, ()> {
-    if aurora_updater::test_environment().is_some() || username.trim().is_empty() {
+    if aurora_updater::test_environment().is_some() || crate::test_root::get().is_some() || username.trim().is_empty() {
         return Ok(None);
     }
     keyring::Entry::new(service, &account(grid, username))
@@ -1730,7 +1730,15 @@ struct KeyringBackend;
 
 impl Backend for KeyringBackend {
     fn get(&self, service: &str, grid: &str, username: &str) -> Read<String> {
-        let entry = match service_entry_or_refused(service, grid, username) {
+        let entry = if crate::test_root::saved_account_read_allowed(grid, username) && matches!(service, SERVICE | MFA_SERVICE) {
+            match keyring::Entry::new(service, &account(grid, username)) {
+                Ok(entry) => Ok(Some(entry)),
+                Err(_) => Err(()),
+            }
+        } else {
+            service_entry_or_refused(service, grid, username)
+        };
+        let entry = match entry {
             Ok(Some(entry)) => entry,
             Ok(None) => return Read::Missing,
             Err(()) => return Read::Refused,
@@ -1844,7 +1852,7 @@ pub fn proxy_store_entry() -> (&'static str, &'static str) {
 }
 
 fn proxy_entry() -> Option<keyring::Entry> {
-    if aurora_updater::test_environment().is_some() {
+    if aurora_updater::test_environment().is_some() || crate::test_root::get().is_some() {
         return None;
     }
     keyring::Entry::new(PROXY_SERVICE, PROXY_ACCOUNT)

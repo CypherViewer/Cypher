@@ -3784,6 +3784,9 @@ fn finish_owed(owed: &crate::save_retry::OwedFiles, timeout: std::time::Duration
 
 /// The settings folder before the demo's subfolder.
 pub(crate) fn default_config_root() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("config");
+    }
     folderstorm_brand::project_dirs()
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
@@ -3826,6 +3829,9 @@ pub fn asset_cache_dir() -> PathBuf {
 }
 
 pub(crate) fn default_cache_root() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("cache");
+    }
     folderstorm_brand::project_dirs()
         .map(|d| d.cache_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("cache"))
@@ -3842,6 +3848,9 @@ pub fn default_cache_dirs() -> Vec<PathBuf> {
 /// by the offline demo and the real sessions, several hundred MB being
 /// downloaded once.
 pub fn media_plugins_dir() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("media-plugins");
+    }
     if let Some(root) = unit_test_root() {
         return root.join("media-plugins");
     }

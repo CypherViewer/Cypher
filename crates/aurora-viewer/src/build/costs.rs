@@ -29,7 +29,7 @@ use super::BuildTool;
 use super::edits::CapPurpose;
 use crate::world::World;
 use aurora_llsd::{Llsd, llsd_map};
-use aurora_net::build::{BUILD_PARCEL_SEQ, BuildCmd};
+use aurora_net::build::{BUILD_PARCEL_SEQ, BuildCmd, PhysicsReport};
 use aurora_net::{ParcelInfo, RegionHandle};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -242,8 +242,8 @@ impl BuildTool {
                 let Ok(v) = result else { return };
                 let mut received = 0;
                 for id in &ids {
-                    let d = &v[id.to_string().as_str()];
-                    if !d.has("PhysicsShapeType") || !(0..=2).contains(&d["PhysicsShapeType"].as_i32()) {
+                    let report = PhysicsReport::from_cap(&v[id.to_string().as_str()]);
+                    if report.shape_type.is_none() {
                         continue;
                     }
                     if let Some(o) = world.objects.index_of_uuid(id).and_then(|i| world.objects.get(i)) {
@@ -251,12 +251,8 @@ impl BuildTool {
                         // values are optional. A shape-only reply must retain
                         // the existing material, not turn missing fields into zero.
                         let params = self.physics.entry(o.key.local_id).or_default();
-                        params.shape_type = d["PhysicsShapeType"].as_i32() as u8;
-                        if d.has("Density") {
-                            params.density = d["Density"].as_f32();
-                            params.friction = d["Friction"].as_f32();
-                            params.restitution = d["Restitution"].as_f32();
-                            params.gravity_multiplier = d["GravityMultiplier"].as_f32();
+                        report.merge_into(params);
+                        if report.has_materials() {
                             self.physics_materials_known.insert(o.key.local_id);
                         }
                         received += 1;

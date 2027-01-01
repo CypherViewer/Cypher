@@ -21,12 +21,18 @@ pub mod client;
 pub mod controller;
 pub mod discovery;
 mod http;
+pub mod object_properties;
 pub mod policy;
 pub mod protocol;
 pub mod receipts;
+pub mod recording;
+pub mod recording_store;
+pub mod recording_triggers;
+pub mod scenario;
 pub mod server;
 pub mod tailslide;
 pub mod token;
+pub mod trial_comparison;
 
 pub use policy::{Class, Decision, Level, LocalAssistant, Permissions, Preset};
 pub use protocol::{ErrorCode, ToolError};

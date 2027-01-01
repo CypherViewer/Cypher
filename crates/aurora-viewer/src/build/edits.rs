@@ -110,6 +110,18 @@ pub const LIGHT_IMAGE_DEFAULT: LightImageParams = LightImageParams {
     texture: Uuid::nil(),
     params: glam::Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
 };
+/// Native reflection probe flags (LLReflectionProbeParams).
+pub(crate) const PROBE_BOX: u8 = 0x01;
+pub(crate) const PROBE_DYNAMIC: u8 = 0x02;
+pub(crate) const PROBE_MIRROR: u8 = 0x04;
+pub(crate) const PROBE_UPDATE: u8 = PROBE_DYNAMIC | PROBE_MIRROR;
+
+/// LLPanelVolume::onCommitProbe: mirrors are boxes; keep unrelated flags.
+pub(crate) fn probe_update_flags(flags: u8, update: u8) -> u8 {
+    let flags = (flags & !PROBE_UPDATE) | (update & PROBE_UPDATE);
+    if flags & PROBE_MIRROR != 0 { flags | PROBE_BOX } else { flags }
+}
+
 pub const PROBE_DEFAULT: ReflectionProbeParams = ReflectionProbeParams {
     ambiance: 0.0,
     clip_distance: 0.0,
@@ -318,11 +330,7 @@ impl BuildTool {
     /// Children inherit their linkset root's right, independently of OwnerID
     /// and the owner's permission mask in ObjectProperties.
     pub fn can_modify(&self, world: &World, idx: usize) -> bool {
-        !super::worn_by_other(world, idx)
-            && world
-                .objects
-                .get(super::root_of(world, idx))
-                .is_some_and(|root| root.update_flags & crate::ui::context::flags::OBJECT_MODIFY != 0)
+        super::can_modify(world, idx)
     }
 
     /// LLPanelVolume::getState (indra/newview/llpanelvolume.cpp): the

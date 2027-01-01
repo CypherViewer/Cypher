@@ -52,6 +52,19 @@ pub struct Native {
     /// The viewer holds the avatar where it is (a seat or the movelock's
     /// anchor, `movelock::blocks_walk`).
     pub blocks_walk: bool,
+    pub focused: bool,
+    pub background_input_available: bool,
+    pub pointer: Option<Pointer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pointer {
+    pub pixels: [i32; 2],
+    pub viewport: [u32; 2],
+    pub over_ui: bool,
+    pub assistant_buttons: [bool; 2],
+    pub right_orbit: bool,
+    pub mouselook_zoom: bool,
 }
 
 /// What the navigation rules read, gathered by the app each frame.
@@ -579,7 +592,7 @@ impl Reason {
             Reason::Replaced => "the user started another walk or follow, which goes on".into(),
             Reason::Timeout => "its timeout_seconds ran out before it arrived".into(),
             Reason::AssistantStop => "stopped by the assistant".into(),
-            Reason::UserStop => "stopped by the user in Preferences › Privacy › Local assistant".into(),
+            Reason::UserStop => "stopped by the user".into(),
             Reason::PermissionsChanged => "the user no longer allows the assistant to move the avatar".into(),
             Reason::AccessOff => "local assistant access was turned off".into(),
             Reason::LoginChanged => "the viewer's login changed (logout, another login or character)".into(),
@@ -685,9 +698,33 @@ fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// One submitted native sit or stand whose actual simulator seating state is pending.
+struct SeatWait {
+    call: Pending,
+    operation_id: String,
+    action: SeatControl,
+    region: u64,
+    started: Instant,
+    deadline: Instant,
+}
+impl SeatWait {
+    fn matched(&self, world: &World) -> bool {
+        match self.action {
+            SeatControl::Sit(target) => current_seat(world).is_some_and(|(prim, root)| target == prim || target == root),
+            SeatControl::Stand(_) => !world.agent.is_sitting(),
+        }
+    }
+    fn observation(&self, world: &World, now: Instant) -> Value {
+        let seat = current_seat(world);
+        json!({"operation_id":self.operation_id,"submitted":true,"done":self.matched(world),"elapsed_ms":now.saturating_duration_since(self.started).as_millis() as u64,"seat_object_id":seat.map(|(prim,_)|prim),"seat_root_id":seat.map(|(_,root)|root),"sitting":world.agent.is_sitting()})
+    }
+}
+
 /// The assistant's moves and teleports under way, held by the desk.
 #[derive(Default)]
 pub struct Navigator {
+    seat: Option<SeatWait>,
+    last_seat: Option<Value>,
     moving: Option<Moving>,
     teleport: Option<Teleporting>,
     last: Option<Last>,
@@ -698,6 +735,52 @@ pub struct Navigator {
 }
 
 impl Navigator {
+    pub fn seat_busy(&self) -> bool {
+        self.seat.is_some()
+    }
+    pub fn start_seat(&mut self, call: Pending, action: SeatControl, region: u64, now: Instant) {
+        call.receipt(Receipt::mark_sent);
+        let operation_id = call.operation_id.clone().unwrap_or_default();
+        self.seat = Some(SeatWait {
+            call,
+            operation_id,
+            action,
+            region,
+            started: now,
+            deadline: now + Duration::from_secs(10),
+        });
+    }
+    pub fn poll_seat(&mut self, world: &World, allowed: bool, now: Instant) {
+        let Some(wait) = self.seat.as_ref() else { return };
+        let invalid = !allowed || world.teleporting || world.main_region != Some(wait.region);
+        if !invalid && !wait.matched(world) && now < wait.deadline {
+            return;
+        }
+        let Some(wait) = self.seat.take() else { return };
+        let mut result = wait.observation(world, now);
+        result["done"] = json!(!invalid && wait.matched(world));
+        if result["done"] == true {
+            self.last_seat = Some(result.clone());
+            wait.call.answer(Ok(result));
+        } else {
+            result["reason"] = json!(if invalid { "region_or_permission_changed" } else { "timeout" });
+            self.last_seat = Some(result);
+            wait.call.answer(Err(err(
+                ErrorCode::Timeout,
+                "seat request submitted but actual simulator transition was not confirmed; inspect navigation_status before retrying",
+            )));
+        }
+    }
+    fn end_seat(&mut self, reason: &str) {
+        if let Some(wait) = self.seat.take() {
+            self.last_seat = Some(json!({"operation_id":wait.operation_id,"submitted":true,"done":false,"reason":reason}));
+            wait.call.answer(Err(err(
+                ErrorCode::Timeout,
+                "seat request was already submitted; observation stopped, inspect navigation status before retrying",
+            )));
+        }
+    }
+
     /// A move started: the autopilot `pilot` walks or flies to `mv`'s target.
     pub fn start_move(&mut self, call: Pending, mv: Move, pilot: PilotId, now: Instant) {
         call.receipt(Receipt::mark_sent);
@@ -771,6 +854,12 @@ impl Navigator {
     /// user's Stop), or ask the viewer to cancel the teleport. None: neither
     /// is under way.
     pub fn stop(&mut self, operation_id: &str, by_user: bool, now: Instant) -> Option<Value> {
+        if self.seat.as_ref().is_some_and(|wait| wait.operation_id == operation_id) {
+            self.end_seat("cancelled_observation");
+            return Some(
+                json!({"operation_id":operation_id,"stopped":true,"cancelled":false,"submitted":true,"message":"Seat request may still complete"}),
+            );
+        }
         if self.moving.as_ref().is_some_and(|m| m.operation_id == operation_id) {
             let reason = if by_user { Reason::UserStop } else { Reason::AssistantStop };
             self.end_move(reason, None, now);
@@ -793,15 +882,35 @@ impl Navigator {
 
     /// The login changed: what was under way belongs to the old one.
     pub fn login_changed(&mut self, now: Instant) {
+        self.end_seat("login_changed");
+        self.last_seat = None;
         self.end_move(Reason::LoginChanged, None, now);
         self.end_teleport(Reason::LoginChanged, None, now);
         self.last = None;
         self.last_teleport = None;
     }
 
+    pub fn automation_in_progress(&self) -> bool {
+        self.moving.is_some() || self.teleport.is_some() || self.seat.is_some()
+    }
+
+    /// Cancel only assistant-owned navigation, including asking the native
+    /// teleport flow to cancel a teleport which was already submitted.
+    pub fn cancel_activity(&mut self, now: Instant) {
+        self.end_seat("user_stop");
+        self.end_move(Reason::UserStop, None, now);
+        if let Some(teleport) = &mut self.teleport
+            && !teleport.cancel_requested
+        {
+            teleport.cancel_requested = true;
+            self.acts.push(Act::CancelTeleport);
+        }
+    }
+
     /// Access turned off: the move stops (nothing more is sent), a teleport
     /// already submitted is followed no more.
     pub fn close(&mut self, now: Instant) {
+        self.end_seat("access_off");
         self.end_move(Reason::AccessOff, None, now);
         if let Some(t) = self.teleport.take() {
             t.call.answer(Err(ToolError::new(
@@ -1045,10 +1154,23 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
     out["observed_ms"] = json!(millis(std::time::SystemTime::now()));
     out["health"] = json!(world.health);
     out["mouselook"] = json!(cx.nav.native.mouselook);
+    out["focused"] = json!(cx.nav.native.focused);
+    out["pointer"] = json!(
+        cx.nav
+            .native
+            .pointer
+            .map(|pointer| json!({"pixels":pointer.pixels,"viewport":pointer.viewport,"over_ui":pointer.over_ui,"assistant_buttons":{"left":pointer.assistant_buttons[0],"right":pointer.assistant_buttons[1]},"right_orbit":pointer.right_orbit,"mouselook_zoom":pointer.mouselook_zoom}))
+    );
+    out["script_buttons"] = json!({
+        "left":{"captured":world.script_controls.left_button_grabbed(false),"exclusive":world.script_controls.is_grabbed(aurora_net::control::LBUTTON_DOWN)},
+        "mouselook_left":{"captured":world.script_controls.left_button_grabbed(true),"exclusive":world.script_controls.is_grabbed(aurora_net::control::ML_LBUTTON_DOWN)}
+    });
     out["yaw_degrees"] = json!(world.agent.yaw.to_degrees());
     out["pitch_degrees"] = json!(world.agent.pitch.to_degrees());
     out["flying"] = json!(world.agent.flying);
     out["sitting"] = json!(world.agent.is_sitting());
+    out["pending_seat"] = json!(nav.seat.as_ref().map(|wait| wait.observation(world, now)));
+    out["last_seat"] = json!(nav.last_seat);
     let seat = current_seat(world);
     out["seat_object_id"] = json!(seat.map(|(prim, _)| prim));
     out["seat_root_id"] = json!(seat.map(|(_, root)| root));
@@ -1060,7 +1182,7 @@ pub fn status(cx: &Ctx, nav: &Navigator, ours: bool, now: Instant) -> Result<Val
 /// nearby selection. As in the context menu, the root represents its
 /// linkset. A different child is not the seat. Reject incomplete links,
 /// attachments and samples held by photo mode.
-fn current_seat(world: &World) -> Option<(Uuid, Uuid)> {
+pub(super) fn current_seat(world: &World) -> Option<(Uuid, Uuid)> {
     if !world.agent.seated || world.agent.ground_sit || world.teleporting || world.objects.holds_poses() {
         return None;
     }
@@ -1141,6 +1263,13 @@ pub enum Control {
     Face(f32, Option<f32>),
     Mouselook(bool),
     Fire,
+    Held(Vec<super::held_input::Request>),
+    AutomationMode {
+        background_inputs: Option<bool>,
+        foreground_rendering: Option<bool>,
+    },
+    Aim(f32, f32),
+    Pointer(f32, f32),
     Message(Option<Uuid>, String),
     Permission {
         id: u64,
@@ -1265,17 +1394,74 @@ fn plan_control(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError
                 known(args, &["action", "enabled"])?;
                 Control::Mouselook(args["enabled"].as_bool().ok_or_else(|| invalid("expected enabled boolean"))?)
             }
+            Some("automation_mode") => {
+                known(args, &["action", "background_inputs", "foreground_rendering"])?;
+                let flag = |key: &str| -> Result<Option<bool>, ToolError> {
+                    args.get(key)
+                        .map(|value| value.as_bool().ok_or_else(|| invalid(format!("expected boolean {key}"))))
+                        .transpose()
+                };
+                let background_inputs = flag("background_inputs")?;
+                let foreground_rendering = flag("foreground_rendering")?;
+                if background_inputs.is_none() && foreground_rendering.is_none() {
+                    return Err(invalid("give at least one automation mode setting"));
+                }
+                Control::AutomationMode {
+                    background_inputs,
+                    foreground_rendering,
+                }
+            }
+            Some("held_input") => {
+                known(args, &["action", "keys", "duration_ms"])?;
+                Control::Held(vec![super::held_input::Request::parse(args)?])
+            }
+            Some("input_sequence") => {
+                known(args, &["action", "steps"])?;
+                Control::Held(super::held_input::parse_sequence(args)?)
+            }
+            Some("pointer_move") => {
+                known(args, &["action", "x", "y"])?;
+                let coordinate = |key: &str| {
+                    args[key]
+                        .as_f64()
+                        .filter(|value| (0.0..=32768.0).contains(value))
+                        .map(|value| value as f32)
+                        .ok_or_else(|| invalid(format!("invalid pixel coordinate {key}")))
+                };
+                if cx.nav.native.mouselook {
+                    return Err(not_allowed("viewport pointer requires ordinary camera mode"));
+                }
+                Control::Pointer(coordinate("x")?, coordinate("y")?)
+            }
+            Some("mouse_delta") => {
+                known(args, &["action", "dx", "dy"])?;
+                let delta = |key: &str| {
+                    args[key]
+                        .as_f64()
+                        .filter(|v| (-500.0..=500.0).contains(v))
+                        .map(|v| v as f32)
+                        .ok_or_else(|| invalid(format!("invalid {key}")))
+                };
+                if !cx.nav.native.mouselook {
+                    return Err(not_allowed("relative mouse input requires mouselook"));
+                }
+                Control::Aim(delta("dx")?, delta("dy")?)
+            }
             Some("fire") => {
                 known(args, &["action"])?;
-                if !cx.nav.native.mouselook || !world.script_controls.left_button_grabbed(true) {
-                    return Err(not_allowed("requires a script capturing the mouselook button"));
+                if !world.script_controls.left_button_grabbed(cx.nav.native.mouselook) {
+                    return Err(not_allowed("requires a script capturing the active left button"));
                 }
                 Control::Fire
             }
             _ => return Err(invalid("unknown navigation action")),
         },
     };
-    if matches!(action, Control::Face(..) | Control::Mouselook(_) | Control::Fire) && super::camera::rlva_locked(&world.rlva) {
+    if matches!(
+        action,
+        Control::Face(..) | Control::Mouselook(_) | Control::Fire | Control::Aim(..) | Control::Pointer(..)
+    ) && super::camera::rlva_locked(&world.rlva)
+    {
         return Err(not_allowed("camera restricted"));
     }
     let summary = match &action {

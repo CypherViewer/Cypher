@@ -923,9 +923,19 @@ impl Session<'_> {
                 let http = self.sh.caps_http.clone();
                 let events = self.sh.events.clone();
                 tokio::spawn(async move {
-                    let result = crate::caps::request_llsd(&http, &url, &body, put)
-                        .await
-                        .map_err(|e| format!("{cap}: {e}"));
+                    let mut reply = crate::caps::request_llsd(&http, &url, &body, put).await;
+                    // ObjectMedia GET is read-only. Match the reference media client's
+                    // five-second backoff for simulator 503s; never replay a write.
+                    if cap == "ObjectMedia" && !put && body.get("verb").as_str() == "GET" {
+                        for _ in 0..3 {
+                            if !matches!(reply, Err(crate::caps::CapsError::Status(503))) {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            reply = crate::caps::request_llsd(&http, &url, &body, put).await;
+                        }
+                    }
+                    let result = reply.map_err(|e| format!("{cap}: {e}"));
                     if let Err(e) = &result {
                         log::warn!("{e}");
                     }

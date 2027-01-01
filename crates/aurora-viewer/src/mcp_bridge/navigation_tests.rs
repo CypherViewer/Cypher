@@ -189,6 +189,7 @@ fn sitting_flying_and_the_viewer_s_own_walks() {
         pilot: false,
         blocks_walk: true,
         mouselook: false,
+        ..Native::default()
     };
     assert_eq!(
         super::changes::plan(MOVE_TO, &walk, &c).expect_err("held").code,
@@ -1165,4 +1166,112 @@ fn script_permission_grants_are_strictly_limited() {
     for mask in [0, -1, 0x2, 0x6, 0x40, 0x1000, 0x2000, 0x4000, 0x10000, 0x80000] {
         assert!(!navigation::grantable(mask));
     }
+}
+
+#[test]
+fn seat_outcomes_wait_for_parent_transition_and_cancel_without_resending() {
+    use crate::demo::{action_id, sit_on_prim, stand_from_prim};
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, region) = seats();
+    let now = Instant::now();
+    let mut nav = navigation::Navigator::default();
+    let (pending, answer) = call(CONTROL, seat_request("sit", 101), false);
+    nav.start_seat(pending, navigation::SeatControl::Sit(action_id(101)), region, now);
+    let mut events = sit_on_prim(103, action_id(103), Vec3::ONE).into_iter();
+    let _ = world.apply(events.next().expect("sit response"));
+    nav.poll_seat(&world, true, now + Duration::from_millis(100));
+    assert!(answer.try_recv().is_err());
+    for event in events {
+        let _ = world.apply(event);
+    }
+    nav.poll_seat(&world, true, now + Duration::from_millis(250));
+    let result = answered(&answer).expect("confirmed seat");
+    assert_eq!(result["done"], true);
+    assert_eq!(result["seat_object_id"], json!(action_id(103)));
+    assert_eq!(result["elapsed_ms"], 250);
+    let (pending, answer) = call(CONTROL, seat_request("stand", 101), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Stand(Some(action_id(101))),
+        region,
+        now + Duration::from_secs(1),
+    );
+    nav.poll_seat(&world, true, now + Duration::from_millis(1100));
+    assert!(answer.try_recv().is_err());
+    for event in stand_from_prim(ME, Vec3::ONE) {
+        let _ = world.apply(event);
+    }
+    nav.poll_seat(&world, true, now + Duration::from_millis(1300));
+    assert_eq!(answered(&answer).expect("confirmed stand")["done"], true);
+    let (pending, answer) = call(CONTROL, seat_request("sit", 102), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Sit(action_id(102)),
+        region,
+        now + Duration::from_secs(2),
+    );
+    nav.poll_seat(&world, true, now + Duration::from_secs(13));
+    assert_eq!(answered(&answer).expect_err("unconfirmed seat").code, ErrorCode::Timeout);
+    let (pending, answer) = call(CONTROL, seat_request("sit", 102), false);
+    nav.start_seat(
+        pending,
+        navigation::SeatControl::Sit(action_id(102)),
+        region,
+        now + Duration::from_secs(14),
+    );
+    assert!(nav.stop("", false, now + Duration::from_secs(15)).is_some());
+    assert_eq!(answered(&answer).expect_err("observation cancelled").code, ErrorCode::Timeout);
+    assert!(!nav.seat_busy());
+}
+
+#[test]
+fn ordinary_pointer_and_lsl_left_button_capture_are_supported() {
+    use folderstorm_mcp_bridge::protocol::navigation::CONTROL;
+    let (mut world, _) = plaza();
+    assert!(plan(&world, CONTROL, json!({"action":"pointer_move","x":250.0,"y":300.0})).is_ok());
+    assert_eq!(
+        refused(&world, CONTROL, json!({"action":"pointer_move","x":-1,"y":300})),
+        ErrorCode::InvalidArguments
+    );
+    assert_eq!(refused(&world, CONTROL, json!({"action":"fire"})), ErrorCode::NotAllowed);
+    world
+        .script_controls
+        .apply(true, aurora_net::control::LBUTTON_DOWN | aurora_net::control::LBUTTON_UP, false);
+    assert!(plan(&world, CONTROL, json!({"action":"fire"})).is_ok());
+    assert!(
+        plan(
+            &world,
+            CONTROL,
+            json!({"action":"held_input","keys":["mouse_left"],"duration_ms":500})
+        )
+        .is_ok()
+    );
+    let status = seat_status(&world);
+    assert_eq!(status["script_buttons"]["left"]["captured"], true);
+    assert_eq!(status["script_buttons"]["left"]["exclusive"], true);
+    assert_eq!(status["script_buttons"]["mouselook_left"]["captured"], false);
+}
+
+#[test]
+fn automation_mode_is_explicit_and_reset_by_login_or_cancel() {
+    let mut desk = Desk::default();
+    desk.set_login(1, Some("vs-first".into()));
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
+    desk.set_automation_mode(Some(true), Some(true));
+    assert!(desk.automation_mode.background_inputs && desk.automation_mode.foreground_rendering);
+    desk.set_automation_mode(None, Some(false));
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
+    let now = Instant::now();
+    desk.held_input.replace(
+        super::held_input::Request::parse(&json!({"keys":["forward", "turn_left"], "duration_ms":1000})).expect("valid hold"),
+        now,
+    );
+    desk.set_automation_mode(Some(false), None);
+    assert!(!desk.held_input.active(now));
+    desk.set_automation_mode(Some(true), Some(true));
+    desk.cancel_activity();
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
+    desk.set_automation_mode(Some(true), Some(true));
+    desk.set_login(2, Some("vs-next".into()));
+    assert!(desk.automation_mode.background_inputs && !desk.automation_mode.foreground_rendering);
 }

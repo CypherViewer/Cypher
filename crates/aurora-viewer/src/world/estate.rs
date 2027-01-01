@@ -31,6 +31,7 @@ use aurora_net::land::LandCommand;
 use aurora_net::{NetCommand, RegionHandle};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 use uuid::Uuid;
 
 /// Who the agent is to the estate (LLViewerRegion::canManageEstate: the
@@ -84,6 +85,7 @@ pub struct Estate {
     pub environment_error: Option<String>,
     /// The agent's region's statistics, the last second's.
     pub stats: Option<(RegionHandle, Arc<SimStats>)>,
+    pub(crate) stats_received: Option<Instant>,
     /// Server versions by region (AgentMovementComplete).
     pub versions: HashMap<RegionHandle, String>,
     /// The last Top scripts / Top colliders report of the agent's region,
@@ -286,7 +288,10 @@ impl Estate {
     pub fn apply(&mut self, ev: EstateEvent) -> bool {
         let shown = |h: RegionHandle| self.open == Some(h);
         match ev {
-            EstateEvent::Stats { handle, stats } => self.stats = Some((handle, stats)),
+            EstateEvent::Stats { handle, stats } => {
+                self.stats = Some((handle, stats));
+                self.stats_received = None;
+            }
             EstateEvent::SimVersion { handle, version } => {
                 self.versions.insert(handle, version);
             }

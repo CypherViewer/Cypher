@@ -2067,6 +2067,8 @@ struct GpuTimer {
     next: usize,
     period_ns: f32,
     last_ms: Option<f32>,
+    last_primary: Option<crate::PrimaryGpuTime>,
+    slot_primary: [std::cell::Cell<Option<u64>>; 3],
     /// The world pixels of the frame `last_ms` measures (a photo frame's are
     /// the photo's): the cost of a pixel, which plans the photo's tiles.
     last_pixels: u64,
@@ -2584,6 +2586,8 @@ impl GpuTimer {
             next: 0,
             period_ns: queue.get_timestamp_period(),
             last_ms: None,
+            last_primary: None,
+            slot_primary: Default::default(),
             last_pixels: 0,
             last_snapshot: None,
             slot_sent: [0; 3],
@@ -2654,6 +2658,15 @@ impl GpuTimer {
                     if ts[1] > ts[0] {
                         let all = ms(0, 1);
                         self.last_ms = Some(all);
+                        if let Some(index) = self.slot_primary[slot].get()
+                            && self.last_primary.is_none_or(|last| index > last.frame_index)
+                        {
+                            self.last_primary = Some(crate::PrimaryGpuTime {
+                                frame_index: index,
+                                milliseconds: all,
+                                harvested_at: Instant::now(),
+                            });
+                        }
                         self.last_pixels = self.slot_pixels[slot].get();
                         if let Some((id, size)) = self.slot_snapshot[slot].get() {
                             let time = crate::SnapshotTime { id, size, ms: all };
@@ -3956,6 +3969,7 @@ impl std::ops::DerefMut for EguiSlot {
 struct SecondView {
     backend: Backend,
     target: Option<crate::second_view::Target>,
+    capture_target: Option<wgpu::Texture>,
     /// When to try the picture's texture again at a size it refused (a
     /// smaller size is tried at once).
     target_backoff: crate::gpu_alloc::Backoff,
@@ -14481,6 +14495,7 @@ impl Backend {
         stats.unshown = self.present_gate.holds();
         FrameResult {
             index,
+            primary_acknowledged_at: None,
             stats,
             hover: self.depth_pick.latest(),
             picks: self.depth_pick.take_click_answers(),
@@ -14843,9 +14858,13 @@ impl Backend {
         }
         let outside = std::mem::take(&mut packet.outside);
         let index = packet.index;
+        let track_primary = packet.track_primary;
         let mut result = self.render_frame(packet);
         result.equirect = self.equirect_reads.poll();
         self.draw_outside(outside, index, &mut result);
+        if track_primary {
+            result.primary_acknowledged_at = Some(Instant::now());
+        }
         result
     }
 
@@ -14879,9 +14898,23 @@ impl Backend {
     fn render_frame(&mut self, packet: FramePacket) -> FrameResult {
         self.poll_shader_reload();
         let mut packet = packet;
+        let tag = packet.second_view.and_then(|job| job.capture_tag);
+        let diagnostic = packet.second_view.and_then(|job| job.diagnostic_tag);
         let second = self.second_view_packet(&mut packet);
-        let result = self.render_view(packet);
-        self.render_second_view(second);
+        let mut result = self.render_view(packet);
+        if let Some(frames) = self.render_second_view(second) {
+            result.films.extend(frames);
+        } else {
+            for tag in [tag, diagnostic].into_iter().flatten() {
+                result.films.push(crate::FilmFrame { tag, pixels: None });
+            }
+        }
+        if let Some(second) = self.second.as_mut() {
+            if second.backend.film_reads.busy() {
+                second.backend.lost.poll(&second.backend.device);
+            }
+            result.films.extend(second.backend.film_reads.answers());
+        }
         result
     }
 
@@ -14934,11 +14967,11 @@ impl Backend {
         frame_is_slow(self.last_frame_ms)
     }
 
-    fn render_second_view(&mut self, packet: Option<FramePacket>) {
+    fn render_second_view(&mut self, packet: Option<FramePacket>) -> Option<Vec<crate::FilmFrame>> {
         let Some(mut packet) = packet else {
             if let Some(second) = &mut self.second {
                 second.idle += 1;
-                if second.idle >= crate::second_view::IDLE_FRAMES {
+                if second.idle >= crate::second_view::IDLE_FRAMES && !second.backend.film_reads.busy() {
                     self.drop_second_view();
                     // (closed or paused: the next picture tries the whole
                     // budget again, the memory may have been given back
@@ -14949,7 +14982,7 @@ impl Backend {
                     }
                 }
             }
-            return;
+            return None;
         };
         if self.second.is_none() {
             // (the first one compiles every pipeline on this thread: made
@@ -14960,11 +14993,9 @@ impl Backend {
                     "second camera: renderer not made yet, the last frame took {:.0} ms",
                     self.last_frame_ms
                 );
-                return;
+                return None;
             }
-            let Some(seed) = self.second_seed.as_ref() else {
-                return;
-            };
+            let seed = self.second_seed.as_ref()?;
             let mut init = (**seed).clone();
             init.surface = (*self.surface).clone();
             init.external = true;
@@ -14980,6 +15011,7 @@ impl Backend {
                     self.second = Some(Box::new(SecondView {
                         backend,
                         target: None,
+                        capture_target: None,
                         target_backoff: Default::default(),
                         idle: 0,
                     }));
@@ -14992,17 +15024,42 @@ impl Backend {
                     // (not tried again every frame: the window stays empty)
                     log::warn!("second camera: renderer could not be made: {e}");
                     self.second_seed = None;
-                    return;
+                    return None;
                 }
             }
         }
-        let Some(second) = self.second.as_mut() else {
-            return;
-        };
+        let second = self.second.as_mut()?;
         second.idle = 0;
         let size = [packet.surface.width, packet.surface.height];
         let now = Instant::now();
-        if second.target.as_ref().is_none_or(|t| t.size != size) {
+        let recording = matches!(packet.capture, Some(Capture::Film(..)));
+        // Use the native second-view output path and read back its actual
+        // color texture asynchronously. No photo context or UI registration
+        // is needed for a recording.
+        if recording {
+            let format = self.config.format;
+            if second
+                .capture_target
+                .as_ref()
+                .is_none_or(|t| [t.width(), t.height()] != size || t.format() != format)
+            {
+                second.capture_target = None;
+                if !self.second_budget.refused_size(size) || second.target_backoff.ready(now) {
+                    match crate::second_view::picture_texture(&self.device, format, size, "recording camera") {
+                        Ok((texture, _)) => {
+                            second.capture_target = Some(texture);
+                            second.target_backoff.succeeded();
+                        }
+                        Err(e) => {
+                            log::warn!("recording camera: picture {}x{} refused: {e}", size[0], size[1]);
+                            second.target_backoff.failed_try(now);
+                            self.second_view_refused("its recording picture", size);
+                            return None;
+                        }
+                    }
+                }
+            }
+        } else if second.target.as_ref().is_none_or(|t| t.size != size) {
             // (the interface drawn with the old picture is already submitted)
             if let Some(old) = second.target.take() {
                 self.egui.free_texture(&old.id);
@@ -15017,17 +15074,17 @@ impl Backend {
                         log::warn!("second camera: picture {}x{} refused: {e}", size[0], size[1]);
                         second.target_backoff.failed_try(now);
                         self.second_view_refused("its picture", size);
-                        return;
+                        return None;
                     }
                 }
             }
         }
-        let Some(second) = self.second.as_mut() else {
-            return;
-        };
+        let second = self.second.as_mut()?;
         // (no picture to draw into: nothing drawn, nothing shown)
-        let Some(output) = second.target.as_ref().map(|t| t.texture.clone()) else {
-            return;
+        let output = if recording {
+            second.capture_target.clone()?
+        } else {
+            second.target.as_ref().map(|t| t.texture.clone())?
         };
         packet.output = Some(output);
         // the window's reflection probes, captured by this renderer: the
@@ -15036,7 +15093,7 @@ impl Backend {
         if second.backend.probes.share_cubes(&self.probes) {
             second.backend.remake_frame_groups();
         }
-        let _ = second.backend.render_view(packet);
+        let result = second.backend.render_view(packet);
         // (a renderer waiting to be made again has tried nothing: its
         // refusal is not one more of this size)
         if second.backend.oom.targets && !second.backend.remake {
@@ -15044,6 +15101,7 @@ impl Backend {
         } else {
             self.second_budget.accepted();
         }
+        Some(result.films)
     }
 
     /// The second camera's renderer let go, with its picture.
@@ -15205,6 +15263,8 @@ impl Backend {
         let FramePacket {
             output,
             index,
+            track_primary: _,
+            native_primary,
             mut writes,
             uploads: mut frame_uploads,
             scene,
@@ -15227,6 +15287,7 @@ impl Backend {
             thumbnail,
             // (taken by `render_frame` before the frame)
             second_view: _,
+            diagnostic_tag,
             // (taken by `render` before the frame)
             present_gate: _,
             motion_cut,
@@ -15241,6 +15302,7 @@ impl Backend {
             Some(Capture::Film(tag, _, shutter)) if shutter.is_none_or(|s| s.last()) => Some(tag),
             _ => None,
         });
+        self.film_reads.begin_diagnostic(diagnostic_tag);
         self.shutter_now = match wanted {
             Some(Capture::Film(_, Some(_), Some(shutter))) => Some(shutter),
             _ => None,
@@ -16954,6 +17016,21 @@ impl Backend {
             u.eye_view_proj = (narrow * Mat4::from_cols_array_2d(&main.eye_view_proj)).to_cols_array_2d();
             self.queue.write_buffer(&self.refl_buffers[6], 0, bytemuck::bytes_of(&u));
         }
+        if diagnostic_tag.is_some() {
+            // The diagnostic view preserves the independent pose without the
+            // colour pass's temporal jitter. Its depth is the rasterized
+            // geometry depth, including the existing layer depth bias.
+            let mut u = main;
+            u.soft[0] = 0.0;
+            u.soft[3] = 0.0;
+            u.view_proj = unjittered_vp.to_cols_array_2d();
+            u.eye_view_proj = if eye_relative_enabled() {
+                eye_view_proj(f.proj, f.view, f.camera_pos, true).to_cols_array_2d()
+            } else {
+                u.view_proj
+            };
+            self.queue.write_buffer(&self.refl_buffers[6], 0, bytemuck::bytes_of(&u));
+        }
         if let Some(view) = lists.hud_view {
             let mut hud = main;
             // (its group binds no soft shadow mask)
@@ -17908,6 +17985,7 @@ impl Backend {
             _ => None,
         };
         if let (Some(t), Some(slot)) = (&self.timer, timer_slot) {
+            t.slot_primary[slot].set(native_primary.then_some(index));
             t.slot_pixels[slot].set(u64::from(world_size.0) * u64::from(world_size.1));
             let snapshot = (self.snapshot_id, (self.config.width, self.config.height));
             t.slot_snapshot[slot].set(self.snapshot_window.is_some().then_some(snapshot));
@@ -21606,6 +21684,105 @@ impl Backend {
         {
             draw_pick(&mut encoder, mode);
         }
+        if let Some(tag) = diagnostic_tag {
+            // Use the existing native alpha-tested pick pipelines for a
+            // bounded independent geometric raster, not the clickable
+            // 2x2 texture or the colour image. Exclude interaction-only
+            // transparent overlays and HUDs. Terrain is included.
+            let width = self.config.width;
+            let height = self.config.height;
+            let extent = wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
+            let make = |label, format, usage, texel_bytes| {
+                let desc = wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: extent,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                };
+                crate::gpu_alloc::try_texture(
+                    &self.device,
+                    &desc,
+                    &Default::default(),
+                    u64::from(width) * u64::from(height) * texel_bytes,
+                    false,
+                )
+            };
+            let target = (width <= 128 && height <= 128 && width > 0 && height > 0)
+                .then(|| {
+                    let color = make(
+                        "recording diagnostic raster",
+                        crate::drawn_pick::FORMAT,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                        16,
+                    )
+                    .ok()?;
+                    let depth = make(
+                        "recording diagnostic depth",
+                        DEPTH_FORMAT,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        4,
+                    )
+                    .ok()?;
+                    Some((color, depth))
+                })
+                .flatten();
+            if let Some(((color, view), (_depth, depth_view))) = target {
+                {
+                    let draws = [
+                        (&self.pipelines.pick_terrain, rg.terrain, None),
+                        (&self.pipelines.pick_terrain, rg.terrain_pbr, None),
+                        (&self.pipelines.pick_terrain_mask, rg.terrain_mask, None),
+                        (&self.pipelines.pick, rg.opaque, Some(0)),
+                        (&self.pipelines.pick_2s, rg.opaque_2s, Some(1)),
+                        (&self.pipelines.pick, rg.mask, Some(2)),
+                        (&self.pipelines.pick_2s, rg.mask_2s, Some(3)),
+                        (&self.pipelines.pick_visible, rg.blend, None),
+                        (&self.pipelines.pick_visible, rg.blend_under, None),
+                    ];
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("recording diagnostic raster"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bind_mesh(&mut pass, &self.groups.refl[6]);
+                    for (pipe, range, bin) in draws {
+                        draw(&mut pass, pipe, range);
+                        if let Some(bin) = bin {
+                            draw_bin(&mut pass, Some(pipe), bin, bin);
+                        }
+                    }
+                }
+                self.film_reads.encode_diagnostic(&self.device, &mut encoder, &color, tag);
+            } else {
+                self.film_reads.refused_diagnostic(tag);
+            }
+        }
         // depth under the cursor, read back in a later frame, with the
         // still camera: the hover's caches compare this point from frame to
         // frame, and the jitter would move it by up to a texel at each one
@@ -22828,14 +23005,16 @@ impl Backend {
         if wanted == Some(Capture::Scene) {
             let source = self.ui_blur.as_ref().map_or(surface_tex.texture(), |blur| &blur.source);
             capture = self.encode_capture(&mut encoder, source, false);
-        } else if matches!(wanted, Some(Capture::Film(_, None, _))) && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+        } else if matches!(wanted, Some(Capture::Film(_, None, _))) {
             // a live film's frame: the same view, read back without a wait
             let source = self.ui_blur.as_ref().map_or(surface_tex.texture(), |blur| &blur.source);
             let bgra = matches!(
                 source.format(),
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             );
-            self.film_reads.encode(&self.device, &mut encoder, source, bgra, f.cutout);
+            if source.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+                self.film_reads.encode(&self.device, &mut encoder, source, bgra, f.cutout);
+            }
         }
         // the Director's keyframe thumbnail: the same view, read back later
         if let Some(tag) = thumbnail
@@ -23605,6 +23784,7 @@ impl Backend {
         }
 
         stats.gpu_ms = self.timer.as_ref().and_then(|t| t.last_ms);
+        stats.primary_gpu_time = self.timer.as_ref().and_then(|t| t.last_primary);
         stats.gpu_pixels = self.timer.as_ref().map_or(0, |t| t.last_pixels);
         stats.gpu_snapshot = self.timer.as_ref().and_then(|t| t.last_snapshot).map(|(_, time)| time);
         stats.gpu_photo_ms = self.timer.as_ref().and_then(|t| t.last_photo_ms);

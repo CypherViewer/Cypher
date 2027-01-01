@@ -272,6 +272,7 @@ fn probes_are_not_activity() {
     let client = Client::new(bridge.port(), bridge.token().clone()).probe();
     client.call("viewer_status", json!({})).expect("answered");
     assert!(bridge.activity().is_empty());
+    assert!(!bridge.automation_active());
     bridge.stop();
     viewer.join().expect("responder");
 }
@@ -630,4 +631,27 @@ fn a_teleport_asks_even_on_allow_and_stop_needs_no_class() {
     });
     client.call("navigation_stop", json!({"operation_id": "op-x"})).expect("passes");
     viewer.join().expect("viewer");
+}
+
+#[test]
+fn viewport_cancellation_invalidates_an_accepted_call_and_the_listener_accepts_a_fresh_call() {
+    let (bridge, calls) = start(VIEWER_TIMEOUT, None);
+    assert!(!bridge.automation_active());
+    let first = Client::new(bridge.port(), bridge.token().clone());
+    let thread = std::thread::spawn(move || first.call("worn_items", json!({})));
+    let pending = calls.recv_timeout(Duration::from_secs(2)).expect("accepted call");
+    assert!(bridge.automation_active());
+    assert!(!pending.automation_cancelled());
+    bridge.cancel_automation();
+    assert!(!bridge.automation_active());
+    assert!(pending.automation_cancelled());
+    pending.answer(Err(ToolError::new(ErrorCode::Cancelled, "cancelled")));
+    assert_eq!(code(thread.join().expect("call").expect_err("cancelled")), ErrorCode::Cancelled);
+    let next = Client::new(bridge.port(), bridge.token().clone());
+    let thread = std::thread::spawn(move || next.call("worn_items", json!({})));
+    let pending = calls.recv_timeout(Duration::from_secs(2)).expect("fresh call");
+    assert!(bridge.automation_active());
+    assert!(!pending.automation_cancelled());
+    pending.answer(Ok(json!({"done":true})));
+    assert_eq!(thread.join().expect("call").expect("answer")["done"], true);
 }

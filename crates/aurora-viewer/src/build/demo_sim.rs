@@ -21,6 +21,9 @@ pub struct DemoSim {
     running: HashMap<(Uuid, Uuid), (bool, aurora_net::scripts::CompileTarget)>,
     pending_running: HashMap<(Uuid, Uuid), bool>,
     physics: HashMap<Uuid, PhysicsParams>,
+    media: HashMap<Uuid, (u32, Vec<Llsd>)>,
+    /// Simulator-side removals awaiting the matching flexible-to-line shape update.
+    removed_flexible: HashSet<Uuid>,
     /// The reports of transform edits held for a round trip
     /// (`AURORA_DEMO_BUILD_ECHO`), with when they arrive.
     late_echoes: VecDeque<(Instant, NetEvent)>,
@@ -559,6 +562,41 @@ impl DemoSim {
                 handle: *handle,
                 local_ids: objects.iter().map(|(id, _)| *id).collect(),
             }],
+            BuildCmd::SetFlags {
+                handle,
+                local_id,
+                physics,
+                temporary,
+                phantom,
+            } => {
+                use crate::build::edits::{FLAGS_PHANTOM, FLAGS_TEMPORARY_ON_REZ, FLAGS_USE_PHYSICS};
+                let Some(object) = world
+                    .objects
+                    .index_of(&crate::world::objects::ObjKey {
+                        region: *handle,
+                        local_id: *local_id,
+                    })
+                    .and_then(|idx| world.objects.get(idx))
+                else {
+                    return Vec::new();
+                };
+                let mut update = super::replace::demo_update(object);
+                for (bit, enabled) in [
+                    (FLAGS_USE_PHYSICS, *physics),
+                    (FLAGS_TEMPORARY_ON_REZ, *temporary),
+                    (FLAGS_PHANTOM, *phantom),
+                ] {
+                    if enabled {
+                        update.update_flags |= bit;
+                    } else {
+                        update.update_flags &= !bit;
+                    }
+                }
+                vec![NetEvent::ObjectUpdates {
+                    handle: *handle,
+                    objects: vec![update],
+                }]
+            }
             BuildCmd::SetPhysicsParams {
                 handle, local_id, params, ..
             } => {
@@ -566,6 +604,109 @@ impl DemoSim {
                     self.physics.insert(*id, *params);
                 }
                 Vec::new()
+            }
+            BuildCmd::SetIncludeInSearch {
+                handle,
+                local_ids,
+                include,
+            } => {
+                let objects = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id).and_then(|i| world.objects.get(i)))
+                    .map(|object| {
+                        let mut update = super::replace::demo_update(object);
+                        if *include {
+                            update.update_flags |= super::edits::FLAGS_INCLUDE_IN_SEARCH;
+                        } else {
+                            update.update_flags &= !super::edits::FLAGS_INCLUDE_IN_SEARCH;
+                        }
+                        update
+                    })
+                    .collect();
+                vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
+            }
+            BuildCmd::SetClickAction { handle, local_ids, action } => {
+                let objects = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id).and_then(|i| world.objects.get(i)))
+                    .map(|object| {
+                        let mut update = super::replace::demo_update(object);
+                        update.click_action = *action;
+                        update
+                    })
+                    .collect();
+                vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
+            }
+            BuildCmd::SetExtraParam {
+                handle,
+                local_id,
+                param_type,
+                in_use,
+                data,
+            } => {
+                use aurora_prim::extra::*;
+                let Some(object) = world
+                    .objects
+                    .index_of(&crate::world::objects::ObjKey {
+                        region: *handle,
+                        local_id: *local_id,
+                    })
+                    .and_then(|idx| world.objects.get(idx))
+                else {
+                    return Vec::new();
+                };
+                let mut update = super::replace::demo_update(object);
+                let parsed = if *in_use {
+                    let mut blob = vec![1];
+                    blob.extend(param_type.to_le_bytes());
+                    blob.extend((data.len() as u32).to_le_bytes());
+                    blob.extend(data);
+                    parse_extra_params(&blob)
+                } else {
+                    ExtraParams::default()
+                };
+                match *param_type {
+                    PARAMS_FLEXIBLE => {
+                        update.extra.flexible = parsed.flexible;
+                        if !in_use && object.has_flexible_path() {
+                            self.removed_flexible.insert(object.full_id);
+                        } else {
+                            self.removed_flexible.remove(&object.full_id);
+                        }
+                    }
+                    PARAMS_SCULPT => {
+                        update.extra.sculpt = parsed.sculpt;
+                        update.volume.sculpt = parsed.sculpt;
+                    }
+                    PARAMS_LIGHT => update.extra.light = parsed.light,
+                    PARAMS_LIGHT_IMAGE => update.extra.light_image = parsed.light_image,
+                    PARAMS_REFLECTION_PROBE => update.extra.reflection_probe = parsed.reflection_probe,
+                    PARAMS_EXTENDED_MESH => update.extra.extended_mesh_flags = parsed.extended_mesh_flags,
+                    _ => return Vec::new(),
+                }
+                vec![NetEvent::ObjectUpdates {
+                    handle: *handle,
+                    objects: vec![update],
+                }]
+            }
+            BuildCmd::SetShape { handle, local_ids, shape } => {
+                let objects = Self::uuids(world, *handle, local_ids)
+                    .into_iter()
+                    .filter_map(|id| world.objects.index_of_uuid(&id).and_then(|i| world.objects.get(i)))
+                    .map(|object| {
+                        let mut update = super::replace::demo_update(object);
+                        update.volume = shape.to_params();
+                        update.volume.sculpt = object.volume.sculpt;
+                        if update.volume.path.curve_type != aurora_prim::params::LL_PCODE_PATH_FLEXIBLE
+                            && self.removed_flexible.remove(&object.full_id)
+                        {
+                            // The viewer retains omitted flex parameters until the path changes.
+                            update.extra.flexible = None;
+                        }
+                        update
+                    })
+                    .collect();
+                vec![NetEvent::ObjectUpdates { handle: *handle, objects }]
             }
             BuildCmd::SetTextures {
                 handle,
@@ -1145,6 +1286,56 @@ impl DemoSim {
                 }
                 None => Vec::new(),
             },
+            BuildCmd::Cap {
+                handle,
+                cap,
+                put: true,
+                body,
+                tag,
+            } if cap == "RenderMaterials" => {
+                use crate::scene::legacy_mat::{LegacyMaterial, unzip_llsd};
+                let Some(decoded) = unzip_llsd(body["Zipped"].as_binary()) else {
+                    return Vec::new();
+                };
+                let mut updates = HashMap::<u32, aurora_net::objects::ObjectUpdate>::new();
+                for material in decoded["FullMaterialsPerFace"].as_array() {
+                    let Ok(local_id) = u32::try_from(material["ID"].as_i32()) else {
+                        continue;
+                    };
+                    let Ok(face) = usize::try_from(material["Face"].as_i32()) else {
+                        continue;
+                    };
+                    let Some(object) = world
+                        .objects
+                        .index_of(&crate::world::objects::ObjKey { region: *handle, local_id })
+                        .and_then(|idx| world.objects.get(idx))
+                    else {
+                        continue;
+                    };
+                    let update = updates.entry(local_id).or_insert_with(|| super::replace::demo_update(object));
+                    let Some(te) = update.texture_entry.as_mut() else { continue };
+                    let Some(surface) = std::sync::Arc::make_mut(te).faces.get_mut(face) else {
+                        continue;
+                    };
+                    surface.material_id = if matches!(&material["Material"], Llsd::Map(_)) {
+                        let id = Uuid::new_v4();
+                        world.legacy_materials.insert(id, LegacyMaterial::from_llsd(&material["Material"]));
+                        id
+                    } else {
+                        Uuid::nil()
+                    };
+                }
+                vec![
+                    NetEvent::CapReply {
+                        tag: *tag,
+                        result: Ok(llsd_map! {"success"=>true}),
+                    },
+                    NetEvent::ObjectUpdates {
+                        handle: *handle,
+                        objects: updates.into_values().collect(),
+                    },
+                ]
+            }
             BuildCmd::Cap { cap, body, tag, .. } => vec![NetEvent::CapReply {
                 tag: *tag,
                 result: Ok(self.cap_reply(world, cap, body)),
@@ -1380,6 +1571,17 @@ impl DemoSim {
                 .unwrap_or(1.0)
         };
         match cap {
+            "ObjectMedia" => {
+                let id = body["object_id"].as_uuid();
+                let entry = self.media.entry(id).or_default();
+                if body["verb"].to_string_value() == "UPDATE" {
+                    entry.0 = entry.0.saturating_add(1);
+                    entry.1 = body["object_media_data"].as_array().to_vec();
+                    llsd_map! {"success"=>true}
+                } else {
+                    llsd_map! {"object_id"=>id,"object_media_version"=>format!("x-mv:{}",entry.0),"object_media_data"=>Llsd::Array(entry.1.clone())}
+                }
+            }
             "GetObjectCost" => {
                 let mut m = Llsd::new_map();
                 for v in body["object_ids"].as_array() {

@@ -8689,10 +8689,11 @@ impl App {
     fn session_locked(&mut self) -> Option<bool> {
         #[cfg(target_os = "linux")]
         {
-            if !self.settings.audio.mute_when_minimized {
+            let automation = crate::mcp_bridge::automation_mode().background_inputs && crate::mcp_bridge::held_input_active();
+            if !self.settings.audio.mute_when_minimized && !automation {
                 return None;
             }
-            if self.session_lock.is_none() && self.window_hidden.on_wayland() {
+            if self.session_lock.is_none() && (self.window_hidden.on_wayland() || automation) {
                 self.session_lock = Some(crate::session_lock::SessionLock::follow());
             }
             self.session_lock.as_ref().map(crate::session_lock::SessionLock::locked)
@@ -8803,7 +8804,8 @@ impl App {
 
     fn pump_network_events(&mut self, t_ev: Instant) {
         let covered = matches!(self.screen, Screen::Loading { .. }) || self.tp_overlay.as_ref().is_some_and(|o| o.end.is_none());
-        while let Ok((sent, ev)) = self.net.events.try_recv() {
+        while let Ok((receipt, ev)) = self.net.events.try_recv() {
+            let sent = receipt.sent_at;
             // Observe the same event before the world takes ownership. A second
             // reader on the receiver would steal updates from the desktop scene.
             #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -8868,7 +8870,7 @@ impl App {
             );
             // (`sent`: when the session read the datagram, the time its
             // motion starts from)
-            self.receive_event(ev, self.director_render_stamp(sent));
+            self.receive_event_with_packet(ev, self.director_render_stamp(sent), receipt.object_packet);
             if folder_reply {
                 let items = self.world.inventory.take_accepted_snapshot_items();
                 if !items.is_empty() {
@@ -10825,7 +10827,7 @@ impl App {
             }
             let mut controls = *self.net.controls.lock();
             controls.control_flags |= control::FLY;
-            self.net.set_controls(controls);
+            self.set_recorded_controls(controls);
             log::info!(
                 "friend join: flight enabled after local arrival at {:.1?}",
                 self.world.agent.position
@@ -11309,6 +11311,54 @@ impl App {
         self.alt_codes.key_pressed(code, ke.repeat)
     }
 
+    fn mcp_input_focused(&self) -> bool {
+        // The platform focus event can lag minimization or a Windows secure
+        // desktop transition. Check the same native foreground query used by
+        // the viewer's attention handling before accepting or renewing inputs.
+        #[cfg(windows)]
+        {
+            self.focused && self.mcp_native_foreground()
+        }
+        #[cfg(not(windows))]
+        {
+            self.focused
+        }
+    }
+
+    #[cfg(windows)]
+    fn mcp_native_foreground(&self) -> bool {
+        self.gfx.as_ref().is_some_and(|gfx| attention::window_in_front(&gfx.window))
+    }
+
+    /// An unfocused but interactive desktop may host opt-in internal world input.
+    /// A secure/locked desktop or a minimized window cannot renew it.
+    fn mcp_background_input_available(&self) -> bool {
+        if self.gfx.as_ref().is_some_and(|gfx| gfx.window.is_minimized() == Some(true)) || !self.in_world() {
+            return false;
+        }
+        #[cfg(windows)]
+        if !attention::interactive_desktop() {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if self.session_lock.as_ref().is_some_and(crate::session_lock::SessionLock::locked) {
+            return false;
+        }
+        true
+    }
+
+    fn mcp_held_input_allowed(&self) -> bool {
+        self.in_world()
+            && !self.exit_prompt.open
+            && (self.mcp_input_focused() || crate::mcp_bridge::automation_mode().background_inputs && self.mcp_background_input_available())
+            && !self.avatar_studio.active
+            && !self.studio_transition.busy()
+            && !self.joystick.active
+            && !self.game_control.flycam
+            && self.camera.free().is_none()
+            && self.camera.flycam.is_none()
+    }
+
     fn update_move_input(&mut self, typing: bool, dt: f32) {
         let blocked = (self.avatar_studio.active && !self.viewfinder_on()) || self.studio_transition.busy();
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
@@ -11332,6 +11382,8 @@ impl App {
             axes
         };
         if blocked {
+            crate::mcp_bridge::held_input_cancel("viewer_mode_blocked");
+            self.assistant_cancel_mouse();
             self.input = MoveInput::default();
             return;
         }
@@ -11408,6 +11460,68 @@ impl App {
             i.turn_right |= turn < 0;
             i.up |= up > 0;
             i.down |= up < 0;
+        }
+        let manual_input =
+            crate::mcp_bridge::navigation::manual_input(&i, self.mouse_mode == MouseMode::Steer && !self.assistant_mouse_held())
+                || !self.controls_held.is_empty()
+                || self.controls_pad_yaw != 0.0
+                || self.joystick.motion.player_movement_input()
+                || self.game_control_has_movement();
+        let automation_typing = typing && (self.mcp_input_focused() || web_or_popup);
+        let automation_allowed = self.mcp_held_input_allowed() && !automation_typing && !manual_input && self.autopilot.is_none();
+        if !automation_allowed {
+            let reason = if !self.mcp_input_focused() && !crate::mcp_bridge::automation_mode().background_inputs {
+                "focus_lost"
+            } else if automation_typing {
+                "keyboard_focus"
+            } else if manual_input {
+                "manual_movement"
+            } else if self.autopilot.is_some() {
+                "autopilot_active"
+            } else {
+                "viewer_mode_blocked"
+            };
+            crate::mcp_bridge::held_input_cancel(reason);
+            self.assistant_cancel_mouse();
+        }
+        let mut held = crate::mcp_bridge::held_input_frame(automation_allowed);
+        // Route through the same captured/seated movement path as the keyboard.
+        use crate::mcp_bridge::held_input::Key;
+        let left = held.contains(&Key::MouseLeft);
+        let right = held.contains(&Key::MouseRight);
+        if (left && !self.mcp_held_left_button_allowed())
+            || (right && !self.mcp_held_right_button_allowed())
+            || (held.contains(&Key::Brake) && self.world.agent.is_sitting())
+        {
+            crate::mcp_bridge::held_input_cancel("pointer_or_seat_restricted");
+            held.clear();
+            self.assistant_cancel_mouse();
+        }
+        // Release the other button first at a step boundary; native right
+        // drag/zoom stays independent of LSL left-button control events.
+        if !left || held.is_empty() {
+            self.assistant_held_mouse(false);
+        }
+        if !right || held.is_empty() {
+            self.assistant_held_right_mouse(false);
+        }
+        if left && !held.is_empty() {
+            self.assistant_held_mouse(true);
+        }
+        if right && !held.is_empty() {
+            self.assistant_held_right_mouse(true);
+        }
+        // A held automation key must never toggle the user's latched crouch.
+        let hold_crouch = held.contains(&Key::Down)
+            && self.settings.crouch_toggle
+            && !self.world.agent.is_sitting()
+            && !self.world.agent.flying
+            && !self.movement_runtime.state.swimming();
+        for key in held {
+            if key == Key::Down && hold_crouch {
+                continue;
+            }
+            key.apply(&mut i);
         }
         // Route only the keyboard. Controls, the joystick and mouse steering
         // still send their own movement, even when they share a held direction.
@@ -11493,6 +11607,7 @@ impl App {
             i.down,
             i.up || joystick_up,
         );
+        i.down |= hold_crouch;
         self.joystick_avatar(&mut i);
         self.game_control_keyboard(&i);
         self.game_control_avatar(&mut i);
@@ -13673,7 +13788,14 @@ impl App {
 
         // ---- agent / camera
         let typing = self.egui_ctx.egui_wants_keyboard_input();
+        // Native held input may use the actual foreground window, viewport,
+        // and renderer-backed click picker. Put Gfx back while dispatching it:
+        // temporarily checking out Gfx for the render frame is not focus loss.
+        self.gfx = Some(gfx);
         self.update_move_input(typing, dt);
+        let Some(mut gfx) = self.gfx.take() else {
+            return;
+        };
         self.game_control_cursor_visibility();
         self.hold_demo_sky_view();
         if self.demo
@@ -13900,7 +14022,7 @@ impl App {
             if late_camera_frame.is_some() && poser_auto_moves && self.camera.needs_animated_eyes(&self.world.agent, &camera_settings) {
                 late_controls = Some(c);
             } else {
-                self.net.set_controls(c);
+                self.set_recorded_controls(c);
             }
         }
         self.update_voice();
@@ -14039,7 +14161,17 @@ impl App {
         );
         // what the second camera sees is listed too (its terrain, water and
         // blended faces: our avatar's hair seen from the front)
-        self.second_camera_frame(now, dt);
+        self.second_camera_frame(
+            now,
+            dt,
+            photo.is_none()
+                && !minimized
+                && !gfx.renderer.device_lost()
+                && !gfx.renderer.failed()
+                && !self.last_render.video_memory_full
+                && gfx.renderer.films_in_flight() < 16
+                && gfx.renderer.film_request.is_none(),
+        );
         cull.second = self.second_camera_planes();
         // debug: frozen culling view (move around to see what it drops)
         if self.settings.debug.freeze_culling {
@@ -14500,7 +14632,7 @@ impl App {
                     // AgentUpdate must describe the displayed eye and aim,
                     // keeping the movement, script and RLVa flags prepared above.
                     let current = self.studio_agent_controls();
-                    self.net.set_controls(aurora_net::AgentControls {
+                    self.set_recorded_controls(aurora_net::AgentControls {
                         control_flags: (controls.control_flags & !control::MOUSELOOK) | (current.control_flags & control::MOUSELOOK),
                         state: controls.state,
                         flags: controls.flags,
@@ -16283,6 +16415,14 @@ impl App {
             ui::bar_scale::end_frame(ui.ctx());
             self.ao_preview_unseen();
             self.studio_overlay(ui.ctx());
+            if let Some(replay) = crate::mcp_bridge::recording_replay_display() {
+                ui::mcp_replay::show(ui.ctx(), &self.palette, &self.build.cam, &self.world, &replay);
+            } else {
+                ui::mcp_replay::clear(ui.ctx());
+            }
+            if ui::mcp_activity::show(ui.ctx(), &self.palette, crate::mcp_bridge::automation_active()) {
+                crate::mcp_bridge::cancel_activity();
+            }
             if self.demo {
                 crate::demo::water::sea_panel(ui.ctx(), &self.scene.lists.water_sea);
             }
@@ -16837,9 +16977,22 @@ impl App {
             gfx.renderer.set_rain_surfaces(raining);
         }
         // the second camera's view, drawn after this frame
+        if let Some(job) = self.second_camera_job
+            && job.diagnostic_tag.is_some()
+            && let Some(tag) = job.capture_tag
+        {
+            let objects = crate::mcp_bridge::recording_camera_object_ids(tag);
+            let records = self.scene.diagnostic_record_map(&self.world, &gfx.renderer, &objects);
+            crate::mcp_bridge::recording_camera_record_map(tag, records);
+        }
         gfx.renderer.second_view = self.second_camera_job;
         // HUD and UI demand are now known. A skipped frame leaves the
         // reductions in the streamer for a fresh eligibility check.
+        let rendered_capture = crate::mcp_bridge::rendered_frame_capture_enabled();
+        gfx.renderer.set_primary_frame_capture(rendered_capture);
+        let prepared_rendered = rendered_capture.then(|| {
+            crate::mcp_bridge::prepare_rendered_frame(&self.world, &self.scene, &gfx.renderer, self.in_world() && !fp.scene_paused)
+        });
         let textures = &mut self.scene.textures;
         let mut reduce_textures = |renderer: &mut Renderer| {
             if let Some(frame) = texture_frame {
@@ -16866,6 +17019,11 @@ impl App {
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
         if let Some(host) = &mut self.hosted {
             self.host_video.finish(&mut gfx.renderer, host, remote_still);
+        }
+        if let Some(prepared) = prepared_rendered {
+            let submissions = gfx.renderer.take_primary_frame_submissions();
+            let results = gfx.renderer.take_primary_frame_acks();
+            crate::mcp_bridge::rendered_frame_results(&self.world, gfx.window.id(), prepared, submissions, results);
         }
         self.window_hidden.presented(stats.presented);
         self.window_hidden.unshown(stats.unshown);
@@ -16937,9 +17095,10 @@ impl App {
         let foreground = self.in_front();
         #[cfg(all(target_os = "linux", feature = "cypher-host"))]
         let foreground = foreground || self.hosted.as_ref().is_some_and(cypher_headless::Hosted::watching);
+        let foreground_rendering = crate::mcp_bridge::automation_mode().foreground_rendering && self.in_world();
         let cap = frame_cap(
             &self.settings,
-            foreground,
+            foreground || foreground_rendering,
             self.in_world(),
             monitor_hz,
             timed,
@@ -17015,6 +17174,22 @@ impl App {
         let paced = self.frame_start.elapsed();
         self.frame_start = Instant::now();
         self.frame_count += 1;
+        use crate::world::mcp_timing::{FrameTiming, TransportTiming, ms};
+        self.world.mcp_timing.frame(FrameTiming {
+            at: self.frame_start,
+            serial: self.frame_count,
+            period_ms: ms(paced),
+            wall_work_ms: work.map(ms),
+            cpu_encode_ms: (self.last_render.presented && self.last_render.cpu_encode_ms.is_finite())
+                .then_some(self.last_render.cpu_encode_ms),
+            gpu_latest: self.last_render.primary_gpu_time.filter(|value| value.milliseconds.is_finite()),
+            transport: (!self.demo && self.world.login.is_some()).then(|| TransportTiming {
+                counters: self.net.stats.snapshot(),
+                pending_events: self.net.events.len(),
+                main_ping: *self.net.stats.main_ping.lock(),
+                rates: None,
+            }),
+        });
         self.note_viewer_stats(paced, &gfx.renderer.info);
         if self.demo
             && self.frame_count == 1500
@@ -29808,6 +29983,16 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(false) => {
+                // A native MCP drag can receive a stale Winit focus notification
+                // while GetForegroundWindow still names this exact viewer. Do
+                // not discard that lease or native gesture on the stale event.
+                // Actual foreground loss still cancels on each input frame,
+                // including minimization and a secure desktop transition.
+                #[cfg(windows)]
+                if crate::mcp_bridge::held_input_active() && self.mcp_native_foreground() {
+                    log::debug!("MCP input: ignored stale focus-loss notification while viewer is foreground");
+                    return;
+                }
                 if !from_outside {
                     self.own_modifiers = ModifiersState::empty();
                 }
@@ -29820,6 +30005,12 @@ impl ApplicationHandler for App {
                 self.numeric_drag.cancel();
                 self.build.reset_selection_wheel();
                 self.focused = false;
+                // Preserve movement leases only for the explicitly enabled background mode.
+                // A pointer gesture crossing the focus boundary must release rather than re-click.
+                if !crate::mcp_bridge::automation_mode().background_inputs || self.assistant_mouse_held() {
+                    crate::mcp_bridge::held_input_cancel("focus_lost");
+                }
+                self.assistant_cancel_mouse();
                 self.down.clear();
                 // (the release of a button held when the focus goes never comes)
                 self.alt_cursor.left_button(false);
@@ -30319,6 +30510,10 @@ impl ApplicationHandler for App {
             // indra/newview/llviewerwindow.cpp).
             if !self.focused {
                 return;
+            }
+            if (self.camera.mouselook() || self.assistant_mouse_held()) && delta != (0.0, 0.0) {
+                crate::mcp_bridge::held_input_cancel("manual_mouse_motion");
+                self.assistant_cancel_mouse();
             }
             let dy = if self.settings.invert_mouse { -delta.1 } else { delta.1 };
             self.camera_mouse_delta(delta.0 as f32, dy as f32, absolute);

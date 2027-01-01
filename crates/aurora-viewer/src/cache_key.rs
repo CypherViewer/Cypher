@@ -26,6 +26,7 @@ pub fn load() -> Key {
     }
     let started = std::time::Instant::now();
     if aurora_updater::test_environment().is_none()
+        && crate::test_root::get().is_none()
         && let Some(key) = from_store()
     {
         log::info!("cache key: credential store ({} ms)", started.elapsed().as_millis());

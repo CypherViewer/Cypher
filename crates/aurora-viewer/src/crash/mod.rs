@@ -101,6 +101,9 @@ pub fn session_log() -> Option<(std::fs::File, PathBuf)> {
 }
 
 fn root() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("crashes");
+    }
     root_for(std::env::var_os("AURORA_DEMO").is_some(), std::env::var_os("AURORA_DEMO_CRASH_DIR"))
 }
 

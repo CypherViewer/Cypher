@@ -1251,6 +1251,7 @@ impl Session<'_> {
             self.region_to_new_main(addr);
         }
         if changed {
+            *self.sh.stats.main_ping.lock() = None;
             self.inventory_folder_scope = Arc::default();
             // A retained neighbour can become main again with the same
             // seed before the viewer has processed either handoff.
@@ -5551,6 +5552,7 @@ impl Session<'_> {
     // ------------------------------------------------------------- packets
 
     fn on_datagram(&mut self, data: &[u8], from: SocketAddr) {
+        let received_at = Instant::now();
         let stats = &self.sh.stats;
         stats.packets_in.fetch_add(1, Ordering::Relaxed);
         stats.bytes_in.fetch_add(data.len() as u64, Ordering::Relaxed);
@@ -5599,7 +5601,7 @@ impl Session<'_> {
             }
             return;
         }
-        match self.dispatch(from, &pkt) {
+        match self.dispatch_at(from, &pkt, received_at) {
             // ack only now (the handler may also have removed the circuit)
             Ok(()) => {
                 if let Some(sim) = self.sims.get_mut(&from) {
@@ -5641,7 +5643,12 @@ impl Session<'_> {
         self.sims.get(&addr).map(|s| s.handle).unwrap_or(0)
     }
 
+    #[cfg(test)]
     fn dispatch(&mut self, from: SocketAddr, pkt: &IncomingPacket) -> Result<(), aurora_msg::DecodeError> {
+        self.dispatch_at(from, pkt, Instant::now())
+    }
+
+    fn dispatch_at(&mut self, from: SocketAddr, pkt: &IncomingPacket, received_at: Instant) -> Result<(), aurora_msg::DecodeError> {
         let id = pkt.id;
         if self.dispatch_inventory_upload(from, pkt)?
             || self.dispatch_inventory_preview(from, pkt)?
@@ -5676,6 +5683,11 @@ impl Session<'_> {
                 && is_main
             {
                 self.sh.stats.ping_ms.store(rtt.as_millis() as u32, Ordering::Relaxed);
+                *self.sh.stats.main_ping.lock() = Some(crate::stats::MainPing {
+                    region: sim.handle,
+                    received_at,
+                    milliseconds: rtt.as_secs_f64() * 1000.0,
+                });
                 self.sh
                     .stats
                     .ping_avg_ms
@@ -5700,12 +5712,16 @@ impl Session<'_> {
             crate::probe::objects(crate::probe::ObjectKind::Full, objects.len());
             self.trace_read(from, crate::worn_trace::Form::Full, &objects);
             if !objects.is_empty() {
-                emit(
-                    self.sh,
+                self.sh.events.send_with_packet(
                     NetEvent::ObjectUpdates {
                         handle: self.handle_of(from),
                         objects,
                     },
+                    Some(crate::ObjectPacketReceipt {
+                        sequence: pkt.sequence,
+                        kind: crate::ObjectPacketKind::Full,
+                        received_at,
+                    }),
                 );
             }
         } else if id == ObjectUpdateCompressed::ID {
@@ -5741,12 +5757,16 @@ impl Session<'_> {
             }
             self.trace_read(from, crate::worn_trace::Form::Compressed, &objects);
             if !objects.is_empty() {
-                emit(
-                    self.sh,
+                self.sh.events.send_with_packet(
                     NetEvent::ObjectUpdates {
                         handle: self.handle_of(from),
                         objects,
                     },
+                    Some(crate::ObjectPacketReceipt {
+                        sequence: pkt.sequence,
+                        kind: crate::ObjectPacketKind::Compressed,
+                        received_at,
+                    }),
                 );
             }
         } else if id == ImprovedTerseObjectUpdate::ID {
@@ -5759,12 +5779,16 @@ impl Session<'_> {
                 self.sh.stats.worn.lock().moved(handle, updates.iter().map(|t| t.local_id));
             }
             if !updates.is_empty() {
-                emit(
-                    self.sh,
+                self.sh.events.send_with_packet(
                     NetEvent::TerseUpdates {
                         handle: self.handle_of(from),
                         updates,
                     },
+                    Some(crate::ObjectPacketReceipt {
+                        sequence: pkt.sequence,
+                        kind: crate::ObjectPacketKind::Terse,
+                        received_at,
+                    }),
                 );
             }
         } else if id == ObjectUpdateCached::ID {
@@ -5808,12 +5832,16 @@ impl Session<'_> {
                 self.sh.stats.worn.lock().asked(handle, &misses, Instant::now());
             }
             if !hits.is_empty() {
-                emit(
-                    self.sh,
+                self.sh.events.send_with_packet(
                     NetEvent::ObjectUpdates {
                         handle: self.handle_of(from),
                         objects: hits,
                     },
+                    Some(crate::ObjectPacketReceipt {
+                        sequence: pkt.sequence,
+                        kind: crate::ObjectPacketKind::Cached,
+                        received_at,
+                    }),
                 );
             }
             for (local_id, sides) in overrides {
@@ -8866,6 +8894,53 @@ mod event_queue_tests {
     }
 
     #[tokio::test]
+    async fn native_object_packet_receipt_preserves_udp_sequence_and_timing() {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("viewer socket"));
+        let main = "127.0.0.1:13001".parse().expect("fixture address");
+        let neighbor = "127.0.0.1:13002".parse().expect("fixture address");
+        let (events, received) = crossbeam_channel::unbounded();
+        let sh = shared(crate::EventSender(events));
+        let mut session = two_regions(&sh, socket, main, neighbor);
+        let mut message = ImprovedTerseObjectUpdate::default();
+        message.region_data.region_handle = session.handle_of(main);
+        message.region_data.time_dilation = u16::MAX;
+        let mut data = Vec::new();
+        data.extend_from_slice(&42_u32.to_le_bytes());
+        data.extend_from_slice(&[0, 0]);
+        for position in [10.0_f32, 20.0, 30.0] {
+            data.extend_from_slice(&position.to_le_bytes());
+        }
+        for index in 0..13 {
+            let component = if index == 9 { u16::MAX } else { 32768_u16 };
+            data.extend_from_slice(&component.to_le_bytes());
+        }
+        message.object_data.push(msgs::improved_terse_object_update::ObjectData {
+            data,
+            ..Default::default()
+        });
+        let mut packet = Vec::new();
+        aurora_msg::build_packet(&message, 314, false, false, &[], &mut packet);
+        let before = Instant::now();
+        session.on_datagram(&packet, main);
+        let after = Instant::now();
+        let (receipt, handle, updates) = received
+            .try_iter()
+            .find_map(|(receipt, event)| match event {
+                NetEvent::TerseUpdates { handle, updates } => Some((receipt, handle, updates)),
+                _ => None,
+            })
+            .expect("native decoded object packet");
+        let origin = receipt.object_packet.expect("packet receipt");
+        assert_eq!(origin.sequence, 314);
+        assert_eq!(origin.kind, crate::ObjectPacketKind::Terse);
+        assert!(origin.received_at >= before && origin.received_at <= receipt.sent_at && receipt.sent_at <= after);
+        assert_eq!(handle, session.handle_of(main));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].local_id, 42);
+        assert_eq!(updates[0].position, glam::Vec3::new(10.0, 20.0, 30.0));
+    }
+
+    #[tokio::test]
     async fn only_live_circuits_can_end_an_outage_during_handoff() {
         let sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let main = "127.0.0.1:13001".parse().unwrap();
@@ -10528,7 +10603,7 @@ mod event_queue_tests {
         handshake
     }
 
-    fn handshakes(received: &crossbeam_channel::Receiver<(Instant, NetEvent)>) -> Vec<Arc<crate::types::RegionInfo>> {
+    fn handshakes(received: &crossbeam_channel::Receiver<(crate::EventReceipt, NetEvent)>) -> Vec<Arc<crate::types::RegionInfo>> {
         received
             .try_iter()
             .filter_map(|(_, event)| match event {
@@ -10983,7 +11058,7 @@ mod event_queue_tests {
 mod script_dialog_tests {
     use super::*;
 
-    pub(in crate::session) fn test_shared(events: crossbeam_channel::Sender<(Instant, NetEvent)>) -> Shared {
+    pub(in crate::session) fn test_shared(events: crossbeam_channel::Sender<(crate::EventReceipt, NetEvent)>) -> Shared {
         Shared {
             http: crate::test_http_client(),
             login_http: crate::test_http_client(),
@@ -11417,7 +11492,7 @@ mod script_dialog_tests {
         let (events, received) = crossbeam_channel::unbounded();
         let sh = test_shared(events);
         let one_sim = || [(main_addr, Sim::new(main_addr, 10))].into();
-        let ended = |received: &crossbeam_channel::Receiver<(Instant, NetEvent)>| {
+        let ended = |received: &crossbeam_channel::Receiver<(crate::EventReceipt, NetEvent)>| {
             received
                 .try_iter()
                 .map(|(_, event)| event)
@@ -11516,7 +11591,7 @@ mod script_dialog_tests {
                 assert_ne!(packet.id, LogoutRequest::ID, "no LogoutRequest");
             }
         }
-        let disconnected = |received: &crossbeam_channel::Receiver<(Instant, NetEvent)>| {
+        let disconnected = |received: &crossbeam_channel::Receiver<(crate::EventReceipt, NetEvent)>| {
             received
                 .try_iter()
                 .any(|(_, event)| matches!(event, NetEvent::Disconnected { lost: true, .. }))

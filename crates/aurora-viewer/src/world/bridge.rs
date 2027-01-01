@@ -381,10 +381,21 @@ impl Bridge {
     /// The production receive path: private protocol must never reach chat,
     /// while ordinary world events (copies, detach) must still be applied.
     pub fn receive(&mut self, world: &mut World, event: NetEvent, now: Instant, received: Instant) -> Option<NetEvent> {
+        self.receive_with_packet(world, event, now, received, None)
+    }
+
+    pub fn receive_with_packet(
+        &mut self,
+        world: &mut World,
+        event: NetEvent,
+        now: Instant,
+        received: Instant,
+        packet: Option<aurora_net::ObjectPacketReceipt>,
+    ) -> Option<NetEvent> {
         if self.event(world, &event, now) {
             None
         } else {
-            world.apply_received(event, received)
+            world.apply_received_with_packet(event, received, packet)
         }
     }
     /// The bridge's inventory item, nil before it is found or made.

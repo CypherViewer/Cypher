@@ -155,6 +155,14 @@ impl Studio {
     /// one sent may still land; the user's field of view is still
     /// remembered.
     pub fn close(&mut self) {
+        self.end_activity(ToolError::new(ErrorCode::PermissionDenied, ACCESS_OFF));
+    }
+
+    pub fn cancel_activity(&mut self) {
+        self.end_activity(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation"));
+    }
+
+    fn end_activity(&mut self, refusal: ToolError) {
         let old = std::mem::replace(
             self,
             Studio {
@@ -163,7 +171,7 @@ impl Studio {
                 ..Default::default()
             },
         );
-        let off = || ToolError::new(ErrorCode::PermissionDenied, ACCESS_OFF);
+        let off = || refusal.clone();
         for wait in old.moves {
             wait.call.answer(Err(already(off(), MOVED, NO_POSITION)));
         }
@@ -184,7 +192,7 @@ impl Studio {
             if wait.sent {
                 wait.call.answer(Err(ToolError::new(
                     ErrorCode::Timeout,
-                    "the picture was sent before local assistant access was turned off; it may still be set: look again before retrying",
+                    "the picture was sent before MCP automation stopped; it may still be set: look again before retrying",
                 )));
             } else {
                 self.thumbnail_stopped = true;

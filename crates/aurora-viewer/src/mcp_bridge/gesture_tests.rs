@@ -147,6 +147,7 @@ impl Fixture {
 
 fn ctx<'a>(world: &'a World, f: &'a Fixture) -> Ctx<'a> {
     Ctx {
+        legacy_textures: None,
         inv: &world.inventory,
         session: Session::Demo,
         worn: HashSet::new(),

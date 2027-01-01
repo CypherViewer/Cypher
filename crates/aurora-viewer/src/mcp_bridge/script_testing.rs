@@ -1903,10 +1903,14 @@ impl ScriptTesting {
         *self = ScriptTesting::default();
     }
 
-    /// Access turned off: a run under way stops, nothing more is sent.
-    pub fn close(&mut self, now: Instant) {
+    pub fn automation_in_progress(&self) -> bool {
+        self.running_run().is_some()
+    }
+
+    /// Access turned off or cancelled: nothing more is sent.
+    pub fn close(&mut self, now: Instant, reason: &str) {
         for run in self.runs.iter_mut() {
-            run.end(RunState::Stopped, "local assistant access was turned off", now);
+            run.end(RunState::Stopped, reason, now);
         }
         self.outbox.clear();
         self.salt = None;

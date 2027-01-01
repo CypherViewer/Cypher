@@ -45,6 +45,7 @@ pub mod script_testing;
 
 // Folderstorm: building (mcp-building.md)
 pub mod building;
+pub mod recording;
 
 // Folderstorm: gestures and own posing (mcp-gestures.md)
 pub mod gestures;
@@ -900,6 +901,7 @@ pub fn all() -> impl Iterator<Item = &'static ToolSpec> {
         .chain(task_scripts::TASK_SCRIPT_TOOLS) // Folderstorm: scripts inside objects
         .chain(script_testing::SCRIPT_TESTING_TOOLS) // Folderstorm: script testing
         .chain(building::BUILDING_TOOLS) // Folderstorm: building
+        .chain(recording::TOOLS)
         .chain(gestures::GESTURE_TOOLS) // Folderstorm: gestures
         .chain(posing::POSE_TOOLS) // Folderstorm: own posing
         .chain(camera_read::CAMERA_READ_TOOLS) // Folderstorm: camera read

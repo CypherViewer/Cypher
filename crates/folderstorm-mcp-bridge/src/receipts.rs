@@ -699,7 +699,7 @@ pub fn result_ids(value: &Value) -> Vec<String> {
 }
 
 /// Whether `s` is a UUID in its hyphenated form.
-fn is_uuid(s: &str) -> bool {
+pub(crate) fn is_uuid(s: &str) -> bool {
     s.len() == 36
         && s.char_indices().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

@@ -1377,6 +1377,8 @@ cargo run -p aurora-viewer
 | Variable | Effect |
 |---|---|
 | `AURORA_DEMO=1` | Offline demo mode |
+| `CYPHER_TEST_ROOT=<absolute directory>` | Isolate explicitly launched test mutable state; see [isolated MCP demo sessions](docs/TESTING.md#isolated-mcp-demo-sessions) |
+| `CYPHER_TEST_ACCOUNT=<saved account>` | Enable isolated live test with a matching `.cypher-live-test` marker. The viewer reads only that account's existing main-grid credential and never writes shared credentials. |
 | `AURORA_DEMO_<NAME>=…` | A demo scenario: a window, a stress scene, a camera script… |
 | `AURORA_DEMO_PIE=1` / `0` | Forces the pie menu / the list menu in the demo, without changing the preference; combine with `AURORA_DEMO_RCLICK` |
 | `AURORA_CAPTURE=<file.png>` | Saves a capture of a frame |

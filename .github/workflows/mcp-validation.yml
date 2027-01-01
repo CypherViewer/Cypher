@@ -1,0 +1,100 @@
+name: MCP validation
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mcp-validation.yml
+      - .github/actions/rust-cache/**
+      - crates/aurora-viewer/src/mcp_bridge/**
+      - crates/aurora-viewer/src/ui/mcp_activity.rs
+      - crates/aurora-viewer/src/scene/recorded_frames.rs
+      - crates/aurora-render/src/primary_frames.rs
+      - crates/aurora-render/src/main_thread.rs
+      - crates/aurora-render/src/packet.rs
+      - crates/aurora-render/src/render_thread.rs
+      - crates/aurora-render/src/renderer.rs
+      - crates/aurora-render/src/second_view.rs
+      - crates/aurora-net/src/session.rs
+      - crates/folderstorm-mcp-bridge/**
+      - crates/folderstorm-mcp/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mcp:
+    name: MCP bridge, binding and Build integration tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Rust stable
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: ./.github/actions/rust-cache
+        with:
+          name: tests
+      - name: MCP bridge tests
+        run: cargo test --profile ci --locked -p folderstorm-mcp-bridge
+      - name: MCP sidecar binding tests
+        run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
+      - name: Viewer Build MCP integration tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
+      - name: Native object UDP packet receipt timing
+        run: cargo test --profile ci --locked -p aurora-net native_object_packet_receipt_preserves_udp_sequence_and_timing
+      - name: Native primary frame acknowledgments
+        run: cargo test --profile ci --locked -p aurora-render 'primary_frames::tests::'
+      - name: Rigid recorded model pose tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'scene::recorded_frames::tests::'
+      - name: MCP activity overlay tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'ui::mcp_activity::'
+      - name: Native navigation transition tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::navigation_tests::'
+      - name: MCP held input lease tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::held_input::'
+      - name: MCP owner-only script feed tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::script_feed::tests::'
+      - name: MCP recording budget tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::tests::'
+      - name: Committed recording motion-analysis tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::summary::'
+      - name: Recording camera pose tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_track::tests::'
+      - name: Native camera diagnostic raster encoding tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::camera_diagnostics::tests::'
+      - name: Prepare immutable existing FFmpeg pack for video fixture
+        shell: pwsh
+        run: |
+          # Same published Windows pack 1 and SHA as aurora-updater/ffmpeg_pack.rs.
+          # Host-only test dependency; never install it on a developer workstation.
+          $archive = Join-Path $env:RUNNER_TEMP 'cypher-video-fixture.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'cypher-video-fixture'
+          Invoke-WebRequest -Uri 'https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download/ffmpeg-1/Aurora-FFmpeg-1-windows-x64.zip' -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne 15218154) { throw 'Unexpected FFmpeg pack size' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '65bb1b3fd6f4c5293c9c1f0192ddd59ced30414ef8e03220cc074203355d819f') { throw 'Unexpected FFmpeg pack digest' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $bin = Join-Path $dir 'Aurora-FFmpeg-1-windows-x64/bin'
+          if (!(Test-Path -LiteralPath (Join-Path $bin 'ffmpeg.exe'))) { throw 'Missing pinned FFmpeg executable' }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Timed camera video export tests
+        env:
+          CYPHER_TEST_REQUIRE_FFMPEG: '1'
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::video::tests::' -- --nocapture
+      - name: Historical replay discontinuity tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::replay::tests::'
+      - name: Isolated demo state root tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'test_root::'
+      - name: Portable recording archive tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::recording::archive::tests::'
+      - name: Native navigation transition tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::navigation_tests::'

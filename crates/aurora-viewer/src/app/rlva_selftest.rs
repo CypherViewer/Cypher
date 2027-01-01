@@ -37,6 +37,10 @@ impl App {
     /// One received event, the self-test first: a relay's handshake and the
     /// answers to the test's own inventory requests go no further.
     pub(super) fn receive_event(&mut self, event: NetEvent, sent: Instant) {
+        self.receive_event_with_packet(event, sent, None);
+    }
+
+    pub(super) fn receive_event_with_packet(&mut self, event: NetEvent, sent: Instant, packet: Option<aurora_net::ObjectPacketReceipt>) {
         if self.rlva_selftest.runner.event(&mut self.world, &event) {
             return;
         }
@@ -53,7 +57,9 @@ impl App {
         // (named only while profiling: a slow one says which event it was)
         let name = self.frame_profile.enabled().then(|| crate::frame_profile::debug_head(&event, 48));
         let started = Instant::now();
-        let app_event = self.bridge_runtime.receive(&mut self.world, event, started, sent);
+        let app_event = self
+            .bridge_runtime
+            .receive_with_packet(&mut self.world, event, started, sent, packet);
         if let Some(name) = &name {
             crate::frame_profile::slow_step(&format!("world event {name}"), started);
         }

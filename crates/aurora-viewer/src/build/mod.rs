@@ -121,6 +121,7 @@ mod linking;
 pub mod manip;
 mod material_preview;
 pub mod mesh_physics;
+pub(crate) mod shape_edit;
 use material_preview::MaterialTabKey;
 pub mod materials;
 mod new_defaults;
@@ -663,6 +664,16 @@ pub fn can_transform(world: &World, idx: usize, linked: bool, mode: EditMode) ->
         return false;
     };
     root.update_flags & OBJECT_MOVE != 0 && (!(linked || mode == EditMode::Stretch) || root.update_flags & OBJECT_MODIFY != 0)
+}
+
+/// Simulator-provided effective Modify, inherited from the root. Keep this
+/// check shared by the native editor and scoped MCP property operations.
+pub fn can_modify(world: &World, idx: usize) -> bool {
+    !worn_by_other(world, idx)
+        && world
+            .objects
+            .get(root_of(world, idx))
+            .is_some_and(|root| root.update_flags & crate::ui::context::flags::OBJECT_MODIFY != 0)
 }
 
 /// LLSelectMgr::canUndo / canRedo (indra/newview/llselectmgr.cpp): Undo

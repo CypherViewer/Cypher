@@ -57,6 +57,8 @@ impl Shutter {
 }
 
 /// A film frame read back: its tag, and its pixels (width, height, RGBA8),
+/// A diagnostic-tagged frame instead carries the native Rgba32Uint raster
+/// bytes, consumed only by the recording diagnostic worker.
 /// `None` when it could not be drawn or read (no swapchain image, a lost
 /// device, a full video memory).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +78,8 @@ pub(crate) struct Layout {
     pub bgra: bool,
     /// Keep the alpha (a cut-out picture); else every pixel is opaque.
     pub cutout: bool,
+    /// A diagnostic raster contains four little-endian u32 channels per texel.
+    pub diagnostic: bool,
 }
 
 impl Layout {
@@ -86,6 +90,18 @@ impl Layout {
             row: (width * 4).div_ceil(256) * 256,
             bgra,
             cutout,
+            diagnostic: false,
+        }
+    }
+
+    pub fn diagnostic(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            row: (width * 16).div_ceil(256) * 256,
+            bgra: false,
+            cutout: false,
+            diagnostic: true,
         }
     }
 
@@ -98,13 +114,18 @@ impl Layout {
 /// same reading as `Backend::read_capture`).
 pub(crate) fn decode(view: &[u8], layout: Layout) -> Option<Vec<u8>> {
     let (w, h, row) = (layout.width as usize, layout.height as usize, layout.row as usize);
-    if view.len() < row * h.saturating_sub(1) + w * 4 {
+    let texel_bytes = if layout.diagnostic { 16 } else { 4 };
+    if view.len() < row * h.saturating_sub(1) + w * texel_bytes {
         return None;
     }
     let opaque = if layout.cutout { 0 } else { 255 };
-    let mut out = Vec::with_capacity(w * h * 4);
+    let mut out = Vec::with_capacity(w * h * texel_bytes);
     for y in 0..h {
-        let line = &view[y * row..y * row + w * 4];
+        let line = &view[y * row..y * row + w * texel_bytes];
+        if layout.diagnostic {
+            out.extend_from_slice(line);
+            continue;
+        }
         for px in line.as_chunks::<4>().0 {
             let a = px[3] | opaque;
             if layout.bgra {
@@ -135,6 +156,7 @@ pub(crate) struct FilmReads {
     /// encoded (`encode`): a frame that ends before (no swapchain image)
     /// answers it as failed.
     wanted: Option<u64>,
+    diagnostic_wanted: Option<u64>,
     /// The frame being drawn carries a film frame.
     this_frame: bool,
     answers: Vec<FilmFrame>,
@@ -150,11 +172,18 @@ impl FilmReads {
         self.this_frame = tag.is_some();
     }
 
+    pub fn begin_diagnostic(&mut self, tag: Option<u64>) {
+        if let Some(old) = std::mem::replace(&mut self.diagnostic_wanted, tag) {
+            self.answers.push(FilmFrame { tag: old, pixels: None });
+        }
+    }
+
     /// The frame ends, however (`Backend::result`): whether it carried a
     /// film frame; one it did not copy is answered as failed.
     pub fn end_frame(&mut self) -> bool {
         let carried = self.this_frame;
         self.begin(None);
+        self.begin_diagnostic(None);
         carried
     }
 
@@ -171,6 +200,24 @@ impl FilmReads {
             return;
         };
         let layout = Layout::new(texture.width(), texture.height(), bgra, cutout);
+        self.encode_tag(device, encoder, texture, layout, tag);
+    }
+
+    pub fn encode_diagnostic(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture, tag: u64) {
+        if self.diagnostic_wanted.take() != Some(tag) {
+            return;
+        }
+        let layout = Layout::diagnostic(texture.width(), texture.height());
+        self.encode_tag(device, encoder, texture, layout, tag);
+    }
+
+    pub fn refused_diagnostic(&mut self, tag: u64) {
+        if self.diagnostic_wanted.take() == Some(tag) {
+            self.answers.push(FilmFrame { tag, pixels: None });
+        }
+    }
+
+    fn encode_tag(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture, layout: Layout, tag: u64) {
         let kept = self.pool.iter().position(|(l, _)| l.row == layout.row && l.height == layout.height);
         let buffer = match kept {
             Some(i) => self.pool.swap_remove(i).1,

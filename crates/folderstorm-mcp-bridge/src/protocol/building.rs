@@ -12,10 +12,23 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const OBJECT_GET: &str = "build_object_get";
+pub const PROPERTY_CATALOGUE: &str = "build_property_catalogue";
+pub const OBJECT_INSPECT: &str = "build_object_inspect";
+pub const LINKSET_INSPECT: &str = "build_linkset_inspect";
 pub const EDIT: &str = "build_object_edit";
 pub const LINK: &str = "build_object_link";
 pub const UNLINK: &str = "build_object_unlink";
 pub const TRANSFORM: &str = "build_object_transform";
+pub const FEATURE: &str = "build_object_feature";
+pub const ALIGN: &str = "build_objects_align";
+pub const SNAP: &str = "build_objects_snap_xy";
+pub const SHAPE: &str = "build_object_shape";
+pub const PHYSICS: &str = "build_object_physics";
+pub const BATCH_PREVIEW: &str = "build_batch_preview";
+pub const BATCH_START: &str = "build_batch_start";
+pub const BATCH_STATUS: &str = "build_batch_status";
+pub const BATCH_CANCEL: &str = "build_batch_cancel";
+pub const BATCH_RESTORE: &str = "build_batch_restore_preview";
 pub const SURFACE: &str = "build_object_surface";
 pub const MATERIAL: &str = "build_object_material";
 pub const REZ_PRIMITIVE: &str = "build_rez_primitive";
@@ -38,7 +51,22 @@ pub const SCALE_MAX: f32 = 64.0;
 /// The highest position accepted, in region metres.
 pub const HEIGHT_MAX: f32 = 4096.0;
 /// The shapes a primitive rez makes.
-pub const SHAPES: [&str; 4] = ["cube", "sphere", "cylinder", "cone"];
+pub const SHAPES: [&str; 14] = [
+    "cube",
+    "sphere",
+    "cylinder",
+    "cone",
+    "box",
+    "prism",
+    "pyramid",
+    "tetrahedron",
+    "half_cylinder",
+    "half_cone",
+    "half_sphere",
+    "torus",
+    "tube",
+    "ring",
+];
 /// How long a read may wait for the object's owner from the server.
 pub const GET_WAIT: Duration = Duration::from_secs(20);
 
@@ -49,7 +77,19 @@ pub fn handles(tool: &str) -> bool {
 
 /// Whether `tool` is one of this group's changes.
 pub fn is_change(tool: &str) -> bool {
-    handles(tool) && tool != OBJECT_GET && tool != PERMISSIONS_GET
+    handles(tool)
+        && !matches!(
+            tool,
+            OBJECT_GET
+                | PERMISSIONS_GET
+                | PROPERTY_CATALOGUE
+                | OBJECT_INSPECT
+                | LINKSET_INSPECT
+                | BATCH_PREVIEW
+                | BATCH_STATUS
+                | BATCH_CANCEL
+                | BATCH_RESTORE
+        )
 }
 
 /// Every change of this group needs its `client_request_id`: a rez cannot
@@ -85,7 +125,7 @@ const fn change(name: &'static str, description: &'static str, class: Class, sch
 }
 
 const OBJECT_ID: &str =
-    "The exact prim's UUID of an object you own and may modify (from world_nearby_objects): never a name or a local id.";
+    "The exact prim's UUID of an object you are permitted to work with (from world_nearby_objects): never a name or a local id.";
 const REVISION: &str = "The revision of a fresh build_object_get of this object (120 seconds).";
 const EDIT_REVISION: &str = "Revision from build_object_get with permissions=true on this exact prim, valid for 120 seconds.";
 
@@ -125,11 +165,51 @@ fn scale() -> Value {
     )
 }
 
+fn catalogue_schema() -> Value {
+    json!({"type":"object","properties":{},"additionalProperties":false})
+}
+
+fn linkset_inspect_schema() -> Value {
+    json!({
+        "type":"object", "additionalProperties":false, "required":["object_id","fields"],
+        "properties":{
+            "object_id": id("Any permitted prim of the linkset."),
+            "fields":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","maxLength":128}},
+            "schema_version":{"type":"integer","minimum":1},
+            "refresh":{"type":"boolean"},
+            "offset":{"type":"integer","minimum":0,"maximum":4096,"default":0},
+            "limit":{"type":"integer","minimum":1,"maximum":16,"default":16},
+            "topology_revision":{"type":"string","minLength":64,"maxLength":64,
+                "description":"Required on subsequent pages; supplied by the first page."}
+        }
+    })
+}
+
+fn inspect_schema() -> Value {
+    use crate::object_properties::{MAX_FIELDS, MAX_TARGETS, VERSION};
+    json!({
+        "type":"object",
+        "properties":{
+            "targets":{"type":"array","minItems":1,"maxItems":MAX_TARGETS,"items":{
+                "type":"object","properties":{
+                    "object_id":id(OBJECT_ID),
+                    "faces":{"type":"array","maxItems":FACES_MAX,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":FACES_MAX-1}},
+                    "since_revision":id("Previous inspection revision for this same object and field mask.")
+                },"required":["object_id"],"additionalProperties":false
+            }},
+            "fields":{"type":"array","minItems":1,"maxItems":MAX_FIELDS,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":128}},
+            "refresh":{"type":"boolean","default":false,"description":"Request fresh server object properties. Transforms and face state remain cached."},
+            "schema_version":{"type":"integer","enum":[VERSION],"default":VERSION}
+        },
+        "required":["targets","fields"],"additionalProperties":false
+    })
+}
+
 fn object_get_schema() -> Value {
     json!({
         "type": "object",
         "properties": {"object_id": id(OBJECT_ID), "permissions": {"type":"boolean", "default":false,
-            "description":"Request current permission masks. Required for each prim named in build_object_link, build_object_unlink, build_object_edit or build_object_next_owner_set."}},
+            "description":"Request current permission masks. Required for each prim named in build_object_link, build_object_unlink, build_object_edit or build_object_next_owner_set."},"media":{"type":"boolean","default":false,"description":"Fetch authorized ObjectMedia settings and an edit revision; URL strings remain redacted."}},
         "required": ["object_id"],
         "additionalProperties": false
     })
@@ -182,14 +262,25 @@ fn edit_schema() -> Value {
         "properties":{
             "object_id": id(OBJECT_ID),
             "revision":id(EDIT_REVISION),
-            "action":{"type":"string","enum":["name","description","link","unlink","delete","return"]},
-            "value":{"type":"string","maxLength":127,"description":"Required only for name or description."},
+            "action":{"type":"string","enum":["name","description","click_action","link","unlink","duplicate","delete","return","sale","include_in_search","group","deed_to_group","group_share","everyone_move","everyone_copy","media"]},
+            "value":{"oneOf":[{"type":"string","maxLength":127},{"type":"boolean"},{"type":"object","additionalProperties":false,"required":["type","price"],"properties":{"type":{"enum":["none","original","copy","contents"]},"price":{"type":"integer","minimum":0,"maximum":2147483647}}},{"type":"object","additionalProperties":false,"required":["media_revision","face"],"properties":{"media_revision":{"type":"string"},"face":{"type":"integer","minimum":0,"maximum":63},"changes":{"type":"object"},"remove":{"const":true}}}],"description":"Text or click action; exact group UUID for group/deed_to_group; boolean for search/sharing; sale type and nonnegative price for sale."},
+            "offset":vector(3,-64.0,64.0,"For duplicate only, native region-space displacement in metres."),
             "children":children("For link, list the other independent roots. For unlink, list current children of the given root to detach."),
             "all":all_children()
         },
         "not":{"required":["children","all"]},
         "required":["object_id","revision","action"],"additionalProperties":false
     })
+}
+
+fn arrangement_targets(min: usize) -> Value {
+    json!({"type":"array","minItems":min,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{"object_id":id(OBJECT_ID),"revision":id(REVISION)}}})
+}
+fn align_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["targets","axis","direction","force"],"properties":{"targets":arrangement_targets(2),"axis":{"enum":["x","y","z"]},"direction":{"enum":["min","max"]},"force":{"type":"boolean","description":"True aligns bounding edges directly; false packs without overlapping earlier boxes, as the native Align tool."}}})
+}
+fn snap_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["targets","grid_resolution"],"properties":{"targets":arrangement_targets(1),"grid_resolution":{"type":"number","minimum":0.001,"maximum":64}}})
 }
 
 fn transform_schema() -> Value {
@@ -200,15 +291,67 @@ fn transform_schema() -> Value {
             "revision": id(REVISION),
             "position": vector(3,-1.0e9,1.0e9,"Region metres for a root, parent-local metres for a child. The final position must be in your region and within 64 m of your avatar."),
             "rotation": rotation(),
-            "scale": scale()
+            "scale": scale(),
+            "pivot_local": vector(3,-64.0,64.0,"Fixed point in object-local metres from the prim origin. Requires rotation and excludes position or scale.")
         },
         "required": ["object_id", "revision"],
         "additionalProperties": false
     })
 }
 
+fn shape_schema() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["object_id","revision","changes"],
+        "properties":{
+            "object_id":id(OBJECT_ID), "revision":id(EDIT_REVISION),
+            "changes":{"type":"object","minProperties":1,"additionalProperties":false,
+                "properties":{
+                    "base_type":{"enum":["box","cylinder","prism","sphere","torus","tube","ring","sculpt"],"description":"Change the native base type alone, then reinspect affected faces and numeric controls."},
+                    "sculpt_texture_item":id("Full-permission inventory sculpt texture item."),
+                    "sculpt_type":{"type":"integer","enum":[1,2,3,4]},
+                    "mirror":{"type":"boolean"},
+                    "invert":{"type":"boolean"},
+                    "cut":vector(2,0.0,1.0,"Native cut begin/end."),
+                    "slice":vector(2,0.0,1.0,"Native advanced cut begin/end."),
+                    "hollow":vector(1,0.0,95.0,"Hollow percent."),
+                    "hole":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"integer","enum":[0,16,32,48]}},
+                    "twist":vector(2,-360.0,360.0,"Begin/end in degrees; linear shapes use ±180."),
+                    "top":vector(2,-1.0,1.0,"Native top size/hole size; valid range depends on the shape."),
+                    "shear":vector(2,-0.5,0.5,"Native top shear."),
+                    "taper":vector(2,-1.0,1.0,"Native taper."),
+                    "skew":vector(1,-0.95,0.95,"Native skew."),
+                    "radius":vector(1,-1.0,1.0,"Native radius offset."),
+                    "turns":vector(1,1.0,4.0,"Native revolutions.")
+                }
+            }
+        }
+    })
+}
+
 fn face() -> Value {
     json!({"type": "integer", "minimum": 0, "maximum": FACES_MAX - 1, "description": "The face number, from build_object_get."})
+}
+
+fn batch_preview_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["tool","arguments"],"properties":{"tool":{"enum":[TRANSFORM,SURFACE,PHYSICS]},"arguments":{"type":"object","description":"Ordinary Build arguments including object_id and current revision; no client_request_id or asset-changing edits."}}}}}})
+}
+fn batch_plan_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"}}})
+}
+fn batch_restore_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["plan_id"],"properties":{"plan_id":{"type":"string"},"indices":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":0}}}})
+}
+
+fn physics_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["object_id","revision"],"properties":{
+        "object_id":id(OBJECT_ID),"revision":id(REVISION),"physics_revision":id("Fresh physics.revision from a refreshed complete per-link inspection."),
+        "params":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+            "shape":{"enum":["prim","none","convex_hull"]},"density":{"type":"number","minimum":1,"maximum":22587},
+            "friction":{"type":"number","minimum":0,"maximum":255},"restitution":{"type":"number","minimum":0,"maximum":1},"gravity_multiplier":{"type":"number","minimum":-1,"maximum":28}}},
+        "flags":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{"physical":{"type":"boolean"},"phantom":{"type":"boolean"},"temporary":{"type":"boolean"}}},
+        "material_code":{"type":"integer","minimum":0,"maximum":6}
+    },"oneOf":[{"required":["params","physics_revision"]},{"required":["flags"]},{"required":["material_code"]}]})
 }
 
 fn surface_schema() -> Value {
@@ -218,30 +361,71 @@ fn surface_schema() -> Value {
             "object_id": id(OBJECT_ID),
             "revision": id(REVISION),
             "face": face(),
+            "faces": {"type":"array","items":face(),"minItems":1,"maxItems":FACES_MAX,"uniqueItems":true},
+            "all_faces": {"const":true},
             "color": vector(4, 0.0, 1.0, "Colour and opacity [r, g, b, a], each 0 to 1."),
             "glow": {"type": "number", "minimum": 0, "maximum": 1},
             "fullbright": {"type": "boolean"},
+            "bump": {"type":"integer","minimum":0,"maximum":31},
+            "shininess": {"type":"integer","minimum":0,"maximum":3},
+            "planar": {"type":"boolean"},
             "uv_scale": vector(2, -100.0, 100.0, "Texture repeats [s, t]."),
             "uv_offset": vector(2, -1.0, 1.0, "Texture offset [s, t]."),
             "uv_rotation": {"type": "number", "minimum": -6.283186, "maximum": 6.283186, "description": "Texture rotation in radians."},
             "texture_item": id("A texture of your inventory with copy, modify and transfer permission (not a link, not in the Library or Trash).")
         },
-        "required": ["object_id", "revision", "face"],
+        "required": ["object_id", "revision"],
+        "oneOf":[{"required":["face"]},{"required":["faces"]},{"required":["all_faces"]}],
         "additionalProperties": false
     })
 }
 
 fn material_schema() -> Value {
+    let optional = |schema: Value| json!({"anyOf":[schema,{"type":"null"}]});
+    let texture = json!({"anyOf":[id("Texture inventory item with full permissions."),{"type":"null"},{"const":"remove"}]});
+    let transform = optional(json!({"type":"object","additionalProperties":false,"properties":{
+        "scale":vector(2,-100.0,100.0,"Texture repeats."),"offset":vector(2,-1.0,1.0,"Texture offset."),
+        "rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186}
+    }}));
+    let slots = |schema: Value| {
+        json!({"type":"object","additionalProperties":false,"properties":{
+            "base_color":schema,"normal":schema,"metallic_roughness":schema,"emissive":schema
+        }})
+    };
+    let scalar = optional(json!({"type":"number","minimum":0,"maximum":1}));
     json!({
-        "type": "object",
-        "properties": {
-            "object_id": id(OBJECT_ID),
-            "revision": id(REVISION),
-            "face": face(),
-            "material_item": id("A PBR material of your inventory with copy, modify and transfer permission (not a link, not in the Library or Trash).")
+        "type":"object",
+        "properties":{
+            "object_id":id(OBJECT_ID),"revision":id(REVISION),"face":face(),
+            "faces":{"type":"array","items":face(),"minItems":1,"maxItems":FACES_MAX,"uniqueItems":true},
+            "all_faces":{"const":true},
+            "material_item":id("A PBR material inventory item with full permissions; replaces the asset and clears overrides."),
+            "reset_overrides":{"const":true},
+            "reset_legacy":{"const":true},
+            "legacy":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+                "normal_item":{"anyOf":[id("Full-permission texture inventory item."),{"type":"null"}]},
+                "specular_item":{"anyOf":[id("Full-permission texture inventory item."),{"type":"null"}]},
+                "normal_scale":vector(2,-100.0,100.0,"Normal map repeats."),"normal_offset":vector(2,-1.0,1.0,"Normal map offset."),
+                "normal_rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186},
+                "specular_scale":vector(2,-100.0,100.0,"Specular map repeats."),"specular_offset":vector(2,-1.0,1.0,"Specular map offset."),
+                "specular_rotation":{"type":"number","minimum":-6.283186,"maximum":6.283186},
+                "specular_color":vector(4,0.0,1.0,"Normalized sRGB RGBA specular color."),
+                "glossiness":{"type":"integer","minimum":0,"maximum":255},"environment":{"type":"integer","minimum":0,"maximum":255},
+                "alpha_mode":{"enum":["opaque","blend","mask","emissive"]},"alpha_cutoff":{"type":"integer","minimum":0,"maximum":255}
+            }},
+            "overrides":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+                "base_color":optional(vector(4,0.0,1.0,"Linear RGBA factor.")),
+                "emissive":optional(vector(3,0.0,1.0,"Linear emissive factor.")),
+                "metallic":scalar,"roughness":scalar,"alpha_cutoff":scalar,
+                "alpha_mode":optional(json!({"enum":["opaque","blend","mask"]})),
+                "double_sided":optional(json!({"type":"boolean"})),
+                "textures":slots(texture),"transforms":slots(transform)
+            }}
         },
-        "required": ["object_id", "revision", "face", "material_item"],
-        "additionalProperties": false
+        "required":["object_id","revision"],
+        "allOf":[{"oneOf":[{"required":["face"]},{"required":["faces"]},{"required":["all_faces"]}]},
+            {"oneOf":[{"required":["material_item"]},{"required":["overrides"]},{"required":["reset_overrides"]},{"required":["legacy"]},{"required":["reset_legacy"]}]}],
+        "additionalProperties":false
     })
 }
 
@@ -309,51 +493,157 @@ fn object_next_owner_schema() -> Value {
 
 /// The building tools.
 pub const BUILDING_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_PREVIEW,
+            "Preview up to sixteen reversible native Build steps with exact object revisions, selected before-values and topology. No grid changes.",
+            batch_preview_schema,
+            GET_WAIT,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        also: Some(Class::Read),
+        ..change(
+            BATCH_START,
+            "Start a confirmed Build batch plan exactly once. Each step is rechecked and submitted through ordinary Build permissions and its own receipt. Poll build_batch_status for progress.",
+            Class::Build,
+            batch_plan_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_STATUS,
+            "Read batch per-step status, observed values and individual receipts.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_CANCEL,
+            "Stop unsent batch steps; any already sent operation may settle. Existing results remain available.",
+            batch_plan_schema,
+            Duration::ZERO,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_BATCH,
+        ..read(
+            BATCH_RESTORE,
+            "Preview selective restoration of confirmed batch steps in reverse order, refusing changed fields or topology.",
+            batch_restore_schema,
+            GET_WAIT,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::PHYSICS,
+        ..change(
+            PHYSICS,
+            "Patch native per-link physics parameters with a complete refreshed physics_revision, change root flags, or select a native material preset. Provide one operation at a fresh object revision. Unrelated physics parameters and root flags are preserved; simulator readback verifies outcomes.",
+            Class::Build,
+            physics_schema,
+        )
+    },
+    read(
+        PROPERTY_CATALOGUE,
+        "Discover supported versioned object property field paths, types, units, sources and edit commands. Reads no object or asset.",
+        catalogue_schema,
+        Duration::ZERO,
+    ),
+    read(
+        OBJECT_INSPECT,
+        "Read a bounded batch of personally owned objects or objects with effective native Move or Modify with a field mask, optional per-prim face selection and previous inspection revision. Does not change selection or objects. Missing or refused values are represented explicitly.",
+        inspect_schema,
+        GET_WAIT,
+    ),
     read(
         OBJECT_GET,
-        "Read one prim you own and may modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
+        "Read one personally owned prim or a prim for which the simulator grants effective Move or Modify: root_id, prim_ids, position (region for a root, parent local for a child), rotation [x,y,z,w], scale, flags, linked prims and up to 64 faces (colour, glow, fullbright, texture repeats, offset and rotation, the texture's kind, whether a PBR material is set). Returns effective rights and action eligibility, plus a revision valid 120 seconds that every edit of this object needs. Never an asset id; selects nothing.",
         object_get_schema,
+        GET_WAIT,
+    ),
+    read(
+        LINKSET_INSPECT,
+        "Inspect the permitted loaded prims of a linkset from any member. Returns a root-first, UUID-ordered page with a topology revision. Supply that revision to subsequent pages; membership or parent changes return stale. Fields use the shared property catalogue. Server link numbers and unreceived children are not inferred.",
+        linkset_inspect_schema,
         GET_WAIT,
     ),
     change(
         EDIT,
-        "Edit owned, movable, modifiable rezzed prims. Read build_object_get with permissions=true for each named prim first. Set name or description with value. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
+        "Edit eligible rezzed prims using effective native permissions; delete and return require personal ownership. Read build_object_get with permissions=true for each named prim first. Set name or description with value. General root edits support sale, include_in_search, group, deed_to_group, group_share, everyone_move and everyone_copy, with native rights and fresh readback. For action link, provide children as in build_object_link. For unlink, name one child or supply the root with children or all=true as in build_object_unlink. Delete sends a root to Trash and return sends it to its owner. For delete and return, done only means the object left the local scene. Verify destination inventory separately. If unconfirmed, inspect again before any retry.",
         Class::Build,
         edit_schema,
     ),
     change(
         LINK,
-        "Join owned, movable, modifiable rezzed objects into one linkset. Give the destination root as object_id and one or more other independent roots as children. Existing linksets merge under the destination root, up to 256 prims in total. Use fresh build_object_get revisions with permissions=true for every named object and a new client_request_id. Read again to verify.",
+        "Join movable, modifiable rezzed objects with the same confirmed owner or deeded group into one linkset. Give the destination root as object_id and one or more other independent roots as children. Existing linksets merge under the destination root, up to 256 prims in total. Use fresh build_object_get revisions with permissions=true for every named object and a new client_request_id. Read again to verify.",
         Class::Build,
         link_schema,
     ),
     change(
         UNLINK,
-        "Detach owned, movable, modifiable rezzed prims. For one child give its object_id alone with revision and client_request_id. For a group give the root and children to detach. To dissolve the whole linkset give the root and all=true. Never combine all with children. Read build_object_get with permissions=true for each named prim first and verify membership after the change.",
+        "Detach rezzed prims with effective linked Move and Modify permissions. For one child give its object_id alone with revision and client_request_id. For a group give the root and children to detach. To dissolve the whole linkset give the root and all=true. Never combine all with children. Read build_object_get with permissions=true for each named prim first and verify membership after the change.",
         Class::Build,
         unlink_schema,
     ),
     change(
         TRANSFORM,
-        "Move, turn or resize one rezzed prim (child position and rotation are parent local) you own, may modify and may move, not physical, at its revision: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
+        "Move, turn or resize one rezzed prim (child position and rotation are parent local) with effective native Move rights, at its revision; physical roots may move or turn without resizing or changing physics: position (region metres, within 64 m of your avatar), rotation (normalised [x,y,z,w]), scale; give at least one. A linkset moves and turns as one; resizing a linkset is refused. Needs a client_request_id. done once an object update shows it; otherwise unconfirmed: read again, never send again blindly.",
         Class::Build,
         transform_schema,
     ),
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            ALIGN,
+            "Align explicit rezzed root/linkset selection using the native region-space bounds, at fresh permission revisions. Force aligns edges; nonforce packs the boxes without overlap. Wait for all root positions to be observed.",
+            Class::Build,
+            align_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            SNAP,
+            "Snap explicit rezzed roots to the native XY grid, preserving Z, rotation and scale. Supply current permission revisions and grid resolution in metres. Wait for all root positions to be observed.",
+            Class::Build,
+            snap_schema,
+        )
+    },
+    ToolSpec {
+        group: crate::binding::BUILD_FEATURES,
+        ..change(
+            FEATURE,
+            "Patch one native volume feature (light, flexible settings on an enabled flexible prim, projector, existing reflection probe or animated mesh root). Requires fresh effective Modify rights, an object revision from permissions=true and simulator readback. Projector texture selection uses a full-permission inventory item.",
+            Class::Build,
+            || json!({"type":"object","additionalProperties":false,"required":["object_id","revision","kind","changes"],"properties":{"object_id":{"type":"string","format":"uuid"},"revision":{"type":"string"},"kind":{"enum":["light","flexible","projector","reflection_probe","animated_mesh"]},"changes":{"type":"object"}}}),
+        )
+    },
+    change(
+        SHAPE,
+        "Edit native numeric shape controls on one standard non-flexible parametric prim with effective Modify permission. Read build_object_get with permissions=true first; geometry_controls shows the current native UI values. Face topology may change; reinspect after confirmation. Needs a client_request_id.",
+        Class::Build,
+        shape_schema,
+    ),
     change(
         SURFACE,
-        "Change one face of a rezzed prim you own and may modify, at its revision: color RGBA, glow, fullbright, uv_scale, uv_offset, uv_rotation, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
+        "Change selected non-PBR faces of a rezzed prim with effective Modify, at its revision: choose face, faces, or all_faces and patch color RGBA, glow, fullbright, bump, shininess, planar, UV values, and optionally texture_item (a texture of your inventory with full permissions). A face with a PBR material is refused (use build_object_material or the viewer's Build window). Needs a client_request_id.",
         Class::Build,
         surface_schema,
     ),
     change(
         MATERIAL,
-        "Put a PBR material of your inventory with full permissions on one face of a rezzed prim you own and may modify, at its revision; that face's PBR overrides are cleared. Needs a client_request_id. Look at the object again before any other change.",
+        "Apply a full-permission inventory PBR material, patch existing face overrides, or reset overrides. Select face, faces or all_faces at a current revision; null override values inherit, texture slots accept an inventory item, null or remove. Needs a client_request_id. Look at the object again before any other change. Use legacy for guarded Blinn-Phong normal/specular maps and scalars, or reset_legacy to restore inherited material.",
         Class::Build,
         material_schema,
     ),
     change(
         REZ_PRIMITIVE,
-        "Rez a cube, sphere, cylinder or cone at an explicit region position, rotation and scale, within 64 m of your avatar on the parcel you stand on, where you may build. Needs a client_request_id. The new object's id is never guessed: the answer is unconfirmed with candidates; look, then record your choice with object_rez_identify. Never rez again after an unclear answer.",
+        "Rez a native parametric Create-tool shape at an explicit region position, rotation and scale (cube or box, prism, pyramid, tetrahedron, cylinder, half-cylinder, cone, half-cone, sphere, half-sphere, torus, tube or ring), within 64 m of your avatar on the parcel you stand on, where you may build. Needs a client_request_id. The new object's id is never guessed: the answer is unconfirmed with candidates; look, then record your choice with object_rez_identify. Never rez again after an unclear answer.",
         Class::Build,
         rez_primitive_schema,
     ),
@@ -397,7 +687,8 @@ mod tests {
             assert!(super::super::TOOLS.iter().all(|other| other.name != t.name), "{} unique", t.name);
             assert!(t.bound(), "{} bound to one login", t.name);
             match t.name {
-                OBJECT_GET | PERMISSIONS_GET => {
+                OBJECT_GET | PERMISSIONS_GET | PROPERTY_CATALOGUE | OBJECT_INSPECT | LINKSET_INSPECT | BATCH_PREVIEW | BATCH_STATUS
+                | BATCH_CANCEL | BATCH_RESTORE => {
                     assert_eq!(t.class, Some(Class::Read), "{}", t.name);
                     assert!(!t.changes() && !needs_client_request_id(t.name) && !is_change(t.name));
                 }
@@ -424,7 +715,7 @@ mod tests {
                 assert!(t.wait >= CHANGE_WAIT);
             }
         }
-        assert_eq!(BUILDING_TOOLS.len(), 12);
+        assert_eq!(BUILDING_TOOLS.len(), 25);
         assert_eq!(surface_schema()["properties"]["face"]["maximum"], FACES_MAX - 1);
         assert_eq!(rez_primitive_schema()["properties"]["shape"]["enum"], json!(SHAPES));
         assert_eq!(transform_schema()["properties"]["rotation"]["minItems"], 4);
@@ -478,6 +769,10 @@ mod tests {
             LINK,
             UNLINK,
             TRANSFORM,
+            SHAPE,
+            FEATURE,
+            ALIGN,
+            SNAP,
             SURFACE,
             MATERIAL,
             REZ_PRIMITIVE,

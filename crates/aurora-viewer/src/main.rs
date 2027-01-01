@@ -156,6 +156,7 @@ mod stream_title;
 mod sys_probe;
 mod system_info;
 mod system_notify;
+mod test_root;
 mod text_validation;
 mod theme;
 mod tolerant;
@@ -197,6 +198,10 @@ mod gpu_hints {
 
 fn main() -> anyhow::Result<()> {
     allocator::refused::this_is_the_main_thread();
+    anyhow::ensure!(
+        std::env::var_os(test_root::ENV).is_none() || (test_root::get().is_some() && std::env::var_os("AURORA_UPDATE_TEST_ROOT").is_none()),
+        "CYPHER_TEST_ROOT requires an existing absolute directory and offline demo mode or an explicit matching live account marker"
+    );
     #[cfg(all(target_os = "linux", feature = "cypher-host"))]
     if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--export-map-atlas")]) {
         return ui::worldmap::write_web_atlas(std::io::stdout().lock());
@@ -232,6 +237,7 @@ fn main() -> anyhow::Result<()> {
     // without a window: before the crash watcher, the logs and the link
     // hand-off
     if cli::get().uninstall {
+        anyhow::ensure!(test_root::get().is_none(), "uninstall is unavailable in an isolated test");
         std::process::exit(uninstall::command_line());
     }
     anyhow::ensure!(
@@ -259,7 +265,11 @@ fn main() -> anyhow::Result<()> {
     // Linux: the menu entry and the icon the window's app_id points to,
     // before the first window (the splash) maps; logged once the log is up
     #[cfg(target_os = "linux")]
-    let desktop_entry = desktop_entry::install();
+    let desktop_entry = if test_root::get().is_some() {
+        Ok(Vec::new())
+    } else {
+        desktop_entry::install()
+    };
     // on screen at once, while the renderer prepares (splash/)
     if !folderstorm_characters::profile::take_lease() {
         return Ok(());
@@ -424,7 +434,9 @@ fn run_viewer() -> anyhow::Result<()> {
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
     // the cache clear an update could not do while the cache was held
     // (aurora-updater user_data.rs), before anything opens it
-    aurora_updater::clear_deferred_cache();
+    if test_root::get().is_none() {
+        aurora_updater::clear_deferred_cache();
+    }
     // the cache folder of this run, before anything uses it
     cache_location::init();
     // private browser profiles a crash left behind (search web tab)

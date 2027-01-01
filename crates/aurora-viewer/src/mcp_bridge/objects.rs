@@ -34,6 +34,11 @@ use crate::build::contents_drop::{self, Target as DropTarget};
 use crate::ui::context::flags;
 use crate::world::World;
 use crate::world::inventory::actions;
+mod media;
+mod physics;
+pub(in crate::mcp_bridge) use media::next_media_tag;
+pub(super) use physics::physics_cap_field;
+
 use aurora_net::build::{BuildCmd, ObjectProps, TaskItem, derez};
 use folderstorm_mcp_bridge::protocol::CHANGE_WAIT;
 use folderstorm_mcp_bridge::protocol::objects::LIST_WAIT;
@@ -247,6 +252,8 @@ pub struct Objects {
     /// Only prims requested by a permission read or a write verification.
     permissions: HashMap<Uuid, Option<ObjectProps>>,
     permission_order: VecDeque<Uuid>,
+    physics: physics::Reads,
+    media: media::Reads,
 }
 
 /// One prim the tools may act on.
@@ -305,7 +312,7 @@ pub(super) fn shown(world: &World, text: &str) -> String {
 /// for the root. Reuse the MCP per-prim ownership and restriction checks.
 #[cfg(all(target_os = "linux", feature = "cypher-host"))]
 pub(crate) fn hosted_build_target(world: &World, object: Uuid, root_owner: Uuid) -> Result<Target, ToolError> {
-    match target(world, Some(root_owner), object, None)? {
+    match target(world, Some(root_owner), object, None, Access::Owner)? {
         Found::Ok(t) => Ok(t),
         Found::Owner(_) => Err(not_allowed("select an object with confirmed ownership")),
     }
@@ -313,7 +320,13 @@ pub(crate) fn hosted_build_target(world: &World, object: Uuid, root_owner: Uuid)
 
 /// The prim `object` if the tools may act on it (module comment): its
 /// owner from the properties the viewer holds, else the object update's.
-fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<bool>) -> Result<Found, ToolError> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Owner,
+    Build,
+}
+
+fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<bool>, access: Access) -> Result<Found, ToolError> {
     let idx = world.objects.index_of_uuid(&object).ok_or_else(|| {
         err(
             ErrorCode::NotFound,
@@ -344,9 +357,21 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
     {
         return Err(not_allowed("a worn object must be yours, unlocked and cannot be taken"));
     }
-    let need = flags::OBJECT_YOU_OWNER | flags::OBJECT_MODIFY;
-    if root.update_flags & need != need {
-        return Err(not_allowed("only objects you own and may modify: not this one"));
+    if o.is_client_preview() || root.is_client_preview() || o.key.local_id == 0 {
+        return Err(not_allowed("only a simulator-backed object is editable"));
+    }
+    let personal = root.update_flags & flags::OBJECT_YOU_OWNER != 0;
+    let effective = root.update_flags & (flags::OBJECT_MOVE | flags::OBJECT_MODIFY) != 0;
+    match access {
+        Access::Owner
+            if !personal || root.update_flags & flags::OBJECT_GROUP_OWNED != 0 || root.update_flags & flags::OBJECT_MODIFY == 0 =>
+        {
+            return Err(not_allowed("only objects you own and may modify: not this one"));
+        }
+        Access::Build if !personal && !effective => {
+            return Err(not_allowed("the simulator grants neither effective Move nor Modify on this object"));
+        }
+        _ => {}
     }
     // RLVa, as the viewer edits (RlvActions::canEdit), and stricter
     if !world.rlva_can_edit(idx) {
@@ -396,6 +421,12 @@ fn target(world: &World, scene_owner: Option<Uuid>, object: Uuid, take: Option<b
         if world.rlva.enabled() && world.rlva.has("rez") {
             return Err(not_allowed("an RLV restriction forbids taking objects (@rez)"));
         }
+    }
+    // The simulator's per-agent flags (also used by native Build) convey
+    // effective delegated and group editing rights. They never grant
+    // ownership, inventory rights, or protected asset access.
+    if access == Access::Build && !personal {
+        return Ok(Found::Ok(target));
     }
     let owner = scene_owner.or_else(|| [o.owner_id, root.owner_id].into_iter().find(|id| !id.is_nil()));
     match owner {
@@ -651,13 +682,17 @@ impl Objects {
 
     /// The prim `object` for a tool, its owner from what is known.
     fn locate(&self, scene: &Scene, world: &World, object: Uuid, take: Option<bool>) -> Result<Found, ToolError> {
+        self.locate_for(scene, world, object, take, Access::Owner)
+    }
+
+    fn locate_for(&self, scene: &Scene, world: &World, object: Uuid, take: Option<bool>, access: Access) -> Result<Found, ToolError> {
         let root = world
             .objects
             .index_of_uuid(&object)
             .and_then(|idx| contents_drop::linkset(world, idx))
             .and_then(|(r, _)| world.objects.get(r))
             .map(|r| r.full_id);
-        target(world, self.owner(scene, object, root), object, take)
+        target(world, self.owner(scene, object, root), object, take, access)
     }
 
     /// The prim for a change: its owner must be known by now.
@@ -828,10 +863,52 @@ impl Objects {
         Ok(snapshot)
     }
 
+    /// Record only aggregate metadata from an existing owner-authorized contents
+    /// listing. No additional request, item text, permissions mask or asset ID.
+    pub(super) fn recording_contents_metadata(
+        &self,
+        scene: &Scene,
+        world: &World,
+        object: Uuid,
+        now: Instant,
+    ) -> Result<(usize, usize, f64, Option<i16>), folderstorm_mcp_bridge::object_properties::Availability> {
+        use folderstorm_mcp_bridge::object_properties::Availability;
+        let target = self.owned(scene, world, object, None).map_err(|error| match error.code {
+            ErrorCode::NotAllowed | ErrorCode::PermissionDenied => Availability::PermissionDenied,
+            _ => Availability::Unknown,
+        })?;
+        let snapshot = self
+            .snapshots
+            .iter()
+            .rev()
+            .find(|snapshot| snapshot.object == object && snapshot.root == target.root)
+            .ok_or(Availability::Unknown)?;
+        let snapshot = self
+            .check_snapshot(&snapshot.id, object, now, true)
+            .map_err(|_| Availability::Stale)?;
+        let age = now
+            .checked_duration_since(snapshot.taken)
+            .ok_or(Availability::Unknown)?
+            .as_secs_f64();
+        let mut count = 0;
+        let mut scripts = 0;
+        for item in &snapshot.items {
+            if !item.is_folder {
+                count += 1;
+                scripts += usize::from(item.asset_type == 10);
+            }
+        }
+        Ok((count, scripts, age, snapshot.serial))
+    }
+
     /// Every object answer of the server passes here first.
     pub fn observe(&mut self, event: &aurora_net::NetEvent, now: Instant) {
         use aurora_net::NetEvent;
         match event {
+            NetEvent::CapReply { tag, result } => {
+                self.physics.observe(*tag, result, now);
+                self.media.observe(*tag, result, now);
+            }
             NetEvent::ObjectProperties(list) => {
                 if self.owners.len() > 256 {
                     self.owners.clear();
@@ -1663,11 +1740,59 @@ impl Objects {
         self.owned(scene, world, object, None)
     }
 
-    /// Folderstorm: the prim `object` for the building group's read
-    /// (mcp-building.md): the same rules as every object tool; None while
-    /// its owner is unknown, the root's properties then asked for once.
+    /// Build reads and effective edits share the native per-agent permissions.
+    /// A personally owned claim is still confirmed from simulator properties.
+    pub(super) fn build_prim(&self, scene: &Scene, world: &World, object: Uuid) -> Result<Target, ToolError> {
+        match self.locate_for(scene, world, object, None, Access::Build)? {
+            Found::Ok(t) => Ok(t),
+            Found::Owner(_) => Err(err(ErrorCode::NotReady, "read the object to confirm its ownership first")),
+        }
+    }
+
+    /// Whether a Build target is personally owned, with confirmation from
+    /// the current scene or object properties. Effective rights are separate.
+    pub(super) fn personal_build_owner(&self, scene: &Scene, world: &World, t: &Target) -> bool {
+        world.objects.get(t.root_idx).is_some_and(|root| {
+            root.update_flags & flags::OBJECT_YOU_OWNER != 0
+                && root.update_flags & flags::OBJECT_GROUP_OWNED == 0
+                && self
+                    .owner(scene, t.object, Some(t.root))
+                    .or_else(|| (!root.owner_id.is_nil()).then_some(root.owner_id))
+                    == Some(world.agent_id)
+        })
+    }
+
+    /// Confirm a selected script diagnostic source via the shared native
+    /// ownership path. Simulator updates may omit owner UUIDs; a received
+    /// ObjectProperties owner supplies that identity while current root flags,
+    /// region and RLVa checks continue to gate every capture and retrieval.
+    pub(super) fn diagnostic_owner(&self, scene: &Scene, object: Uuid) -> Result<(), ToolError> {
+        let world = scene
+            .world
+            .ok_or_else(|| err(ErrorCode::NotReady, "script diagnostic world is not ready"))?;
+        if world.rlva.has("showloc") || world.agent_id.is_nil() {
+            return Err(not_allowed("current privacy restriction prevents script diagnostics"));
+        }
+        let target = self.prim(scene, world, object)?;
+        let conflicting_owner = [target.idx, target.root_idx].into_iter().any(|idx| {
+            world
+                .objects
+                .get(idx)
+                .is_some_and(|prim| !prim.owner_id.is_nil() && prim.owner_id != world.agent_id)
+        });
+        if conflicting_owner
+            || self.owner(scene, target.root, None).is_some_and(|owner| owner != world.agent_id)
+            || !self.personal_build_owner(scene, world, &target)
+        {
+            return Err(not_allowed("script diagnostic source must have current personal ownership"));
+        }
+        Ok(())
+    }
+
+    /// None while an object's claimed personal ownership is unknown; the
+    /// root's properties are then requested once.
     pub(super) fn prim_or_ask(&mut self, scene: &Scene, world: &World, object: Uuid) -> Result<Option<Target>, ToolError> {
-        match self.locate(scene, world, object, None)? {
+        match self.locate_for(scene, world, object, None, Access::Build)? {
             Found::Ok(t) => Ok(Some(t)),
             Found::Owner(t) => {
                 if self.owner_asks.len() > 256 {
@@ -1759,6 +1884,7 @@ impl Objects {
             call.answer(Err(refusal.clone()));
         }
         self.wants.clear();
+        self.physics = physics::Reads::default();
     }
 
     /// The changes sent still waiting answer that they may have landed.

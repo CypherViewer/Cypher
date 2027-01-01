@@ -497,6 +497,64 @@ pub struct PhysicsParams {
     pub gravity_multiplier: f32,
 }
 
+/// Fields actually supplied by GetObjectPhysicsData. Shape-only replies
+/// must not be turned into zero-valued material parameters.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PhysicsReport {
+    pub shape_type: Option<u8>,
+    pub density: Option<f32>,
+    pub friction: Option<f32>,
+    pub restitution: Option<f32>,
+    pub gravity_multiplier: Option<f32>,
+}
+
+impl PhysicsReport {
+    pub fn from_cap(value: &aurora_llsd::Llsd) -> Self {
+        use aurora_llsd::Llsd;
+        let number = |key: &str| match &value[key] {
+            Llsd::Integer(_) | Llsd::Real(_) => {
+                let n = value[key].as_f32();
+                n.is_finite().then_some(n)
+            }
+            _ => None,
+        };
+        Self {
+            shape_type: number("PhysicsShapeType").and_then(|n| match n {
+                0.0 => Some(0),
+                1.0 => Some(1),
+                2.0 => Some(2),
+                _ => None,
+            }),
+            density: number("Density"),
+            friction: number("Friction"),
+            restitution: number("Restitution"),
+            gravity_multiplier: number("GravityMultiplier"),
+        }
+    }
+
+    pub fn has_materials(self) -> bool {
+        self.density.is_some() && self.friction.is_some() && self.restitution.is_some() && self.gravity_multiplier.is_some()
+    }
+
+    pub fn merge_into(self, params: &mut PhysicsParams) {
+        if let Some(value) = self.shape_type {
+            params.shape_type = value;
+        }
+        if let Some(value) = self.density {
+            params.density = value;
+        }
+        if let Some(value) = self.friction {
+            params.friction = value;
+        }
+        if let Some(value) = self.restitution {
+            params.restitution = value;
+        }
+        if let Some(value) = self.gravity_multiplier {
+            params.gravity_multiplier = value;
+        }
+    }
+}
+
 impl Default for PhysicsParams {
     /// DEFAULT_DENSITY etc. (llprimitive.h).
     fn default() -> Self {

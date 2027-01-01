@@ -11,6 +11,8 @@
 //! with only the error codes its sidecar declares
 //! ([`ToolError::for_sidecar`]).
 
+mod automation;
+
 use crate::binding::{self, Binding};
 use crate::discovery::{self, Discovery};
 use crate::http::{self, HttpError};
@@ -98,6 +100,7 @@ pub struct Pending {
     pub early: bool,
     early_sent: bool,
     reply: SyncSender<Result<Value, ToolError>>,
+    automation: Option<automation::Guard>,
 }
 
 impl Pending {
@@ -118,9 +121,15 @@ impl Pending {
                 early: false,
                 early_sent: false,
                 reply,
+                automation: None,
             },
             answer,
         )
+    }
+
+    /// Whether the user's viewport cancellation invalidated this queued call.
+    pub fn automation_cancelled(&self) -> bool {
+        self.automation.as_ref().is_some_and(automation::Guard::cancelled)
     }
 
     /// Answer the call; an answer after the timeout is dropped. A call
@@ -203,6 +212,7 @@ struct Shared {
     stopping: AtomicBool,
     connections: AtomicUsize,
     activity: Mutex<VecDeque<Activity>>,
+    automation: automation::Tracker,
     queue: SyncSender<Pending>,
     /// The login the frame thread is on, and its `viewer_session`.
     binding: Mutex<Binding>,
@@ -236,6 +246,7 @@ impl Bridge {
             stopping: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
             activity: Mutex::new(VecDeque::new()),
+            automation: automation::Tracker::default(),
             queue,
             binding: Mutex::new(Binding::default()),
             identity: Mutex::new(Identity::default()),
@@ -329,6 +340,16 @@ impl Bridge {
     /// Stop listening and delete the discovery file (also on drop).
     pub fn stop(mut self) {
         self.shutdown();
+    }
+
+    /// True throughout an accepted MCP call and across brief gaps between calls.
+    pub fn automation_active(&self) -> bool {
+        self.shared.automation.visible(std::time::Instant::now())
+    }
+
+    /// Cancel the current automation generation without stopping the listener.
+    pub fn cancel_automation(&self) -> bool {
+        self.shared.automation.cancel()
     }
 
     fn shutdown(&mut self) {
@@ -592,6 +613,18 @@ fn call_tool(shared: &Shared, call: &CallRequest, client: Option<String>) -> Res
         session: call.session.clone(),
         operation_id: operation_id.clone(),
         early,
+        automation: (spec.class.is_some()
+            && !matches!(
+                call.tool.as_str(),
+                "viewer_status"
+                    | "navigation_status"
+                    | "script_test_status"
+                    | "script_debug_poll"
+                    | "recording_status"
+                    | "recording_list"
+                    | "recording_capabilities"
+            ))
+        .then(|| shared.automation.begin()),
         ..pending
     };
     match shared.queue.try_send(pending) {

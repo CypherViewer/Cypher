@@ -57,6 +57,8 @@ gilrs-core = "0.6.8"
 # bundled HIDAPI under BSD-3-Clause.
 hidapi = "2.6.7"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga", "gif", "webp"] }
+# Private bounded temporary directory for camera video encoding.
+tempfile = "3.27.0"
 log = "0.4.34"
 # photos written row by row with their progress (the PNG encoder of image,
 # already in the tree)
@@ -139,7 +141,7 @@ version = "4"
 # Already used by egui-winit (MIT/Apache-2.0); add a file offer alongside
 # the bitmap so Explorer can paste a copied conversation image as a PNG.
 arboard = { version = "3.6.1", default-features = false, features = ["image-data"] }
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_WindowsProgramming", "Win32_System_Performance", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_RemoteDesktop", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Environment", "Win32_NetworkManagement_NetBios", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust"] }
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_StationsAndDesktops", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_WindowsProgramming", "Win32_System_Performance", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_RemoteDesktop", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Environment", "Win32_NetworkManagement_NetBios", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust"] }
 # Windows notifications (system_notify.rs): the WinRT toast API, which
 # windows-sys does not cover; already in the tree through wgpu and cpal
 # and the login device ids (machine_id.rs): WMI through COM
@@ -208,7 +210,6 @@ winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 folderstorm-mcp = { path = "../folderstorm-mcp" }
-tempfile = "3.27.0"
 toml_edit = { version = "0.25.16", default-features = false, features = ["parse"] }
 # Comparison against packed MikkTSpace frames in scene/tangents/reference.rs.
 bevy_mikktspace = "1.0.0"

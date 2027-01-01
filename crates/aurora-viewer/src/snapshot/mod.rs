@@ -436,6 +436,9 @@ fn clamp_side(v: u32) -> u32 {
 /// pictures folder (Firestorm asks the first time; a ready folder lets the
 /// first photo be one click).
 pub fn default_folder() -> PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("snapshots");
+    }
     directories::UserDirs::new()
         .and_then(|d| d.picture_dir().map(Path::to_path_buf))
         .unwrap_or_else(|| crate::settings::config_dir().join("photos"))

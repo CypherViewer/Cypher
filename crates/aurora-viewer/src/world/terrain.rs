@@ -182,6 +182,32 @@ impl Heightmap {
         a + (b - a) * fy
     }
 
+    /// Bilinear terrain observation from four actually received vertices.
+    /// Unlike display sampling, never clamp a missing border or patch.
+    pub fn received_surface(&self, x: f32, y: f32) -> Option<(f32, Vec3)> {
+        if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 || x >= self.size_x as f32 - 1.0 || y >= self.size_y as f32 - 1.0 {
+            return None;
+        }
+        let xi = x.floor() as u32;
+        let yi = y.floor() as u32;
+        let fx = x - xi as f32;
+        let fy = y - yi as f32;
+        let h00 = self.received_height(xi, yi)?;
+        let h10 = self.received_height(xi + 1, yi)?;
+        let h01 = self.received_height(xi, yi + 1)?;
+        let h11 = self.received_height(xi + 1, yi + 1)?;
+        if ![h00, h10, h01, h11].iter().all(|height| height.is_finite()) {
+            return None;
+        }
+        let a = h00 + (h10 - h00) * fx;
+        let b = h01 + (h11 - h01) * fx;
+        let z = a + (b - a) * fy;
+        let dx = (h10 - h00) * (1.0 - fy) + (h11 - h01) * fy;
+        let dy = (h01 - h00) * (1.0 - fx) + (h11 - h10) * fx;
+        let normal = Vec3::new(-dx, -dy, 1.0).try_normalize()?;
+        z.is_finite().then_some((z, normal))
+    }
+
     pub fn chunk_count(&self) -> u32 {
         (self.size_x / CHUNK_CELLS) * (self.size_y / CHUNK_CELLS)
     }

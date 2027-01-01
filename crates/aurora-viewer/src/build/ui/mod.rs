@@ -1002,8 +1002,7 @@ impl BuildTool {
             };
             let Some(o) = world.objects.get_mut(r) else { continue };
             // global X / Y: the region offset is a multiple of the unit in practice
-            let g = o.position + off;
-            let snapped = Vec3::new((g.x / unit).round() * unit, (g.y / unit).round() * unit, g.z) - off;
+            let snapped = snap_xy_position(o.position, off, unit);
             o.position = snapped;
             o.render.needs_records = true;
             by_region.entry(o.key.region).or_default().push(aurora_net::build::TransformUpdate {
@@ -1150,4 +1149,10 @@ impl BuildTool {
         let count = ids.len();
         (ids.join(&s.copy_key_separator), count)
     }
+}
+
+/// Native grid snap calculation shared by the editor and guarded MCP edits.
+pub(crate) fn snap_xy_position(position: Vec3, region_offset: Vec3, unit: f32) -> Vec3 {
+    let global = position + region_offset;
+    Vec3::new((global.x / unit).round() * unit, (global.y / unit).round() * unit, global.z) - region_offset
 }

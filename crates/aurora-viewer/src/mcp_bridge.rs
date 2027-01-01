@@ -52,6 +52,7 @@ mod gap_tests; // Folderstorm: phase 3, part 2 (inventory gaps)
 #[cfg(test)]
 mod gesture_tests;
 pub mod gestures; // Folderstorm: gestures and own posing (mcp-gestures.md)
+pub mod held_input;
 pub mod inventory_edits;
 pub mod inventory_reads;
 mod item_flags; // the flags of inventory_item (coalesced, rez overrides)
@@ -67,6 +68,8 @@ mod objects_tests;
 pub mod picture;
 pub mod plans; // Folderstorm: batch plans (mcp-receipts.md, section 6)
 pub mod posing; // Folderstorm: own posing (mcp-gestures.md)
+mod recording;
+mod scenario;
 pub mod script_feed; // Folderstorm: script output feed (mcp-task-scripts.md)
 pub mod script_testing; // Folderstorm: script testing (mcp-script-testing.md)
 #[cfg(test)]
@@ -161,6 +164,138 @@ struct Runtime {
 }
 
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
+
+// World events and the native local-assistant frame run on the same thread.
+// Only the selected UUIDs and bounded drop counts are kept here; never raw
+// packets, asset data or an unfiltered world-object history.
+thread_local! {
+    static RECEIVED_TARGETS: std::cell::RefCell<std::collections::BTreeSet<Uuid>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    static RECEIVED_LOCK_DROPS: std::cell::RefCell<std::collections::BTreeMap<Uuid, u64>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ReceivedMotion {
+    position: glam::Vec3,
+    rotation: glam::Quat,
+    velocity: glam::Vec3,
+    acceleration: glam::Vec3,
+    angular_velocity: glam::Vec3,
+}
+impl ReceivedMotion {
+    pub(crate) fn full(update: &aurora_net::objects::ObjectUpdate) -> Self {
+        Self {
+            position: update.position,
+            rotation: update.rotation,
+            velocity: update.velocity,
+            acceleration: update.acceleration,
+            angular_velocity: update.angular_velocity,
+        }
+    }
+    pub(crate) fn terse(update: &aurora_net::objects::TerseUpdate) -> Self {
+        Self {
+            position: update.position,
+            rotation: update.rotation,
+            velocity: update.velocity,
+            acceleration: update.acceleration,
+            angular_velocity: update.angular_velocity,
+        }
+    }
+    pub(crate) fn apply_to_snapshot(
+        self,
+        snapshot: &mut folderstorm_mcp_bridge::object_properties::Snapshot,
+        predicted: glam::Vec3,
+        parent_pose: Option<(glam::Vec3, glam::Quat)>,
+    ) {
+        use folderstorm_mcp_bridge::object_properties::{Availability, Observation, field_spec};
+        let vector = |value: glam::Vec3| value.is_finite().then(|| serde_json::json!(value.to_array()));
+        let number = |value: f32| value.is_finite().then(|| serde_json::json!(value));
+        for (path, raw) in [
+            ("motion.reported_position", vector(self.position)),
+            (
+                "motion.reported_rotation",
+                self.rotation.is_finite().then(|| serde_json::json!(self.rotation.to_array())),
+            ),
+            ("motion.velocity", vector(self.velocity)),
+            ("motion.acceleration", vector(self.acceleration)),
+            ("motion.angular_velocity", vector(self.angular_velocity)),
+            ("motion.speed", number(self.velocity.length())),
+            ("motion.angular_speed", number(self.angular_velocity.length())),
+            ("motion.prediction_offset", vector(predicted - self.position)),
+        ] {
+            if let Some(field) = snapshot.fields.get_mut(path)
+                && field.availability == Availability::Available
+            {
+                if let Some(raw) = raw {
+                    field.value = Some(raw);
+                    if matches!(path, "motion.reported_position" | "motion.reported_rotation") {
+                        field.source = Some(folderstorm_mcp_bridge::object_properties::Source::Received);
+                    }
+                } else if let Some(spec) = field_spec(path) {
+                    *field = Observation::unavailable(Availability::Unknown).with_spec(spec);
+                }
+            }
+        }
+        use folderstorm_mcp_bridge::object_properties::{Frame, Freshness, Source};
+        let composed = parent_pose.and_then(|(position, rotation)| {
+            let position = position + rotation * self.position;
+            let rotation = rotation * self.rotation;
+            (position.is_finite() && rotation.is_normalized()).then_some((position, rotation))
+        });
+        for (path, value) in [
+            (
+                "motion.composed_received_position",
+                composed.map(|(position, _)| serde_json::json!(position.to_array())),
+            ),
+            (
+                "motion.composed_received_rotation",
+                composed.map(|(_, rotation)| serde_json::json!(rotation.to_array())),
+            ),
+        ] {
+            if let Some(field) = snapshot.fields.get_mut(path)
+                && field.availability != Availability::PermissionDenied
+                && let Some(spec) = field_spec(path)
+            {
+                *field = value
+                    .map_or_else(
+                        || Observation::unavailable(Availability::Unknown),
+                        |value| Observation::available(value, Source::Calculated, Freshness::Cached, Some(Frame::Region)),
+                    )
+                    .with_spec(spec);
+            }
+        }
+    }
+}
+
+pub(crate) fn received_target(object: Uuid) -> bool {
+    RECEIVED_TARGETS.with(|targets| targets.borrow().contains(&object))
+}
+
+fn set_received_targets(targets: Vec<Uuid>) {
+    RECEIVED_TARGETS.with(|selected| selected.replace(targets.into_iter().collect()));
+    if RECEIVED_TARGETS.with(|selected| selected.borrow().is_empty()) {
+        RECEIVED_LOCK_DROPS.with(|drops| drops.borrow_mut().clear());
+    }
+}
+
+/// Called at the accepted native update site. Never wait on another
+/// assistant operation while applying simulator reports.
+pub(crate) fn received_object(world: &crate::world::World, object: Uuid, report: ReceivedMotion) {
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        RECEIVED_LOCK_DROPS.with(|drops| {
+            let mut drops = drops.borrow_mut();
+            let count = drops.entry(object).or_default();
+            *count = count.saturating_add(1);
+        });
+        return;
+    };
+    let Some(rt) = guard.as_mut() else { return };
+    if rt.logins.observe(world.login.as_ref()) != rt.desk.login() {
+        return;
+    }
+    rt.desk.record_received(world, object, report);
+}
 
 impl Runtime {
     /// The login in force now, told to the bridge: its generation and
@@ -262,6 +397,9 @@ pub fn set_session(settings: Option<LocalAssistant>) {
 /// folderstorm/plans/mcp-routing.md, section 1). The pid in the file's name
 /// keeps them apart.
 pub fn discovery_dir() -> std::path::PathBuf {
+    if let Some(root) = crate::test_root::get() {
+        return root.join("discovery");
+    }
     folderstorm_mcp_bridge::discovery::default_dir().unwrap_or_else(crate::settings::config_dir)
 }
 
@@ -326,7 +464,9 @@ fn demo_world() -> bool {
 
 /// What the frame thread reads for the calls, gathered by the app.
 pub struct View<'a> {
+    pub legacy_textures: &'a crate::scene::textures::TextureStreamer,
     pub world: &'a World,
+    pub recording_scene: Option<&'a crate::scene::Scene>,
     pub demo: bool,
     /// The folders locked in the inventory window.
     pub protected: &'a HashSet<Uuid>,
@@ -366,6 +506,7 @@ impl View<'_> {
             tools::Session::LoggedOut
         };
         tools::Ctx {
+            legacy_textures: Some(self.legacy_textures),
             inv: &world.inventory,
             session,
             worn: worn_items(world),
@@ -481,6 +622,10 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
                 }
             }
             rt.desk.close();
+            RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            set_received_targets(Vec::new());
+            RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
             rt.studio.close();
             return Vec::new();
         }
@@ -519,6 +664,11 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         let session = running.bridge.viewer_session();
         rt.desk.set_login(generation, session.clone());
         rt.desk.set_permissions(wanted.permissions);
+        RECEIVED_LOCK_DROPS.with(|drops| {
+            for (object, count) in std::mem::take(&mut *drops.borrow_mut()) {
+                rt.desk.record_received_lock_drops(object, count);
+            }
+        });
         rt.desk.uploads().budget = rt.budget.clone();
         rt.desk.uploads().set_account(view.uploads.clone()); // Folderstorm: mcp-uploads.md
         let now = Instant::now();
@@ -536,6 +686,10 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         let mut lifecycle = Vec::new();
         for _ in 0..PER_FRAME {
             let Ok(call) = running.calls.try_recv() else { break };
+            if call.automation_cancelled() {
+                call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+                continue;
+            }
             if matches!(
                 call.tool.as_str(),
                 "viewer_shutdown"
@@ -932,12 +1086,22 @@ pub fn frame(saved: &LocalAssistant, view: &View, restricted_host: bool) -> Vec<
         if rt.desk.uploads().busy() {
             rt.desk.tick_uploads(cx.get_or_insert_with(context), now);
         }
-        rt.desk.tick_reads(view.world, now);
+        rt.desk.tick_reads_with_scene(view.world, view.recording_scene, now);
+        RECORD_CONTROL_INTEREST.store(rt.desk.recording_controls_enabled(), std::sync::atomic::Ordering::Relaxed);
+        RECORD_CAMERA_INTEREST.store(rt.desk.recording_camera_enabled(), std::sync::atomic::Ordering::Relaxed);
+        if rt.desk.scenario_busy() {
+            rt.desk.tick_scenario(cx.get_or_insert_with(context), now);
+        }
+        if rt.desk.build_batch_busy() {
+            rt.desk.tick_build_batch(cx.get_or_insert_with(context), now);
+        }
         // Folderstorm: the gesture and pose tools' waits, playback and session
         if rt.desk.avatar_busy() {
             rt.desk.tick_avatar(cx.get_or_insert_with(context), now);
         }
         lifecycle.extend(rt.desk.tick(&view.bake(), now));
+        set_received_targets(rt.desk.recording_received_targets());
+        RECORD_RENDERED_INTEREST.store(rt.desk.recording_rendered_enabled(), std::sync::atomic::Ordering::Relaxed);
         lifecycle
     })
 }
@@ -955,6 +1119,13 @@ pub fn navigation_moving(call: Pending, mv: navigation::Move, pilot: navigation:
 }
 
 /// Folderstorm: the app submitted the assistant's teleport.
+pub fn navigation_seat_busy() -> bool {
+    with(|rt| rt.desk.seat_busy())
+}
+pub fn navigation_seating(call: Pending, action: navigation::SeatControl, region: u64) {
+    with(|rt| rt.desk.start_seat(call, action, region, Instant::now()));
+}
+
 pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
     with(|rt| rt.desk.start_teleport(call, teleport, Instant::now()));
 }
@@ -963,6 +1134,133 @@ pub fn navigation_teleporting(call: Pending, teleport: navigation::Teleport) {
 /// one is under way).
 pub fn teleport_wait() -> Option<std::time::Duration> {
     with(|rt| rt.desk.teleport_wait(Instant::now()))
+}
+
+/// Replace the current login's automation-owned movement lease.
+pub fn held_input_set(requests: Vec<held_input::Request>) {
+    with(|rt| rt.desk.held_input.replace_sequence(requests, Instant::now()));
+}
+
+/// Temporary automation policy, scoped to the current login and cleared on cancel/access loss.
+pub fn automation_mode() -> held_input::Mode {
+    with(|rt| rt.desk.automation_mode)
+}
+
+pub fn set_automation_mode(background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
+    with(|rt| rt.desk.set_automation_mode(background_inputs, foreground_rendering));
+}
+
+pub fn held_input_cancel(reason: &'static str) {
+    with(|rt| rt.desk.held_input_cancel(reason, Instant::now()));
+}
+
+/// Windows may emit a stale Focused(false) during a native pointer gesture.
+/// The current lease still requires the actual foreground window every frame.
+pub fn held_input_active() -> bool {
+    with(|rt| rt.desk.held_input.active(Instant::now()))
+}
+
+pub fn held_input_frame(allowed: bool) -> Vec<held_input::Key> {
+    with(|rt| rt.desk.held_input_frame(allowed, Instant::now()))
+}
+
+pub(crate) use recording::replay::Display as RecordingReplayDisplay;
+pub(crate) fn recording_replay_display() -> Option<RecordingReplayDisplay> {
+    with(|rt| rt.desk.replay_display())
+}
+pub(crate) use recording::rendered::PreparedFrame as PreparedRenderedFrame;
+static RECORD_RENDERED_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn rendered_frame_capture_enabled() -> bool {
+    RECORD_RENDERED_INTEREST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn prepare_rendered_frame(
+    world: &crate::world::World,
+    scene: &crate::scene::Scene,
+    renderer: &aurora_render::Renderer,
+    world_drawn: bool,
+) -> PreparedRenderedFrame {
+    with(|rt| {
+        if rt.logins.observe(world.login.as_ref()) == rt.desk.login() {
+            rt.desk.prepare_rendered_frame(world, scene, renderer, world_drawn)
+        } else {
+            Default::default()
+        }
+    })
+}
+
+pub(crate) fn rendered_frame_results(
+    world: &crate::world::World,
+    window: winit::window::WindowId,
+    prepared: PreparedRenderedFrame,
+    submissions: aurora_render::PrimaryFrameSubmissions,
+    results: aurora_render::PrimaryFrameBatch,
+) {
+    with(|rt| {
+        if rt.logins.observe(world.login.as_ref()) == rt.desk.login() {
+            rt.desk.rendered_frame_results(world, window, prepared, submissions, results);
+        }
+    });
+}
+
+pub(crate) use recording::camera_track::Capture as RecordingCameraCapture;
+static RECORD_CAMERA_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn recording_camera_due(world: &crate::world::World, available: bool) -> Option<RecordingCameraCapture> {
+    if !RECORD_CAMERA_INTEREST.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    with(|rt| rt.desk.recording_camera_due(world, Instant::now(), available))
+}
+
+pub(crate) fn recording_camera_tag(tag: u64) -> bool {
+    tag & (3 << 62) == recording::camera_track::TAG_BIT
+}
+
+pub(crate) fn recording_camera_object_ids(tag: u64) -> Vec<uuid::Uuid> {
+    with(|rt| rt.desk.recording_camera_object_ids(tag))
+}
+pub(crate) fn recording_camera_record_map(tag: u64, records: Vec<(u32, u8)>) {
+    with(|rt| rt.desk.recording_camera_record_map(tag, records));
+}
+
+pub(crate) fn recording_camera_drawn(tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
+    with(|rt| rt.desk.recording_camera_drawn(tag, pixels));
+}
+
+static RECORD_CONTROL_INTEREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn recording_controls_enabled() -> bool {
+    RECORD_CONTROL_INTEREST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn record_control_state(state: folderstorm_mcp_bridge::recording::ControlState) {
+    if recording_controls_enabled() {
+        with(|rt| rt.desk.record_control_state(state, Instant::now()));
+    }
+}
+
+/// The viewport highlights accepted calls, including their asynchronous
+/// continuation after an early MCP response. Idle health probes do not count.
+pub fn automation_active() -> bool {
+    with(|rt| rt.running.as_ref().is_some_and(|running| running.bridge.automation_active()) || rt.desk.automation_in_progress())
+}
+
+/// The viewport's Cancel control. Old queued requests are invalidated while
+/// the current listener remains connected; committed grid actions may settle.
+pub fn cancel_activity() {
+    with(|rt| {
+        let had_active = rt.running.as_ref().is_some_and(|running| running.bridge.cancel_automation());
+        if had_active || rt.desk.automation_in_progress() {
+            rt.desk.cancel_activity();
+            RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            set_received_targets(Vec::new());
+            RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+            rt.studio.cancel_activity();
+        }
+    });
 }
 
 /// Folderstorm: Preferences' Stop: the operation is cancelled if it was not
@@ -1018,6 +1316,14 @@ pub fn content_saving(item: Uuid) -> bool {
 
 /// Folderstorm: what the object tools need sent now: an object's
 /// properties or its contents (mcp-objects.md).
+pub fn physics_wants() -> Vec<aurora_net::build::BuildCmd> {
+    with(|rt| {
+        let mut commands = rt.desk.objects().physics_wants();
+        commands.extend(rt.desk.objects().media_wants());
+        commands
+    })
+}
+
 pub fn object_wants() -> Vec<objects::Want> {
     with(|rt| rt.desk.objects().wanted())
 }
@@ -1264,6 +1570,10 @@ pub fn observe(event: &aurora_net::NetEvent) {
             rt.desk.objects().observe(event, Instant::now());
         });
     }
+    if matches!(event, aurora_net::NetEvent::CapReply { .. }) {
+        with(|rt| rt.desk.objects().observe(event, Instant::now()));
+        return;
+    }
     // Folderstorm: scripts inside objects: their source, association, save
     // and running state (mcp-task-scripts.md)
     match event {
@@ -1306,6 +1616,10 @@ pub fn observe(event: &aurora_net::NetEvent) {
 pub fn shutdown() {
     with(|rt| {
         rt.desk.close();
+        RECORD_CONTROL_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+        RECORD_CAMERA_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
+        set_received_targets(Vec::new());
+        RECORD_RENDERED_INTEREST.store(false, std::sync::atomic::Ordering::Relaxed);
         rt.studio = studio::Studio::default();
         rt.running = None;
     });

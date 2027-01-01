@@ -60,7 +60,7 @@ use folderstorm_mcp_bridge::protocol::{self, ASK_TIMEOUT, BAKE_WAIT_DEFAULT, BAK
 use folderstorm_mcp_bridge::receipts::{self, Admission, Late, Ledger, Receipt, State, Tracked};
 use folderstorm_mcp_bridge::server::Pending;
 use folderstorm_mcp_bridge::server::VIEWER_TIMEOUT;
-use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Permissions, ToolError, binding};
+use folderstorm_mcp_bridge::{Class, Decision, ErrorCode, Level, Permissions, ToolError, binding};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -222,6 +222,8 @@ pub struct Desk {
     /// Folderstorm: the assistant's move or teleport under way (phase 3,
     /// part 4).
     nav: Navigator,
+    pub(super) held_input: super::held_input::Lease,
+    pub(super) automation_mode: super::held_input::Mode,
     /// Folderstorm: this login's content snapshots, reads and saves.
     content: Content,
     /// Folderstorm: this login's object snapshots, listings and watches.
@@ -232,6 +234,9 @@ pub struct Desk {
     testing: ScriptTesting,
     /// Folderstorm: this login's object revisions, edits and rezzes.
     building: Building,
+    recordings: super::recording::Recordings,
+    scenario: super::scenario::Runner,
+    build_batches: building::batch::Batches,
     /// Folderstorm: this login's gesture reads and the assistant's playback.
     gestures: Gestures,
     /// Folderstorm: the assistant's pose session, presets and saves.
@@ -362,6 +367,10 @@ impl Desk {
     /// A new call: a read is answered now; a change is checked, then asks
     /// the user or waits to run; `wait_for_bake` waits.
     pub fn take(&mut self, mut call: Pending, cx: &Ctx, now: Instant) {
+        if call.automation_cancelled() {
+            call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+            return;
+        }
         // Folderstorm: a call seen for the first time (not back from the
         // dialog's checks), for the content saves' checks and the object
         // tools' required id below
@@ -495,7 +504,12 @@ impl Desk {
         }
         if call.tool == nav_tools::STATUS {
             let ours = self.nav.moving_tool().is_some();
-            let result = navigation::status(cx, &self.nav, ours, now);
+            let result = navigation::status(cx, &self.nav, ours, now).map(|mut value| {
+                value["held_input"] = self.held_input.status(now);
+                value["automation_mode"] = json!(self.automation_mode);
+                value["background_input_available"] = json!(cx.nav.native.background_input_available);
+                value
+            });
             return call.answer(result);
         }
         if call.tool == "wait_for_bake" {
@@ -589,7 +603,112 @@ impl Desk {
             let result = self.testing.stop(&call.arguments, now);
             return call.answer(result);
         }
+        if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
+            self.recordings.prune_rolling();
+        }
+        if matches!(
+            call.tool.as_str(),
+            folderstorm_mcp_bridge::protocol::recording::QUERY | folderstorm_mcp_bridge::protocol::recording::EXPORT
+        ) {
+            self.recordings
+                .start_query(call, &mut self.objects, cx, now, self.permissions.check(Class::Camera).is_ok());
+            return;
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::VIDEO_EXPORT {
+            self.recordings
+                .start_video_export(call, &mut self.objects, cx, now, self.permissions.check(Class::Camera).is_ok());
+            return;
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::COMPARE {
+            self.recordings.start_comparison(call, &mut self.objects, cx, now);
+            return;
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::SCENARIO {
+            let may_control = decision(&self.permissions, nav_tools::CONTROL) == Decision::Run
+                && self.permissions.check(Class::Read).is_ok()
+                && (call.arguments["plan"]["capture"]["camera"].is_null() || self.permissions.check(Class::Camera).is_ok());
+            let idle = !self.held_input.active(now)
+                && !self.nav.automation_in_progress()
+                && !self.build_batches.busy()
+                && !self.recordings.automation_in_progress();
+            let result = self.scenario.call(
+                &call.arguments,
+                cx,
+                &self.objects,
+                now,
+                super::scenario::Admission {
+                    may_control,
+                    may_build: self.permissions.check(Class::Build).is_ok(),
+                    idle,
+                },
+            );
+            if result.is_ok() && call.arguments["action"] == "cancel" {
+                self.held_input.clear();
+            }
+            return call.answer(result);
+        }
+        if self.scenario.active()
+            && matches!(
+                call.tool.as_str(),
+                build_tool::BATCH_PREVIEW | build_tool::BATCH_START | build_tool::BATCH_RESTORE | build_tool::BATCH_CANCEL
+            )
+        {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::Busy,
+                "the active scenario owns the Build batch runner",
+            )));
+        }
+        if self.scenario.active() && call.tool == nav_tools::CONTROL {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::Busy,
+                "cancel the active scenario before issuing other controls",
+            )));
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::REPLAY {
+            let result = self.recordings.replay_call(
+                &call.arguments,
+                &mut self.objects,
+                cx,
+                now,
+                self.permissions.check(Class::Camera).is_ok(),
+            );
+            return call.answer(result);
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::CAMERA_FRAMES {
+            if self.permissions.check(Class::Camera).is_err() {
+                return call.answer(Err(ToolError::new(ErrorCode::PermissionDenied, "camera permission is required")));
+            }
+            let result = self.recordings.camera_frames(&call.arguments, &mut self.objects, cx, now);
+            return call.answer(result);
+        }
+        if call.tool == folderstorm_mcp_bridge::protocol::recording::CREATE
+            && call.arguments["config"].get("camera").is_some_and(|camera| !camera.is_null())
+            && self.permissions.check(Class::Camera).is_err()
+        {
+            return call.answer(Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "continuous camera recording requires Camera access set to Allow",
+            )));
+        }
+        if folderstorm_mcp_bridge::protocol::recording::handles(&call.tool) {
+            let result = self.recordings.call(&call.tool, &call.arguments, cx, &self.objects, now);
+            return call.answer(result);
+        }
         // Folderstorm: the building tools' reads (mcp-building.md)
+        if call.tool == build_tool::PROPERTY_CATALOGUE {
+            if call.arguments.as_object().is_none_or(|args| !args.is_empty()) {
+                return call.answer(Err(ToolError::new(
+                    ErrorCode::InvalidArguments,
+                    "property catalogue takes no arguments",
+                )));
+            }
+            use folderstorm_mcp_bridge::object_properties::{FIELDS, VERSION};
+            return call.answer(Ok(json!({"schema_version":VERSION,"fields":FIELDS})));
+        }
+        if matches!(call.tool.as_str(), build_tool::OBJECT_INSPECT | build_tool::LINKSET_INSPECT) {
+            self.building.start_inspection(call, &mut self.objects, cx, now);
+            return;
+        }
         if call.tool == build_tool::OBJECT_GET {
             self.building.start_get(call, &mut self.objects, cx, now);
             return;
@@ -627,6 +746,59 @@ impl Desk {
         if call.tool == upload_tool::STATUS {
             let decision = self.permissions.decide_all([Class::Upload, Class::Read]);
             let result = self.uploads.status(&call.arguments, cx, decision);
+            return call.answer(result);
+        }
+        // Reversible Build batch commands retain their own plan lifecycle, while
+        // every actual world change enters the ordinary receipt and permission path.
+        if matches!(
+            call.tool.as_str(),
+            build_tool::BATCH_PREVIEW
+                | build_tool::BATCH_START
+                | build_tool::BATCH_STATUS
+                | build_tool::BATCH_CANCEL
+                | build_tool::BATCH_RESTORE
+        ) {
+            let result = match call.tool.as_str() {
+                build_tool::BATCH_PREVIEW => self.build_batches.preview(&self.building, &self.objects, cx, &call.arguments, now),
+                build_tool::BATCH_RESTORE => self
+                    .build_batches
+                    .restore(&mut self.building, &self.objects, cx, &call.arguments, now),
+                _ => {
+                    let Some(id) = call.arguments["plan_id"].as_str().map(str::to_owned) else {
+                        return call.answer(Err(ToolError::new(ErrorCode::InvalidArguments, "plan_id required")));
+                    };
+                    if call
+                        .arguments
+                        .as_object()
+                        .is_none_or(|args| args.keys().any(|key| key != "plan_id"))
+                    {
+                        return call.answer(Err(ToolError::new(ErrorCode::InvalidArguments, "unknown batch argument")));
+                    }
+                    match call.tool.as_str() {
+                        build_tool::BATCH_START if self.permissions.level(Class::Build) == Level::Never => {
+                            Err(ToolError::new(ErrorCode::PermissionDenied, "Build access required"))
+                        }
+                        build_tool::BATCH_START => self.build_batches.start(&id, now),
+                        build_tool::BATCH_CANCEL => match self.build_batches.cancel(&id) {
+                            Ok(request) => {
+                                if let Some(request) = request {
+                                    let operation = self.receipts.with(|ledger| {
+                                        ledger
+                                            .find_request(self.session.as_deref(), &request)
+                                            .map(|receipt| receipt.operation_id.clone())
+                                    });
+                                    if let Some(operation) = operation {
+                                        let _ = self.cancel(&operation, false);
+                                    }
+                                }
+                                self.build_batches.status(&id)
+                            }
+                            Err(error) => Err(error),
+                        },
+                        _ => self.build_batches.status(&id),
+                    }
+                }
+            };
             return call.answer(result);
         }
         if !spec.changes() {
@@ -994,6 +1166,10 @@ impl Desk {
     /// checks every call: pinned to another login, or needing a class now on
     /// Never, it is refused. Some: answer it now.
     pub fn admit(&self, call: Pending) -> Option<Pending> {
+        if call.automation_cancelled() {
+            call.answer(Err(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation")));
+            return None;
+        }
         let Some(spec) = protocol::tool(&call.tool) else {
             call.answer(Err(ToolError::new(ErrorCode::UnknownTool, "unknown tool")));
             return None;
@@ -1051,7 +1227,13 @@ impl Desk {
         if permissions.level(Class::Interact) != self.permissions.level(Class::Interact) {
             self.touch_grants.clear();
         }
+        let control_level_changed = permissions.level(Class::Navigation) != self.permissions.level(Class::Navigation)
+            || permissions.level(Class::Interact) != self.permissions.level(Class::Interact);
         self.permissions = permissions;
+        if control_level_changed || decision(&self.permissions, nav_tools::CONTROL) == Decision::Refuse {
+            self.automation_mode.foreground_rendering = false;
+            self.held_input_cancel("permissions_changed", Instant::now());
+        }
     }
 
     /// The login generation now and its `viewer_session`, given each frame
@@ -1059,6 +1241,10 @@ impl Desk {
     /// waiting (question, change not sent, bake wait) is refused with
     /// `session_changed`. Changes already sent wait for their answer.
     pub fn set_login(&mut self, generation: u64, session: Option<String>) {
+        if self.session != session {
+            self.automation_mode = Default::default();
+            self.held_input.clear();
+        }
         self.session = session;
         if generation == self.login {
             return;
@@ -1068,9 +1254,13 @@ impl Desk {
         self.refuse_waiting(&refusal);
         // Folderstorm: a move or teleport under way belonged to the old login
         self.nav.login_changed(Instant::now());
+        self.automation_mode = Default::default();
+        self.held_input.clear();
         // Folderstorm: the old login's receipts and plans go (Activity
         // lines stay)
         self.plans = Plans::default();
+        self.build_batches = Default::default();
+        self.scenario = Default::default();
         self.late.clear();
         self.receipts.with(receipts::Store::clear);
         self.content.clear(&refusal); // Folderstorm: content editing
@@ -1078,6 +1268,7 @@ impl Desk {
         self.task_scripts.clear(&refusal); // Folderstorm: task scripts
         self.testing.clear(); // Folderstorm: script testing
         self.building.clear(&refusal); // Folderstorm: building
+        self.recordings.clear(Instant::now());
         self.gestures.clear(&refusal); // Folderstorm: gestures
         self.posing.clear(&refusal, "login_changed"); // Folderstorm: own posing
         self.touch_grants.clear(); // Folderstorm: touches allowed for the session
@@ -1101,6 +1292,7 @@ impl Desk {
         self.objects.refuse_all(refusal); // Folderstorm: object listings
         self.task_scripts.refuse_all(refusal); // Folderstorm: task script reads
         self.building.refuse_all(refusal); // Folderstorm: building reads
+        self.recordings.refuse_query(refusal);
         self.gestures.refuse_all(refusal); // Folderstorm: gesture reads
         self.posing.refuse_all(refusal); // Folderstorm: pose reads
         self.uploads.refuse_all(refusal); // Folderstorm: upload previews
@@ -1110,12 +1302,126 @@ impl Desk {
     /// changes already sent answer that they may still land, and the desk
     /// starts empty.
     pub fn close(&mut self) {
+        self.end_activity(refused(ACCESS_OFF));
+    }
+
+    /// Stop the current activity while leaving the MCP listener and user
+    /// access settings intact. Committed server operations remain tracked.
+    pub fn cancel_activity(&mut self) {
+        self.end_activity(ToolError::new(ErrorCode::Cancelled, "the user cancelled MCP automation"));
+    }
+
+    pub fn recording_camera_enabled(&self) -> bool {
+        self.recordings.camera_enabled()
+    }
+
+    pub fn recording_camera_due(
+        &mut self,
+        world: &crate::world::World,
+        now: Instant,
+        available: bool,
+    ) -> Option<super::recording::camera_track::Capture> {
+        let permit = self.permissions.check(Class::Camera).is_ok() && self.permissions.check(Class::Read).is_ok();
+        self.recordings.camera_due(&mut self.objects, world, now, permit, available)
+    }
+
+    pub fn recording_camera_object_ids(&self, tag: u64) -> Vec<uuid::Uuid> {
+        self.recordings.camera_object_ids(tag)
+    }
+    pub fn recording_camera_record_map(&mut self, tag: u64, records: Vec<(u32, u8)>) {
+        self.recordings.camera_record_map(tag, records);
+    }
+
+    pub fn recording_camera_drawn(&mut self, tag: u64, pixels: Option<(u32, u32, Vec<u8>)>) {
+        self.recordings.camera_drawn(tag, pixels);
+    }
+
+    pub(crate) fn replay_display(&self) -> Option<super::recording::replay::Display> {
+        self.recordings.replay_display()
+    }
+
+    pub fn recording_rendered_enabled(&self) -> bool {
+        self.permissions.check(Class::Read).is_ok() && self.recordings.rendered_enabled()
+    }
+
+    pub fn prepare_rendered_frame(
+        &mut self,
+        world: &crate::world::World,
+        scene: &crate::scene::Scene,
+        renderer: &aurora_render::Renderer,
+        world_drawn: bool,
+    ) -> super::recording::rendered::PreparedFrame {
+        if !self.recording_rendered_enabled() {
+            return Default::default();
+        }
+        self.recordings
+            .prepare_rendered(&mut self.objects, world, scene, renderer, world_drawn)
+    }
+
+    pub fn rendered_frame_results(
+        &mut self,
+        world: &crate::world::World,
+        window: winit::window::WindowId,
+        prepared: super::recording::rendered::PreparedFrame,
+        submissions: aurora_render::PrimaryFrameSubmissions,
+        results: aurora_render::PrimaryFrameBatch,
+    ) {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings
+                .rendered_results(&mut self.objects, world, window, prepared, submissions, results);
+        }
+    }
+
+    pub fn recording_received_targets(&self) -> Vec<Uuid> {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings.received_targets()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn record_received(&mut self, world: &crate::world::World, object: Uuid, raw: super::ReceivedMotion) {
+        if self.permissions.check(Class::Read).is_ok() {
+            self.recordings.capture_received(&mut self.objects, world, object, raw);
+        }
+    }
+
+    pub fn record_received_lock_drops(&mut self, object: Uuid, count: u64) {
+        self.recordings.received_lock_drops(object, count);
+    }
+
+    pub fn recording_controls_enabled(&self) -> bool {
+        self.permissions.check(Class::Read).is_ok() && self.recordings.controls_enabled()
+    }
+
+    pub fn record_control_state(&mut self, mut state: folderstorm_mcp_bridge::recording::ControlState, now: Instant) {
+        if self.recording_controls_enabled() {
+            state.mcp_held = self.held_input.active(now);
+            self.recordings.observe_controls(state, now);
+        }
+    }
+
+    pub fn automation_in_progress(&self) -> bool {
+        self.nav.automation_in_progress()
+            || self.testing.automation_in_progress()
+            || self.held_input.active(Instant::now())
+            || self.automation_mode.foreground_rendering
+            || self.recordings.automation_in_progress()
+            || self.build_batches.busy()
+            || self.scenario.active()
+    }
+
+    fn end_activity(&mut self, refusal: ToolError) {
         let mut old = std::mem::take(self);
-        old.refuse_waiting(&refused(ACCESS_OFF));
+        old.refuse_waiting(&refusal);
         let now = Instant::now();
         // Folderstorm: a move stops, a teleport is followed no more; the
         // navigator keeps what the app must still do (stop the autopilot)
-        old.nav.close(now);
+        if refusal.code == ErrorCode::Cancelled {
+            old.nav.cancel_activity(now);
+        } else {
+            old.nav.close(now);
+        }
         self.nav = std::mem::take(&mut old.nav);
         for flight in old.sending.take().into_iter().chain(std::mem::take(&mut old.sent)) {
             old.listen_late(flight, now);
@@ -1125,29 +1431,51 @@ impl Desk {
         self.receipts = old.receipts;
         self.late = old.late;
         self.login = old.login;
+        if refusal.code == ErrorCode::Cancelled {
+            self.permissions = old.permissions;
+            self.autonomous = old.autonomous;
+            self.session = old.session.take();
+        }
         // Folderstorm: the content saves' outcomes stay too, the snapshots go
-        old.content.close(&refused(ACCESS_OFF));
+        old.content.close(&refusal);
         self.content = old.content;
         // Folderstorm: the object operations' facts stay, the snapshots go
-        old.objects.close(&refused(ACCESS_OFF));
+        old.objects.close(&refusal);
         self.objects = old.objects;
         // Folderstorm: the task script operations' facts stay, the snapshots go
-        old.task_scripts.close(&refused(ACCESS_OFF));
+        old.task_scripts.close(&refusal);
         self.task_scripts = old.task_scripts;
         // Folderstorm: a test run stops, its status stays
-        old.testing.close(now);
+        old.testing.close(now, &refusal.message);
         self.testing = old.testing;
         // Folderstorm: the building watches end, the revisions go
-        old.building.close(&refused(ACCESS_OFF));
+        old.building.close(&refusal);
         self.building = old.building;
+        if refusal.code == ErrorCode::Cancelled {
+            old.recordings.cancel_activity(now);
+        } else {
+            old.recordings.stop_all(now, "access_off");
+        }
+        self.recordings = old.recordings;
+        old.build_batches.close();
+        self.build_batches = old.build_batches;
+        old.scenario.cancel("activity_cancelled", &mut old.held_input);
+        self.scenario = old.scenario;
         // Folderstorm: the playback stops and the pose session ends; the
         // stops for the app and a save under way stay
-        old.gestures.clear(&refused(ACCESS_OFF));
+        old.gestures.clear(&refusal);
         self.gestures = old.gestures;
-        old.posing.clear(&refused(ACCESS_OFF), "access_off");
+        old.posing.clear(
+            &refusal,
+            if refusal.code == ErrorCode::Cancelled {
+                "user_cancelled"
+            } else {
+                "access_off"
+            },
+        );
         self.posing = old.posing;
         // Folderstorm: the plans go, an upload sends nothing more
-        old.uploads.clear(&refused(ACCESS_OFF));
+        old.uploads.clear(&refusal);
         self.uploads = old.uploads;
         super::script_feed::set_capturing(false);
     }
@@ -1556,6 +1884,37 @@ impl Desk {
     /// move under way decided again with the levels in force (Never stops
     /// it), then followed from what the frame shows. Returns what the app
     /// does now.
+    pub fn set_automation_mode(&mut self, background_inputs: Option<bool>, foreground_rendering: Option<bool>) {
+        let previous = self.automation_mode;
+        self.automation_mode.patch(background_inputs, foreground_rendering);
+        if previous.background_inputs && !self.automation_mode.background_inputs {
+            self.held_input_cancel("background_input_disabled", Instant::now());
+        }
+    }
+
+    pub fn held_input_cancel(&mut self, reason: &'static str, now: Instant) {
+        let active = self.held_input.active(now);
+        self.held_input.cancel(reason);
+        if active {
+            self.scenario.cancel(reason, &mut self.held_input);
+        }
+    }
+
+    pub fn held_input_frame(&mut self, allowed: bool, now: Instant) -> Vec<super::held_input::Key> {
+        let allowed = allowed && self.session.is_some() && decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse;
+        if !allowed && self.held_input.active(now) {
+            self.held_input_cancel("manual_input_or_focus_loss", now);
+        }
+        self.held_input.frame(allowed, now)
+    }
+
+    pub fn seat_busy(&self) -> bool {
+        self.nav.seat_busy()
+    }
+    pub fn start_seat(&mut self, call: Pending, action: navigation::SeatControl, region: u64, now: Instant) {
+        self.nav.start_seat(call, action, region, now);
+    }
+
     pub fn navigate(&mut self, frame: &navigation::Frame, now: Instant) -> Vec<navigation::Act> {
         if let Some(tool) = self.nav.moving_tool()
             && decision(&self.permissions, tool) == Decision::Refuse
@@ -1600,7 +1959,56 @@ impl Desk {
 
     /// Folderstorm: once per frame, the reads that wait or follow the
     /// inventory (phase 3).
+    pub(crate) fn build_batch_busy(&self) -> bool {
+        self.build_batches.busy()
+    }
+
+    pub(crate) fn scenario_busy(&self) -> bool {
+        self.scenario.active()
+    }
+
+    pub(crate) fn tick_scenario(&mut self, cx: &Ctx, now: Instant) {
+        let may_control = decision(&self.permissions, nav_tools::CONTROL) == Decision::Run
+            && self.permissions.check(Class::Read).is_ok()
+            && (!self.scenario.camera_required() || self.permissions.check(Class::Camera).is_ok())
+            && (!self.scenario.build_required() || self.permissions.check(Class::Build).is_ok());
+        let may_build = self.permissions.check(Class::Build).is_ok() && self.permissions.check(Class::Read).is_ok();
+        self.scenario.tick(
+            super::scenario::Services {
+                recordings: &mut self.recordings,
+                lease: &mut self.held_input,
+                objects: &self.objects,
+                building: &mut self.building,
+                batches: &mut self.build_batches,
+                may_control,
+                may_build,
+            },
+            cx,
+            now,
+        );
+    }
+
+    pub(crate) fn tick_build_batch(&mut self, cx: &Ctx, now: Instant) {
+        if let Some(call) = self.build_batches.tick(
+            &mut self.building,
+            &self.objects,
+            cx,
+            now,
+            self.permissions.level(Class::Build),
+            self.permissions.check(Class::Read).is_ok(),
+        ) {
+            self.take(call, cx, now);
+        }
+    }
+
+    #[cfg(test)]
     pub fn tick_reads(&mut self, world: &crate::world::World, now: Instant) {
+        self.tick_reads_with_scene(world, None, now);
+    }
+
+    pub fn tick_reads_with_scene(&mut self, world: &crate::world::World, scene: Option<&crate::scene::Scene>, now: Instant) {
+        self.nav
+            .poll_seat(world, decision(&self.permissions, nav_tools::CONTROL) != Decision::Refuse, now);
         self.journal.follow(&world.inventory, now);
         landmark::tick(&mut self.landmarks, world, now);
         // Folderstorm: content reads, checked again with what is in force
@@ -1621,6 +2029,14 @@ impl Desk {
         self.testing.tick(&self.objects, world, &self.permissions, now);
         // Folderstorm: the building reads, watches and rezzes (mcp-building.md)
         self.building.tick(&mut self.objects, world, now);
+        self.recordings.tick(
+            &mut self.objects,
+            world,
+            scene,
+            self.permissions.check(Class::Read).is_ok(),
+            self.permissions.check(Class::Camera).is_ok(),
+            now,
+        );
     }
 
     /// Folderstorm: a building change planned again just before the send
