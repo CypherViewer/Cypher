@@ -115,7 +115,7 @@ pub const CAPABILITIES: &[(&str, u32)] = &[
     (RECORDING_TRIGGERS, 2),
     (RECORDING_SCRIPT_DIAGNOSTICS, 1),
     (BUILD_FEATURES, 2),
-    (BUILDING, 8), // Face masks and PBR override patches.
+    (BUILDING, 9), // Native General controls and parametric base transitions.
     (PHYSICS, 1),
     (BUILD_BATCH, 1),
     (GESTURES, 1),    // Folderstorm: gestures (mcp-gestures.md)
@@ -233,6 +233,19 @@ pub fn check_arguments(viewer: &Capabilities, spec: &ToolSpec, arguments: &serde
         && viewer.get(RECORDING_TRIGGERS).is_none_or(|version| *version < 2)
     {
         return Err(ToolError::new(ErrorCode::Unsupported, "Update the viewer for recording summaries"));
+    }
+    if ((spec.name == building::EDIT
+        && matches!(
+            arguments["action"].as_str(),
+            Some("sale" | "include_in_search" | "group" | "deed_to_group" | "group_share" | "everyone_move" | "everyone_copy")
+        ))
+        || (spec.name == building::SHAPE && arguments["changes"].get("base_type").is_some()))
+        && viewer.get(BUILDING).is_none_or(|version| *version < 9)
+    {
+        return Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Update the viewer for native General or base-type editing",
+        ));
     }
     if spec.name == building::MATERIAL
         && (arguments.get("legacy").is_some() || arguments.get("reset_legacy").is_some())
@@ -494,7 +507,7 @@ mod tests {
     #[test]
     fn linkset_calls_negotiate_v3_without_disabling_v2_edits() {
         let current = capabilities();
-        assert_eq!(current[BUILDING], 8);
+        assert_eq!(current[BUILDING], 9);
         let mut v5 = current.clone();
         v5.insert(BUILDING.to_owned(), 5);
         let shape = protocol::tool(building::SHAPE).expect("listed");

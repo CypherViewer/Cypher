@@ -27,6 +27,32 @@ pub(crate) fn reshape(volume: &VolumeParams, changes: &Value) -> Result<VolumePa
         return Err(LOCKED);
     }
     let mut u = ui_from_volume(volume);
+    if let Some(base) = changes.get("base_type") {
+        if changes.as_object().is_none_or(|fields| fields.len() != 1) {
+            return Err("Reinspect the new base type before editing numeric controls.");
+        }
+        let previous = u.ty;
+        u.ty = match base.as_str() {
+            Some("box") => 0,
+            Some("cylinder") => 1,
+            Some("prism") => 2,
+            Some("sphere") => 3,
+            Some("torus") => 4,
+            Some("tube") => 5,
+            Some("ring") => 6,
+            _ => return Err(INVALID),
+        };
+        if previous == u.ty {
+            return Err("No measurable change.");
+        }
+        let raw = volume_from_ui(&u, previous, false).to_raw();
+        let mut result = raw.to_params();
+        result.constrain();
+        if !normal_prim(&result) || result.to_raw() != raw || ui_from_volume(&result).ty != u.ty {
+            return Err(INVALID);
+        }
+        return Ok(result);
+    }
     let angle = if u.ty < 3 { 180.0 } else { 360.0 };
     for (k, v) in changes.as_object().ok_or(INVALID)? {
         if k == "hole" {

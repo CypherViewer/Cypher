@@ -357,7 +357,7 @@ fn discovery_never_sends_grouped_edits_to_a_building_v2_viewer() {
                 assert_eq!(sent["tool"], name);
                 assert_eq!(sent["arguments"], args);
                 assert_eq!(sent["session"], session);
-                assert_eq!(sent["features"]["building"], 8);
+                assert_eq!(sent["features"]["building"], 9);
             }
         }
         v.call(
