@@ -104,9 +104,9 @@ impl App {
         if !self.in_world() {
             mcp_bridge::held_input_cancel("world_unavailable");
             self.assistant_cancel_mouse();
-        } else if mcp_bridge::automation_mode().background_inputs && !self.mcp_background_input_available() {
+        } else if mcp_bridge::automation_mode().enabled() && !self.mcp_background_input_available() {
             mcp_bridge::held_input_cancel("background_input_unavailable");
-            mcp_bridge::set_automation_mode(Some(false), None);
+            mcp_bridge::set_automation_mode(Some(false), Some(false));
             self.assistant_cancel_mouse();
         }
         // Folderstorm: content editing: the demo's fixtures, and the scripts
