@@ -76,6 +76,7 @@ jobs:
           gh release download "$TAG" --pattern "$desktop" --pattern "$desktop.sha256" --pattern "$desktop.sha256.sig"
           python3 scripts/verify-release-package.py tagged-files/crates/aurora-updater/src/signature.rs "$desktop"
           python3 scripts/package-cypher-web.py hosted.zip "$desktop" tagged-files web-files "$TAG" "$VIEWER_COMMIT" "$WEB_COMMIT" "$HOSTED_DIGEST"
+          python3 scripts/check_branding.py "Cypher-Web-$TAG-linux-x64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cypher-web-release-package

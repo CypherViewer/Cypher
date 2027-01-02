@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - assets/branding/**
+      - scripts/check_branding.py
       - .github/workflows/mcp-hosted-test-package.yml
       - crates/aurora-viewer/src/mcp_bridge.rs
       - crates/aurora-viewer/src/mcp_bridge/**
@@ -52,6 +54,7 @@ jobs:
           cp -r crates/cypher-headless/deploy pr-test-hosted/
           cp crates/cypher-headless/deploy/hosted_activity_isolation_smoke.py pr-test-hosted/
           python3 -c 'import json,os,subprocess; json.dump({"head_sha":os.environ["PR_HEAD"],"build_commit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()},open("pr-test-hosted/pr-build.json","w"))'
+          python3 scripts/check_branding.py pr-test-hosted
       - name: Upload isolated hosted test package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
