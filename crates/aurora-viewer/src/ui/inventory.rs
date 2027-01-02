@@ -8390,7 +8390,7 @@ mod tests {
     /// app for the layout (`InvAction::DualPanel`) and is lit while the
     /// layout shows; the right pane has no such button.
     #[test]
-    fn the_main_window_button_switches_the_dual_panel_layout() {
+    fn desktop_inventory_dual_panel_button_switches_the_layout_in_both_styles() {
         check_dual_button(false);
     }
 

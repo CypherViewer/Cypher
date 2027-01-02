@@ -16,11 +16,15 @@ const LIMIT: &str = "panel too large";
 pub(crate) fn packed(ctx: &egui::Context, output: egui::FullOutput, previous: &mut Option<u64>) -> Result<Option<String>> {
     use egui::epaint::{ImageData, Primitive};
     let egui::FullOutput {
-        textures_delta,
+        mut textures_delta,
         shapes,
         pixels_per_point,
         ..
     } = output;
+    // Take both queues before any fallible encoding. On failure the surface
+    // is retired, so even a rejected frame must consume its atlas updates.
+    let updates = std::mem::take(&mut textures_delta.set);
+    let freed = std::mem::take(&mut textures_delta.free);
     let primitives = ctx.tessellate(shapes, pixels_per_point);
     let mut data = Vec::with_capacity(16384);
     fn word(data: &mut Vec<u8>, n: usize) {
@@ -33,12 +37,8 @@ pub(crate) fn packed(ctx: &egui::Context, output: egui::FullOutput, previous: &m
         }
     }
     data.extend_from_slice(b"CUI1");
-    word(&mut data, textures_delta.set.values().map(|d| d.len()).sum());
-    for (texture, delta) in textures_delta
-        .set
-        .iter()
-        .flat_map(|(id, patches)| patches.iter().map(move |d| (id, d)))
-    {
+    word(&mut data, updates.values().map(|d| d.len()).sum());
+    for (texture, delta) in updates.iter().flat_map(|(id, patches)| patches.iter().map(move |d| (id, d))) {
         word(&mut data, id(*texture)?);
         let ImageData::Color(image) = &delta.image;
         let [w, h] = image.size;
@@ -57,8 +57,8 @@ pub(crate) fn packed(ctx: &egui::Context, output: egui::FullOutput, previous: &m
             data.extend_from_slice(&c.to_array());
         }
     }
-    word(&mut data, textures_delta.free.len());
-    for t in &textures_delta.free {
+    word(&mut data, freed.len());
+    for t in &freed {
         word(&mut data, id(*t)?)
     }
     let start = data.len();
@@ -89,7 +89,7 @@ pub(crate) fn packed(ctx: &egui::Context, output: egui::FullOutput, previous: &m
     let mut hash = DefaultHasher::new();
     data[start..].hash(&mut hash);
     let signature = hash.finish();
-    if *previous == Some(signature) && textures_delta.set.is_empty() && textures_delta.free.is_empty() {
+    if *previous == Some(signature) && updates.is_empty() && freed.is_empty() {
         return Ok(None);
     }
     *previous = Some(signature);
