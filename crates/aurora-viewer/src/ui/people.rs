@@ -89,6 +89,7 @@ mod rows;
 mod sets;
 mod sheet;
 pub(crate) mod type_ahead;
+pub(crate) use radar::visible_resident_names;
 pub use radar::{RadarData, RadarSettings, age_days, radar_name};
 
 /// The tabs (`Panels::people_tab`), in Aurora's order: Near you, Friends,

@@ -65,7 +65,7 @@ pub const WORLD_TOOLS: &[ToolSpec] = &[
     ),
     read(
         "world_nearby_avatars",
-        "The avatars the viewer sees around yours, nearest first, as the People › Nearby list counts them: each one as a label numbered for this answer only (Avatar 1 is the nearest), its distance, whether it is in your region and whether it sits. Other residents are never identified to an assistant: no name, no id, no friend mark, no position, and a label does not follow anyone from one answer to the next. Not a region census. Refused (not_allowed) under RLV @shownearby.",
+        "The avatars the viewer sees around yours, nearest first, as the People › Nearby list counts them: each one as a label numbered for this answer only (Avatar 1 is the nearest), its distance, whether it is in your region and whether it sits. Includes display_name and username when resolved and permitted in People > Nearby (null otherwise, including under RLV @shownames). IDs, friend marks and positions are omitted. A label does not follow anyone from one answer to the next. Not a region census. Refused (not_allowed) under RLV @shownearby.",
         nearby_schema,
     ),
     read(

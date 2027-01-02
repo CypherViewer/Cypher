@@ -6,17 +6,14 @@
 //! the demo world.
 //!
 //! Only what the viewer has loaded and already shows the user: nothing is
-//! requested from the server for a call, nothing is kept between calls (no
+//! requested directly from the server for a call (normal name resolution may
+//! queue a cache lookup), nothing is kept between calls (no
 //! history of other avatars), every list is bounded.
 //!
-//! Other residents are never identified (folderstorm/plans/mcp.md, "Other
-//! residents"): what a tool answers reaches the assistant's AI service, and
-//! Linden Lab's Community Standards ("Disclosure") and Terms of Service
-//! (6.2) forbid sharing or collecting other users' information without
-//! their consent. So an avatar nearby is a label numbered for one answer
-//! only ("Avatar 1" is the nearest), with no name, id, friend mark or
-//! position, and an owner is "you", "your_group", "group" or
-//! "someone_else", never a name or an id.
+//! Nearby avatars include resolved, viewer-visible names, with a numbered
+//! label for each answer ("Avatar 1" is the nearest). Avatar IDs, friend
+//! marks and positions are omitted. Owners remain "you", "your_group",
+//! "group" or "someone_else".
 //!
 //! RLVa applies as in the viewer's own windows, or stricter:
 //! - @showloc: region, parcel and coordinates hidden as on the navigation
@@ -24,7 +21,7 @@
 //!   (`World::rlva_can_view_parcel`);
 //! - @shownearby: the nearby avatars refused, as People › Nearby is empty;
 //! - @shownames: object names and descriptions go through the viewer's text
-//!   filter (no resident is named anyway).
+//!   filter; nearby resident identities are withheld.
 //!
 //! Creators' permissions: no asset id at all (sound assets included), no
 //! object contents, no hover text, no media URL.
@@ -302,8 +299,10 @@ fn avatars(world: &World, bounds: Bounds) -> Result<Value, ToolError> {
         if distance.unwrap_or(flat) > bounds.radius {
             continue;
         }
-        // nothing that tells who it is: no name, id, friend mark or position
+        let (display_name, username) = crate::ui::people::visible_resident_names(world, &s.id);
         let row = json!({
+            "display_name": display_name,
+            "username": username,
             "distance": distance.map(metres),
             "same_region": Some(s.region) == my_region,
             "loaded": s.loaded,
