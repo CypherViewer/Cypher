@@ -250,7 +250,7 @@ fn the_parcel_owner_is_never_named() {
 }
 
 #[test]
-fn nearby_avatars_count_the_wolf_without_saying_who_it_is() {
+fn nearby_avatars_count_the_wolf_with_visible_name_tag() {
     let (world, _) = plaza();
     let out = ok(&world, "world_nearby_avatars", json!({}));
     // the wolf only: never ourselves
@@ -262,14 +262,13 @@ fn nearby_avatars_count_the_wolf_without_saying_who_it_is() {
     assert_eq!(wolf["same_region"], true);
     assert_eq!(wolf["loaded"], true);
     assert_eq!(wolf["sitting"], false);
+    assert_eq!(wolf["display_name"], wolf_name(&world));
+    assert!(wolf["username"].is_null());
     for key in ["name", "id", "friend", "offset", "anonymous"] {
         assert!(wolf.get(key).is_none(), "no {key}");
     }
     let text = out.to_string();
-    assert!(
-        !text.contains(&wolf_name(&world)) && !text.contains(&DEMO_LOUP.to_string()),
-        "{text}"
-    );
+    assert!(!text.contains(&DEMO_LOUP.to_string()), "{text}");
     // outside the radius
     let near = ok(&world, "world_nearby_avatars", json!({"radius": 2}));
     assert_eq!(near["total"], 0);
@@ -299,7 +298,10 @@ fn nearby_avatars_are_bounded_and_nearest_first() {
     world.coarse.insert(handle, vec![(STRANGER, Vec3::new(133.0, 126.0, 0.0))]);
     let out = ok(&world, "world_nearby_avatars", json!({}));
     let rows = out["rows"].as_array().expect("rows");
-    assert!(rows.iter().any(|r| r["distance"].is_null()), "the stranger is listed");
+    let stranger = rows.iter().find(|r| r["distance"].is_null()).expect("the stranger is listed");
+    assert_eq!(stranger["loaded"], false);
+    assert!(stranger["display_name"].is_null());
+    assert!(stranger["username"].is_null());
     assert!(!out.to_string().contains(&STRANGER.to_string()));
 }
 
@@ -311,14 +313,60 @@ fn shownearby_refuses_the_nearby_avatars() {
 }
 
 #[test]
-fn name_restrictions_change_nothing_as_no_one_is_named() {
-    let (world, _) = plaza();
+fn nearby_names_follow_avatars_and_radar_privacy() {
+    let (mut world, handle) = plaza();
+    world
+        .coarse
+        .insert(handle, vec![(STRANGER, Vec3::new(133.0, 126.0, world.agent.position.z))]);
+    world.social.avatar_names.on_display_names(
+        &[
+            aurora_net::AvatarNameData {
+                id: DEMO_LOUP,
+                username: "synthetic.wolf".into(),
+                display_name: "Shared Name".into(),
+                legacy_first: "Synthetic".into(),
+                legacy_last: "Wolf".into(),
+                ..Default::default()
+            },
+            aurora_net::AvatarNameData {
+                id: STRANGER,
+                username: "synthetic.visitor".into(),
+                display_name: "Shared Name".into(),
+                legacy_first: "Synthetic".into(),
+                legacy_last: "Visitor".into(),
+                ..Default::default()
+            },
+        ],
+        &[],
+        Some(3600),
+    );
     let open = ok(&world, "world_nearby_avatars", json!({}));
-    for restriction in ["shownames=n", "shownametags=n", "showminimap=n"] {
-        let (mut world, _) = plaza();
+    let rows = open["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["display_name"], "Shared Name");
+    assert_eq!(rows[1]["display_name"], "Shared Name");
+    assert_ne!(rows[0]["username"], rows[1]["username"]);
+    assert_eq!(crate::ui::people::radar_name(&world, &DEMO_LOUP, 0), "Shared Name");
+    let first = rows[0]["username"].clone();
+    world
+        .coarse
+        .insert(handle, vec![(STRANGER, Vec3::new(145.0, 126.0, world.agent.position.z))]);
+    let moved = ok(&world, "world_nearby_avatars", json!({}));
+    assert_ne!(moved["rows"][0]["username"], first);
+    assert_eq!(moved["rows"][0]["label"], "Avatar 1");
+    assert_eq!(moved["rows"][0]["username"], "synthetic.wolf");
+    for restriction in ["shownametags=n", "showminimap=n"] {
         restrict(&mut world, restriction);
-        assert_eq!(ok(&world, "world_nearby_avatars", json!({})), open, "{restriction}");
+        assert_eq!(ok(&world, "world_nearby_avatars", json!({})), moved, "{restriction}");
     }
+    restrict(&mut world, "shownames=n");
+    let hidden = ok(&world, "world_nearby_avatars", json!({}));
+    for row in hidden["rows"].as_array().expect("rows") {
+        assert!(row["display_name"].is_null());
+        assert!(row["username"].is_null());
+    }
+    assert!(!hidden.to_string().contains("Shared Name"));
+    assert!(!hidden.to_string().contains("synthetic."));
 }
 
 #[test]
