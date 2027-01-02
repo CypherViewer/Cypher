@@ -199,6 +199,28 @@ directory, `--mcp-api` and a dedicated profile. Run
 It checks the pinned demo login, combines six panels into several linksets,
 separates selected prims, then checks every original transform.
 
+### Delete a rezzed object
+
+Use one unoccupied, personally owned, movable, nonphysical root per request.
+Read the root with `build_object_get` and `"permissions":true`, then submit
+the fresh revision and a unique request ID.
+
+```json
+{"object_id":"ROOT","revision":"R1","action":"delete","client_request_id":"delete-01"}
+```
+
+Send these arguments to `build_object_edit`. Review the confirmation
+in interactive mode. It sends the complete linkset to Trash, whereas
+`object_take` returns it to an ordinary inventory folder. The command
+returns `trash_folder_id`. A done result confirms disappearance of
+the observed root and children from the regional scene. Independently
+inspect the destination inventory to verify the item arrived. If the
+result is pending or unconfirmed, consult `assistant_operation_status`
+with the original request ID and inspect Trash before considering another
+operation. The same request ID is safe to query or resubmit for its receipt.
+Child-only requests, stale revisions and targets outside the allowed scope
+are refused. Multiple roots and permanent purging are outside this command.
+
 ### Recover from failures
 
 - Use returned object and inventory UUIDs, because names can be duplicated. Read fresh revisions and snapshots before changes that require them.

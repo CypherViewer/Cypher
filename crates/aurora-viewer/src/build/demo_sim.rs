@@ -403,7 +403,7 @@ impl DemoSim {
                 local_ids,
                 destination,
                 ..
-            } if *destination == aurora_net::build::derez::TRASH || *destination == aurora_net::build::derez::RETURN_TO_OWNER => {
+            } if *destination == aurora_net::build::derez::RETURN_TO_OWNER => {
                 vec![NetEvent::ObjectsKilled {
                     handle: *handle,
                     local_ids: local_ids.clone(),
@@ -420,7 +420,8 @@ impl DemoSim {
                 destination_id,
                 ..
             } if *destination == aurora_net::build::derez::TAKE_INTO_AGENT_INVENTORY
-                || *destination == aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY =>
+                || *destination == aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY
+                || *destination == aurora_net::build::derez::TRASH =>
             {
                 let ids = Self::uuids(world, *handle, local_ids);
                 let items = ids
@@ -448,7 +449,7 @@ impl DemoSim {
                     folders: Vec::new(),
                     items,
                 }];
-                if *destination == aurora_net::build::derez::TAKE_INTO_AGENT_INVENTORY {
+                if *destination != aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY {
                     events.push(NetEvent::ObjectsKilled {
                         handle: *handle,
                         local_ids: local_ids.clone(),
