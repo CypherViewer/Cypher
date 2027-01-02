@@ -1,5 +1,5 @@
-//! A separate egui context per remote tool. Only explicitly enrolled window
-//! bodies run here. The desktop, login UI, user textures, OS clipboard, links,
+//! Coordinated browser sessions with an egui context per native surface.
+//! Only registered window bodies run here. The desktop, login UI, user textures, OS clipboard, links,
 //! file drops and native platform output never cross the transport.
 mod inventory;
 mod preferences;
@@ -29,6 +29,17 @@ const TTL: Duration = Duration::from_secs(120);
 pub(super) struct Panels(Vec<Window>);
 
 impl Panels {
+    // Run independently of panel polling so the final disconnected browser
+    // cannot retain its search indexes and texture atlases indefinitely.
+    pub(super) fn expire(&mut self) {
+        if let Some(first) = self.0.first()
+            && first.seen.elapsed() >= TTL
+        {
+            let now = Instant::now();
+            self.0.retain(|w| now.duration_since(w.seen) < TTL);
+        }
+    }
+
     // Do not send an automatic recalculation during a manual slider
     // drag. A vanished browser must never suspend automatic hover.
     pub(super) fn previewing_hover(&self) -> bool {
@@ -40,6 +51,7 @@ impl Panels {
 
 struct Window {
     owner: Uuid,
+    client: Uuid,
     key: Uuid,
     tool: &'static str,
     seen: Instant,
@@ -65,31 +77,40 @@ struct Window {
     preferences: Option<Box<preferences::State>>,
 }
 
-fn identity(tool: &str) -> Result<&'static str> {
-    match tool {
-        "move" => Ok("move"),
-        "nativeInventory" => Ok("nativeInventory"),
-        "nativePreferences" => Ok(ui::options::WINDOW),
-        "cameraControls" => Ok(ui::controls::WINDOW),
-        "cameraPosition" => Ok(ui::camera_position::WINDOW),
-        "ownedLand" => Ok(ui::owned_land::WINDOW),
-        "groupTitles" => Ok(ui::group_titles::WINDOW),
-        "omniFilter" => Ok(ui::omnifilter::WINDOW),
-        "bumps" => Ok(ui::bumps::WINDOW),
-        "streamTitle" => Ok(ui::stream_title::WINDOW),
-        "streamHistory" => Ok(ui::stream_title::HISTORY),
-        "follow" => Ok("follow"),
-        "hoverHeight" => Ok(ui::hover_height::WINDOW),
-        "beacons" => Ok(ui::beacons::WINDOW),
-        "lighting" => Ok("personal_lighting"),
-        "environment" => Ok("environment_selector"),
-        "weather" => Ok("aurora_weather"),
-        "avatarRender" => Ok(ui::avatar_render_settings::WINDOW),
-        "soundExplorer" => Ok(ui::sound_explorer::WINDOW),
-        "assetBlacklist" => Ok(ui::blacklist::WINDOW),
-        "regionTracker" => Ok(ui::region_tracker::WINDOW),
-        _ => Err("unknown panel"),
-    }
+// A new registration must supply a native body in the exhaustive dispatch below.
+// The Web shell metadata is consumed by scripts/web_panels.py.
+macro_rules! register_panels {
+    ($($variant:ident => $id:expr, [$key:literal, $($metadata:tt)*];)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Panel { $($variant,)* }
+
+        impl Panel {
+            fn parse(key: &str) -> Result<Self> {
+                match key {
+                    $($key => Ok(Self::$variant),)*
+                    _ => Err("unknown panel"),
+                }
+            }
+
+            fn identity(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $id,)*
+                }
+            }
+        }
+    };
+}
+
+include!("host_panels/catalogue.rs");
+
+// Pre-catalogue browsers have a single random id per surface.
+fn browser_id(request: &Value, key: Uuid) -> Result<Uuid> {
+    let Some(value) = request.get("client") else { return Ok(key) };
+    value
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or(INVALID)
 }
 
 fn modifiers(bits: u64) -> Modifiers {
@@ -114,6 +135,7 @@ fn input(v: &Value, tool: &str) -> Result<RawInput> {
         return Err(INVALID);
     }
     let mut raw = RawInput {
+        focused: v["focused"].as_bool().unwrap_or(true),
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
         events: vec![Event::ModifiersChanged(modifiers(v["mods"].as_u64().unwrap_or_default()))],
         ..Default::default()
@@ -282,7 +304,8 @@ impl App {
     pub(super) fn hosted_panel(&mut self, args: &Value) -> Result<Value> {
         let owner = self.hosted_scope().ok_or("not connected")?;
         let name = args["target"].as_str().ok_or(INVALID)?;
-        let tool = identity(name)?;
+        let panel = Panel::parse(name)?;
+        let tool = panel.identity();
         let request = &args["input"];
         let key = request["id"]
             .as_str()
@@ -290,6 +313,16 @@ impl App {
             .filter(|k| !k.is_nil())
             .ok_or(INVALID)?;
         let generation = request["generation"].as_u64().ok_or(INVALID)?;
+        let client = browser_id(request, key)?;
+        if request["close"] == true {
+            let windows = &mut self.host_panels.0;
+            let index = windows
+                .iter()
+                .position(|w| w.owner == owner && w.client == client && w.key == key && w.tool == tool && w.generation == generation)
+                .ok_or(RESET)?;
+            windows.remove(index);
+            return Ok(json!({"generation":generation.saturating_add(1),"open":false}));
+        }
         let mut raw = input(request, tool)?;
         if name == "follow" && !self.renew_host_follow(&request["lease"]) {
             return Ok(json!({"generation":generation.saturating_add(1),"open":false}));
@@ -299,11 +332,11 @@ impl App {
         }
         let windows = &mut self.host_panels.0;
         windows.retain(|w| w.owner == owner && w.seen.elapsed() < TTL);
-        let mut win = if let Some(i) = windows.iter().position(|w| w.key == key && w.tool == tool) {
-            if windows[i].generation != generation {
+        let mut win = if let Some(i) = windows.iter().position(|w| w.key == key) {
+            if windows[i].client != client || windows[i].tool != tool || windows[i].generation != generation {
                 return Err(RESET);
             }
-            windows.swap_remove(i)
+            windows.remove(i)
         } else {
             if generation != 0 || !request["events"].as_array().is_some_and(Vec::is_empty) {
                 return Err(RESET);
@@ -317,13 +350,10 @@ impl App {
                 }
             }
             if windows.len() >= MAX {
-                let index = windows
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, w)| w.seen)
-                    .map(|(i, _)| i)
-                    .ok_or(RESET)?;
-                windows.swap_remove(index);
+                if windows[0].seen.elapsed() < Duration::from_secs(3) {
+                    return Err("Too many open panels.");
+                }
+                windows.remove(0);
             }
             let ctx = egui::Context::default();
             self.skin.theme.apply(&ctx, super::text_scale(&self.settings));
@@ -335,6 +365,7 @@ impl App {
             Window {
                 ctx,
                 owner,
+                client,
                 key,
                 tool,
                 seen: Instant::now(),
@@ -377,8 +408,8 @@ impl App {
             return Err("Land information unavailable.");
         }
         let output = ui::icons::tool_icons(&ctx, || {
-            ctx.run_pass(raw, |ctx| match name {
-                "cameraControls" => {
+            ctx.run_pass(raw, |ctx| match panel {
+                Panel::CameraControls => {
                     let mut view = self.controls_view(&self.settings);
                     view.object_view = request["objectView"] == true;
                     ctx.root_ui(|root| {
@@ -414,7 +445,7 @@ impl App {
                         });
                     });
                 }
-                "move" => {
+                Panel::Move => {
                     let view = self.controls_view(&self.settings);
                     let mut out = ui::controls::Output::default();
                     ctx.root_ui(|root| {
@@ -426,17 +457,17 @@ impl App {
                         self.control_action(action);
                     }
                 }
-                "nativeInventory" => {
+                Panel::NativeInventory => {
                     let state = win.inventory.get_or_insert_with(Default::default);
                     if let Some(token) = state.draw(ctx, self) {
                         reveal = Some(token);
                     }
                 }
-                "nativePreferences" => {
+                Panel::NativePreferences => {
                     let state = win.preferences.get_or_insert_with(Default::default);
                     preferences_changed = state.draw(ctx, self);
                 }
-                "follow" => {
+                Panel::Follow => {
                     std::mem::swap(&mut self.follow_ui, &mut win.follow);
                     self.follow_ui.open = true;
                     self.follow_window(ctx, &p);
@@ -444,7 +475,7 @@ impl App {
                     win.open = win.follow.open && self.world.following_avatar.is_some();
                     self.follow_ui.open = false;
                 }
-                "hoverHeight" => {
+                Panel::HoverHeight => {
                     let enabled = self.world.hover_height_available();
                     let automatic_base = self.scene.automatic_hover_base(&self.world);
                     let before = self.world.hover_height.value();
@@ -469,11 +500,11 @@ impl App {
                     }
                     adjusted = changed || self.world.hover_height.value() != before;
                 }
-                "bumps" => win.bumps.show(ctx, &p, &self.world, &mut win.open),
-                "omniFilter" => win
+                Panel::Bumps => win.bumps.show(ctx, &p, &self.world, &mut win.open),
+                Panel::OmniFilter => win
                     .omni
                     .show(ctx, &p, &mut self.world.omnifilter, &mut self.settings, &mut win.open),
-                "groupTitles" => {
+                Panel::GroupTitles => {
                     // Populate through the native, deduplicated title request queue.
                     let groups = self.world.groups.groups.iter().map(|g| g.id);
                     self.world.region_titles.request_titles(groups);
@@ -488,14 +519,14 @@ impl App {
                         group = Some(super::host_social::Scope(owner).token("group", id));
                     }
                 }
-                "streamTitle" => {
+                Panel::StreamTitle => {
                     // The hosted window always has browser chrome. Render the
                     // framed ticker without changing the user's desktop mode.
                     if win.stream.hosted_title(ctx, &p, &self.stream_titles, &mut win.open) {
                         launch = Some("streamHistory");
                     }
                 }
-                "streamHistory" => {
+                Panel::StreamHistory => {
                     if win
                         .stream
                         .history(ctx, &p, &mut self.stream_titles, &mut self.settings.audio, &mut win.open)
@@ -504,14 +535,14 @@ impl App {
                         self.settings.save();
                     }
                 }
-                "cameraPosition" => {
+                Panel::CameraPosition => {
                     let previous = std::mem::replace(&mut self.panels.camera_position, true);
                     std::mem::swap(&mut self.camera_position_ui, &mut win.position);
                     adjusted = self.camera_position_window(ctx, &p);
                     std::mem::swap(&mut self.camera_position_ui, &mut win.position);
                     win.open = std::mem::replace(&mut self.panels.camera_position, previous);
                 }
-                "ownedLand" => {
+                Panel::OwnedLand => {
                     if win.generation == 0 {
                         self.world.group_money.request_owned_land();
                     }
@@ -527,14 +558,14 @@ impl App {
                         destination = Some(json!({"region":region,"grid":grid,"position":position,"teleport":teleport}));
                     }
                 }
-                "avatarRender" => {
+                Panel::AvatarRender => {
                     let previous = std::mem::replace(&mut self.panels.avatar_render_settings, true);
                     std::mem::swap(&mut self.avatar_render_settings_ui, &mut win.avatar);
                     self.avatar_render_settings_window(ctx, &p);
                     std::mem::swap(&mut self.avatar_render_settings_ui, &mut win.avatar);
                     win.open = std::mem::replace(&mut self.panels.avatar_render_settings, previous);
                 }
-                "soundExplorer" => {
+                Panel::SoundExplorer => {
                     let previous = std::mem::replace(&mut self.panels.sound_explorer, true);
                     let blacklist = std::mem::take(&mut self.panels.asset_blacklist);
                     std::mem::swap(&mut self.sound_explorer_ui, &mut win.sound);
@@ -545,7 +576,7 @@ impl App {
                     }
                     win.open = std::mem::replace(&mut self.panels.sound_explorer, previous);
                 }
-                "assetBlacklist" => {
+                Panel::AssetBlacklist => {
                     use ui::blacklist::BlacklistAction;
                     let ids = crate::world::inventory::asset_ids::AssetIds::per_frame(&self.world);
                     match win.blacklist.show(ctx, &p, &self.world.derender, &ids, &mut win.open) {
@@ -555,7 +586,7 @@ impl App {
                         None => {}
                     }
                 }
-                "regionTracker" => {
+                Panel::RegionTracker => {
                     let mut map = false;
                     let sort = self.settings.region_tracker_sort;
                     win.tracker.show(
@@ -574,8 +605,8 @@ impl App {
                         self.settings.save();
                     }
                 }
-                "beacons" => ui::beacons::show(ctx, &p, &mut win.open, &mut self.settings),
-                "lighting" => {
+                Panel::Beacons => ui::beacons::show(ctx, &p, &mut win.open, &mut self.settings),
+                Panel::Lighting => {
                     let previous = (self.panels.personal_lighting, self.lighting_was_open);
                     std::mem::swap(&mut self.env_ui, &mut win.env);
                     self.lighting_was_open = win.generation != 0;
@@ -588,7 +619,7 @@ impl App {
                     }
                     self.env_actions(action);
                 }
-                "environment" => {
+                Panel::Environment => {
                     win.env.refresh(ctx, &self.world.inventory);
                     win.env.rlva_locked = self.world.eep.rlva_locked;
                     win.env.parcel_choice = self.env_ui.parcel_choice;
@@ -620,7 +651,7 @@ impl App {
                     }
                     self.env_actions(actions);
                 }
-                "weather" => {
+                Panel::Weather => {
                     let water = self.settings.water_effects.clone();
                     win.env.show_weather(
                         ctx,
@@ -635,7 +666,6 @@ impl App {
                     self.env_ui.weather_fill |= std::mem::take(&mut win.env.weather_fill);
                     self.folders.settings_changed |= water != self.settings.water_effects;
                 }
-                _ => {}
             })
         });
         let cursor = format!("{:?}", output.platform_output.cursor_icon);
@@ -667,7 +697,7 @@ impl App {
                 }
                 adjusted = true;
             }
-            win.pad = (request["held"] == true).then_some((free, camera_output));
+            win.pad = (request["held"] == true && request["focused"] != false).then_some((free, camera_output));
         }
         if preferences_changed && let Some(state) = win.preferences.as_ref() {
             adjusted = state.apply(self)?;
@@ -684,6 +714,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn identity(name: &str) -> Result<&'static str> {
+        Panel::parse(name).map(Panel::identity)
+    }
+
+    #[test]
+    fn browser_identity_is_explicit_or_legacy_window_scoped() {
+        let key = Uuid::new_v4();
+        let client = Uuid::new_v4();
+        assert_eq!(browser_id(&json!({}), key), Ok(key));
+        assert_eq!(browser_id(&json!({"client":client.to_string()}), key), Ok(client));
+        for bad in [json!(null), json!(false), json!("bad"), json!(Uuid::nil().to_string())] {
+            assert_eq!(browser_id(&json!({"client":bad}), key), Err(INVALID));
+        }
+    }
+
     #[test]
     fn rejects_platform_access_and_unknown_panels() {
         let strip = json!({"width":300,"height":32,"events":[]});

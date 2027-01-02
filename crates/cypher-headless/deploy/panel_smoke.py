@@ -67,6 +67,7 @@ def check(page, proc, names):
         return json.loads(payload)
 
     calls, errors, failures, catalog = [], [], [], []
+    panels = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
 
     def respond(route):
@@ -89,6 +90,9 @@ def check(page, proc, names):
                 and body["target"] in {"nativePreferences", "nativeInventory", "cameraControls", "cameraPosition"}
             ):
                 data = body["input"]
+                panels.append((body["target"], data))
+                if data.get("close"):
+                    return route.fulfill(json={"open": False, "generation": data["generation"] + 1})
                 events = data["events"]
                 calls.append((body["target"], events, 0))
                 released = any(
@@ -168,6 +172,12 @@ def check(page, proc, names):
         flush=True,
     )
     if not proc:
+        assert page.evaluate("""() => Object.entries(nativePanelCatalogue).every(
+          ([name, panel]) =>
+            document.querySelectorAll("#window-" + name + " #panel-" + name).length === 1 &&
+            (!panel.menu || document.querySelectorAll(
+              '#nativeCommands [data-open="' + name + '"]').length === 1)
+        )""")
         # Exercise the real floater registration and input bridge offline. The
         # optional native demo peer below checks the actual egui widgets.
         assert (
@@ -206,7 +216,28 @@ def check(page, proc, names):
         )
         camera.click(position={"x": 45, "y": 35})
         page.locator("#panel-cameraPosition canvas[data-keyboard]").wait_for()
+        camera.focus()
+        page.keyboard.down("ArrowRight")
+        page.locator("#panel-cameraPosition canvas").focus()
+        page.keyboard.up("ArrowRight")
+        for _ in range(60):
+            if any(event["t"] == "key" and not event["down"] and event["value"] == "ArrowRight"
+                   for name, data in panels if name == "cameraControls" and not data["focused"]
+                   for event in data["events"]):
+                break
+            page.wait_for_timeout(50)
+        else:
+            raise AssertionError("Focus transfer did not release the held key")
+        assert len({data["client"] for _, data in panels}) == 1
+        assert len({data["id"] for name, data in panels if name.startswith("camera")}) == 2
         page.evaluate("desktop.close('cameraPosition');desktop.close('cameraControls')")
+        for _ in range(60):
+            if any(name == "cameraControls" and data.get("close") for name, data in panels):
+                break
+            page.wait_for_timeout(50)
+        else:
+            raise AssertionError("Camera close never released the native surface")
+        print("PASS shared client, independent surfaces, focus transfer and explicit close", flush=True)
         print("PASS Camera Controls opens Camera Position", flush=True)
         assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 1
         page.evaluate("openTool('nativeInventory')")
@@ -226,6 +257,47 @@ def check(page, proc, names):
         assert not errors, errors
         page.evaluate("desktop.close('folders');desktop.close('nativeInventory')")
         print("PASS Viewer Inventory and opaque transfer to catalog", flush=True)
+        # Delay the first panel reply across an account switch. A late
+        # launch must be ignored, and cleanup routed to its original account.
+        result = page.evaluate("""async packet => {
+          const requests = [], launches = [];
+          let reply;
+          const pending = new Promise(resolve => { reply = resolve; });
+          const send = async (scope, target, input) => {
+            requests.push({ scope, input });
+            if (input.close) return;
+            if (scope.instance === "a") return pending;
+            return { generation: input.generation + 1, packet, open: true };
+          };
+          const host = createNativePanels(send, name => launches.push(name), () => {});
+          const names = new Set(["cameraControls"]);
+          const root = document.getElementById("panel-cameraControls");
+          document.body.append(root);
+          root.style.cssText = "display:block;width:400px;height:400px";
+          async function until(test) {
+            for (let i = 0; i < 250; i++) {
+              if (test()) return;
+              await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            throw Error("Timed out waiting for panel lifecycle");
+          }
+          host.update(names, { name: "first", instance: "a" });
+          await until(() => requests.length);
+          host.update(names, { name: "second", instance: "b" });
+          await until(() => root.querySelector("canvas[data-keyboard]"));
+          reply({ generation: 1, open: true, launch: "cameraPosition", packet });
+          await until(() => requests.some(r => r.scope.instance === "a" && r.input.close));
+          host.update(new Set(), null);
+          return { requests, launches };
+        }""", sample())
+        assert not result["launches"]
+        requests = result["requests"]
+        first = requests[0]["input"]
+        retired = next(r for r in requests if r["input"].get("close") and r["scope"]["instance"] == "a")
+        assert retired["input"]["id"] == first["id"] and retired["input"]["generation"] == 1
+        assert all(r["input"]["client"] != first["client"] for r in requests if r["scope"]["instance"] == "b")
+        assert not errors, errors
+        print("PASS delayed frame retired under original account without a stale launch", flush=True)
         return
     for body in [
         {"op": "calculate", "query": "calc 6*7"},

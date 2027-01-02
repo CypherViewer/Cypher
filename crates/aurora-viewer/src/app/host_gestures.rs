@@ -363,9 +363,9 @@ impl App {
                 if let Some(gfx) = &self.gfx {
                     let (w, h) = gfx.renderer.size();
                     let factor = w as f32 / width;
-                    let [x, y] = match absolute {
-                        Some([x, y]) => [x * w.saturating_sub(1) as f32, y * h.saturating_sub(1) as f32],
-                        None => [self.cursor_pos.0 + dx * factor, self.cursor_pos.1 + dy * factor],
+                    let (x, y) = match absolute {
+                        Some([x, y]) => super::host_pick::frame_pixel((x, y), (w, h)),
+                        None => (self.cursor_pos.0 + dx * factor, self.cursor_pos.1 + dy * factor),
                     };
                     self.cursor_pos = (x.clamp(0., w.saturating_sub(1) as f32), y.clamp(0., h.saturating_sub(1) as f32));
                     g.vertical = op["ctrl"] == true && op["shift"] != true;

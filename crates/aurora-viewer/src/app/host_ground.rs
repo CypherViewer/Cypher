@@ -147,7 +147,7 @@ impl App {
     pub(super) fn scene_pick(&self, op: &Value, pick: &super::click_pick::Picked, avatar: Option<Uuid>) -> Option<ScenePick> {
         let (w, h) = self.gfx.as_ref()?.renderer.size();
         let (u, v) = point_args(op).ok()?;
-        let cursor = (u * w.saturating_sub(1) as f32, v * h.saturating_sub(1) as f32);
+        let cursor = super::host_pick::frame_pixel((u, v), (w, h));
         let point = if let Some(id) = avatar {
             let idx = self.world.objects.index_of_uuid(&id)?;
             let (_, object) =
@@ -256,7 +256,7 @@ impl App {
         }
         let (u, v) = point_args(input)?;
         let (w, h) = self.gfx.as_ref().ok_or(GROUND)?.renderer.size();
-        let cursor = (u * w.saturating_sub(1) as f32, v * h.saturating_sub(1) as f32);
+        let cursor = super::host_pick::frame_pixel((u, v), (w, h));
         if self.scene.hud_menu_pick(&self.world, cursor, self.build.open).is_some() {
             return Err(GROUND);
         }

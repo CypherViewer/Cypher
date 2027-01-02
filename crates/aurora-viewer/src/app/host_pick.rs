@@ -10,6 +10,12 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Browser coordinates cover the displayed world frame, excluding the
+/// letterbox. Both endpoints must land on a pixel inside the render target.
+pub(super) fn frame_pixel((u, v): (f32, f32), (width, height): (u32, u32)) -> (f32, f32) {
+    (u * width.saturating_sub(1) as f32, v * height.saturating_sub(1) as f32)
+}
+
 struct Pick {
     ticket: u64,
     depth: Option<u64>,
@@ -23,6 +29,7 @@ struct Pick {
 pub(super) struct Batch {
     owner: Uuid,
     region: Option<u64>,
+    size: (u32, u32),
     at: Instant,
     queries: Vec<Pick>,
 }
@@ -69,11 +76,11 @@ impl App {
                 return Ok(Some(VecDeque::new()));
             }
             let owner = self.hosted_scope().ok_or("not connected")?;
+            let size = self.gfx.as_ref().ok_or("camera unavailable")?.renderer.size();
             let mut queries = Vec::with_capacity(requests.len());
             for (u, v, focus, right) in requests {
                 let g = self.gfx.as_mut().ok_or("camera unavailable")?;
-                let (w, h) = g.renderer.size();
-                let (x, y) = (u * w.saturating_sub(1) as f32, v * h.saturating_sub(1) as f32);
+                let (x, y) = frame_pixel((u, v), size);
                 let ray = g.renderer.cursor_ray(x, y);
                 let through_ignored = !right && !self.build.open && ray.is_some_and(|r| self.scene.may_pick_ignored(r));
                 let mode = if through_ignored {
@@ -104,6 +111,7 @@ impl App {
             self.host_pick = Some(Batch {
                 owner,
                 region: self.world.main_region,
+                size,
                 at: Instant::now(),
                 queries,
             });
@@ -115,6 +123,10 @@ impl App {
             return Err("Camera pick timed out.");
         }
         let Some(g) = self.gfx.as_mut() else { return Ok(None) };
+        if batch.size != g.renderer.size() {
+            self.cancel_hosted_pick();
+            return Err("Viewport resized during pick.");
+        }
         for p in &mut batch.queries {
             if let Some(t) = p.depth
                 && let Some(point) = g.renderer.take_pick(t)
@@ -150,5 +162,18 @@ impl App {
             hits.push_back(self.rlva_filter_pick(pick).ok_or("Pick unavailable.")?);
         }
         Ok(Some(hits))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_pixel;
+
+    #[test]
+    fn frame_coordinates_use_pixel_centres_at_both_edges() {
+        assert_eq!(frame_pixel((0., 0.), (1920, 1080)), (0., 0.));
+        assert_eq!(frame_pixel((1., 1.), (1080, 1920)), (1079., 1919.));
+        assert_eq!(frame_pixel((0.5, 0.25), (801, 601)), (400., 150.));
+        assert_eq!(frame_pixel((1., 1.), (0, 1)), (0., 0.));
     }
 }
