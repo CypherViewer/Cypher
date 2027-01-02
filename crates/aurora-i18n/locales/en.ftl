@@ -4743,6 +4743,7 @@ ui-context-send-im = Send IM
 ui-contacts-send-im = Send IM
 ui-inventory-dialogs-give-to = Give to
 ui-inventory-dialogs-give = Give
+fs-mcp-give-original-warning = Give “{ $item }” to { $recipient }? Any no-copy originals may leave your inventory permanently.
 ui-inventory-dialogs-give-to-many = { $name } + { $count ->
     [one] { $number } person
    *[other] { $number } people

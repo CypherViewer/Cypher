@@ -12,7 +12,7 @@ fn resolve() -> Value {
 fn offer() -> Value {
     json!({
         "type":"object","additionalProperties":false,
-        "properties":{"avatar_id":{"type":"string","format":"uuid"},"id":{"type":"string","format":"uuid"}},
+        "properties":{"avatar_id":{"type":"string","format":"uuid"},"id":{"type":"string","format":"uuid"},"allow_no_copy":{"type":"boolean","default":false,"description":"Explicitly authorize losing any transferable no-copy originals in the item or folder. Leave unset to reject offers containing protected originals."}},
         "required":["avatar_id","id"]
     })
 }
@@ -39,7 +39,7 @@ pub const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "inventory_offer",
-        description: "Offer a transferable, copyable inventory item or fully loaded folder to one resolved avatar by UUID. Queued is not delivered. Match transaction_id on the receiving session with inventory_offers_list before deciding to retry.",
+        description: "Offer a transferable inventory item or fully loaded eligible folder to one resolved avatar by UUID. No-copy originals require allow_no_copy=true after the loss warning and native confirmation in interactive mode. Queued is not delivered. Match transaction_id on the receiving session with inventory_offers_list, check the sender inventory for originals and consult assistant_operation_status with the original request ID. Never automatically retry uncertain gifts.",
         class: Some(Class::Move),
         also: Some(Class::Interact),
         group: DISTRIBUTION,
