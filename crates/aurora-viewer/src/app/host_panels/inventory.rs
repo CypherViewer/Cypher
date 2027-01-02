@@ -57,6 +57,10 @@ fn eligible(inv: &Inventory, protected: &HashSet<Uuid>, id: Uuid) -> bool {
 }
 
 impl State {
+    pub(super) fn fit_width(&self) -> Option<f32> {
+        self.prefs.as_ref()?.dual_panel.then_some(inventory::DUAL_SIZE.x)
+    }
+
     pub(super) fn clipboard_input(&mut self, events: &[egui::Event]) {
         self.main.clipboard_input(events);
     }

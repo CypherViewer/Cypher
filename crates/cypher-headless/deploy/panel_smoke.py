@@ -65,8 +65,8 @@ def inventory_frames(page):
             urls = page.evaluate(
                 """async ([frames, software]) => {
                     const canvas = document.createElement("canvas");
-                    canvas.width = 900;
-                    canvas.height = 600;
+                    canvas.width = 440;
+                    canvas.height = 570;
                     const painter = cypherPanelPainter(canvas, software);
                     // The native body is transparent over the shell's panel.
                     const capture = canvas.cloneNode();
@@ -75,6 +75,11 @@ def inventory_frames(page):
                     const captures = [];
                     try {
                         for (const frame of frames) {
+                            if (captures.length === frames.length - 1) {
+                                canvas.width = capture.width = 900;
+                                canvas.height = capture.height = 600;
+                                ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim();
+                            }
                             painter.draw(await cypherPanelFrame(frame));
                             ctx.fillRect(0, 0, capture.width, capture.height);
                             ctx.drawImage(canvas, 0, 0);
@@ -151,6 +156,7 @@ def check(page, proc, names):
                         )
                         else None,
                         "adjusted": released and body["target"] == "nativePreferences",
+                        "fitWidth": 900 if body["target"] == "nativeInventory" and data["generation"] else None,
                         "reveal": "synthetic-handoff"
                         if data.get("reveal") and body["target"] == "nativeInventory"
                         else None,
@@ -297,6 +303,7 @@ def check(page, proc, names):
         assert not any(e["t"] == "text" for name, events, _ in calls
                        if name == "nativeInventory" for e in events)
         assert not page.locator("#window-folders").is_visible()
+        assert page.locator("#window-nativeInventory").bounding_box()["width"] >= 900
         page.locator("#window-nativeInventory .windowSwitch").click()
         page.locator("#window-folders").wait_for(state="visible")
         for _ in range(20):

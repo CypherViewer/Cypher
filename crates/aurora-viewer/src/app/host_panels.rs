@@ -617,7 +617,8 @@ impl App {
             adjusted = state.apply(self)?;
         }
         win.generation += 1;
-        let reply = json!({"reveal":reveal,"group":group,"destination":destination,"adjusted":adjusted,"generation":win.generation,"open":win.open,"launch":launch,"tracked":tracked,"cursor":cursor,"keyboard":keyboard,"packet":packet});
+        let fit_width = win.inventory.as_deref().and_then(inventory::State::fit_width);
+        let reply = json!({"fitWidth":fit_width,"reveal":reveal,"group":group,"destination":destination,"adjusted":adjusted,"generation":win.generation,"open":win.open,"launch":launch,"tracked":tracked,"cursor":cursor,"keyboard":keyboard,"packet":packet});
         if win.open {
             self.host_panels.0.push(win)
         }

@@ -341,7 +341,7 @@ function cypherPanelSoftware(canvas) {
   };
 }
 
-function createNativePanels(send, open, close) {
+function createNativePanels(send, open, close, fitWidth) {
   const panels = new Map();
   let session = null;
   let followLease = null;
@@ -370,7 +370,7 @@ function createNativePanels(send, open, close) {
     const root = document.getElementById("panel-" + name);
     const canvas = document.createElement("canvas"),
       feedback = document.createElement("div");
-    let reveal = false;
+    let reveal = false, borrowedWidth = 0;
     const entry = {
       canvas, destroy, release: releasePanel,
       revealSelection() {
@@ -413,6 +413,7 @@ function createNativePanels(send, open, close) {
       if (disposed) return;
       releasePanel();
       disposed = true;
+      if (borrowedWidth) fitWidth?.(name, 0);
       if (!busy) retire();
       if (lease) {
         if (followLease === lease) followLease = null;
@@ -471,7 +472,7 @@ function createNativePanels(send, open, close) {
         return;
       }
       busy = true;
-      const width = Math.min(1800, Math.max(minW, root.clientWidth)),
+      const width = Math.min(1800, Math.max(minW, borrowedWidth, root.clientWidth)),
         height = Math.min(1400, Math.max(minH, root.clientHeight));
       const batch = events.splice(0, 40);
       // Wait until the selection click has reached this exact surface.
@@ -524,6 +525,13 @@ function createNativePanels(send, open, close) {
             Crosshair: "crosshair",
             NotAllowed: "not-allowed",
           }[frame.cursor] || "default";
+        // Borrow space for split panes without replacing the user's saved
+        // single-pane rectangle. Small screens can scroll the native body.
+        const wanted = Number.isFinite(frame.fitWidth) ? Math.min(1800, Math.max(0, frame.fitWidth)) : 0;
+        if (borrowedWidth !== wanted) {
+          borrowedWidth = wanted;
+          fitWidth?.(name, wanted);
+        }
         canvas.dataset.keyboard = frame.keyboard ? "true" : "false";
         if (name === "cameraControls" && document.activeElement === canvas && document.hasFocus()) {
           if (frame.launch === "objectView" || frame.launch === "mouselook")

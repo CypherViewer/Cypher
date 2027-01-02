@@ -1002,6 +1002,7 @@ const nativePanels = createNativePanels(
   (scope, target, input) => api("action", { ...scope, op: "panel", target, input }),
   openTool,
   (key) => desktop.close(key),
+  desktop.fitWidth,
 );
 document.addEventListener("cypher-resident-profile", () => openTool("profile"));
 document.addEventListener("cypher-social-open", (e) => {

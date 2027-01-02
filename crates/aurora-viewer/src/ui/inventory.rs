@@ -886,7 +886,7 @@ pub fn resize_for_dual(ctx: &egui::Context, dual: bool) {
     super::widgets::size_floater(ctx, "inventory", size);
 }
 
-const DUAL_SIZE: Vec2 = Vec2::new(900.0, 600.0);
+pub(crate) const DUAL_SIZE: Vec2 = Vec2::new(900.0, 600.0);
 const DUAL_COMPACT_WIDTH: f32 = 520.0;
 
 /// A window made from a tab: an explorer at the medium width.
@@ -8412,14 +8412,15 @@ mod tests {
             let skin_ctx = egui::Context::default();
             let icons = Icons::load(if hosted { &skin_ctx } else { &ctx }, None);
             let icons = if hosted {
-                frames.screen_size = egui::vec2(900.0, 600.0);
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cypher_tool_body"), egui::Id::unique("inventory")));
                 icons.hosted()
             } else {
                 icons
             };
             let mut world = World::new(std::sync::Arc::new(crate::scene::avatar::AvatarLibrary::load()));
-            crate::world::appearance::seed_demo(&mut world.inventory, crate::demo::DEMO_AGENT);
+            world.agent_id = Uuid::from_u128(2);
+            world.inventory = view_inventory(false);
+            world.inventory.owner = world.agent_id;
             let mut st = InventoryUi::default();
             let mut dual = InventoryUi::dual_pane();
             let mut prefs = InventoryPreferences::default();
@@ -8428,6 +8429,9 @@ mod tests {
             let mut digest = None;
             let mut packets = Vec::new();
             let mut frame = |st: &mut InventoryUi, mut dual: Option<&mut InventoryUi>, events: Vec<egui::Event>| {
+                if hosted {
+                    frames.screen_size = if dual.is_some() { DUAL_SIZE } else { DEFAULT_SIZE };
+                }
                 let mut actions = Vec::new();
                 let draw = |ctx: &egui::Context| {
                     actions = show(
@@ -8461,6 +8465,7 @@ mod tests {
                 frame(&mut st, None, Vec::new());
             }
             assert!(!st.dual_layout, "classic={classic}");
+            assert!(!st.visible.is_empty(), "single pane needs inventory rows, classic={classic}");
             let pos = ctx
                 .data(|d| d.get_temp::<egui::Rect>(button_id))
                 .expect("the main window draws the button")
@@ -8482,6 +8487,10 @@ mod tests {
             assert!(asked, "classic={classic}: the click asks for the layout");
             let actions = frame(&mut st, Some(&mut dual), Vec::new());
             assert!(st.dual_layout, "classic={classic}: lit in the layout");
+            assert!(
+                !st.visible.is_empty() && !dual.visible.is_empty(),
+                "both panes need rows, classic={classic}"
+            );
             assert!(
                 !actions.iter().any(|a| matches!(a, InvAction::DualPanel)),
                 "classic={classic}: asked once"
