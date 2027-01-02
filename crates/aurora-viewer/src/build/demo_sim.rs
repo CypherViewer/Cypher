@@ -403,7 +403,7 @@ impl DemoSim {
                 local_ids,
                 destination,
                 ..
-            } if *destination == aurora_net::build::derez::TRASH || *destination == aurora_net::build::derez::RETURN_TO_OWNER => {
+            } if *destination == aurora_net::build::derez::RETURN_TO_OWNER => {
                 vec![NetEvent::ObjectsKilled {
                     handle: *handle,
                     local_ids: local_ids.clone(),
@@ -420,9 +420,15 @@ impl DemoSim {
                 destination_id,
                 ..
             } if *destination == aurora_net::build::derez::TAKE_INTO_AGENT_INVENTORY
-                || *destination == aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY =>
+                || *destination == aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY
+                || *destination == aurora_net::build::derez::TRASH =>
             {
-                let ids = Self::uuids(world, *handle, local_ids);
+                let mut ids = Self::uuids(world, *handle, local_ids);
+                if *destination == aurora_net::build::derez::TRASH {
+                    // Native Delete returns someone else's object to its owner.
+                    // Only our own objects can create items in our demo Trash.
+                    ids.retain(|id| !destination_id.is_nil() && owner_of(world, *id) == world.agent_id);
+                }
                 let items = ids
                     .first()
                     .map(|id| aurora_net::inventory::InvItem {
@@ -443,12 +449,15 @@ impl DemoSim {
                     })
                     .into_iter()
                     .collect();
-                let mut events = vec![NetEvent::InventoryUpdated {
-                    bulk: false,
-                    folders: Vec::new(),
-                    items,
-                }];
-                if *destination == aurora_net::build::derez::TAKE_INTO_AGENT_INVENTORY {
+                let mut events = Vec::new();
+                if *destination != aurora_net::build::derez::TRASH || !ids.is_empty() {
+                    events.push(NetEvent::InventoryUpdated {
+                        bulk: false,
+                        folders: Vec::new(),
+                        items,
+                    });
+                }
+                if *destination != aurora_net::build::derez::ACQUIRE_TO_AGENT_INVENTORY {
                     events.push(NetEvent::ObjectsKilled {
                         handle: *handle,
                         local_ids: local_ids.clone(),
