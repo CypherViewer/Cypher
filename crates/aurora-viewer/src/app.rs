@@ -11475,9 +11475,8 @@ impl App {
         // An empty nearby chat bar can retain keyboard focus while the user
         // watches or drives with explicit MCP movement. Other text fields,
         // active composition, web/media, menus and modals keep their protection.
-        let idle_chat = self.chat_ui.input.is_empty()
-            && !self.ime_preedit
-            && self.egui_ctx.memory(|m| m.has_focus(ui::chat::bar_input_id()));
+        let idle_chat =
+            self.chat_ui.input.is_empty() && !self.ime_preedit && self.egui_ctx.memory(|m| m.has_focus(ui::chat::bar_input_id()));
         let protected_ui = web_or_popup || self.egui_ctx.memory(|m| m.top_modal_layer().is_some());
         let automation_typing = mcp_keyboard_focus_blocks(typing, self.mcp_input_focused(), idle_chat, protected_ui);
         let automation_allowed = self.mcp_held_input_allowed() && !automation_typing && !manual_input && self.autopilot.is_none();
@@ -13010,7 +13009,10 @@ impl App {
             );
         }
         // Deterministic keyboard focus for MCP held-movement regression tests.
-        if self.demo && self.frame_count == 700 && let Ok(mode) = std::env::var("AURORA_DEMO_MCP_CHAT_FOCUS") {
+        if self.demo
+            && self.frame_count == 700
+            && let Ok(mode) = std::env::var("AURORA_DEMO_MCP_CHAT_FOCUS")
+        {
             match mode.as_str() {
                 "idle" => {
                     self.chat_ui.input.clear();
