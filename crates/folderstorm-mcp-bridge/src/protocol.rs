@@ -360,7 +360,7 @@ impl ToolSpec {
 /// Calls that ask the user even when their classes are on Allow. Never
 /// still refuses them. (A picture with the viewer's windows used to be one:
 /// it is refused now, folderstorm/plans/mcp.md, "Other residents".)
-pub fn always_asks(tool: &str, _arguments: &Value) -> bool {
+pub fn always_asks(tool: &str, arguments: &Value) -> bool {
     // Folderstorm: a teleport never happens without the user seeing where
     navigation::always_asks(tool)
         // Folderstorm: removing from an object, taking an object (mcp-objects.md)
@@ -369,6 +369,7 @@ pub fn always_asks(tool: &str, _arguments: &Value) -> bool {
         || script_testing::always_asks(tool)
         // Folderstorm: a pose file saved (mcp-gestures.md)
         || posing::always_asks(tool)
+        || (tool == "inventory_offer" && arguments["allow_no_copy"] == true)
 }
 
 /// Result caps the viewer applies (and the schemas advertise).

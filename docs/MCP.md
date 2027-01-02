@@ -194,6 +194,32 @@ directory, `--mcp-api` and a dedicated profile. Run
 It checks the pinned demo login, combines six panels into several linksets,
 separates selected prims, then checks every original transform.
 
+### Give inventory to another avatar
+
+Resolve the recipient with `avatar_resolve` first and verify the account
+name. Use `inventory_offer` with the exact recipient and item or folder UUIDs
+plus a unique `client_request_id`. Copyable gifts retain their normal behavior.
+If the inventory includes transferable no-copy originals, the default offer
+is refused with a warning identifying its recipient. After confirming the
+possible permanent loss of those originals, submit a new request with
+`"allow_no_copy":true`. Interactive mode displays the loss warning and
+asks the resident before the send. Cancelling this confirmation leaves
+their inventory unchanged. In autonomous mode the explicit flag is the
+caller's confirmation.
+
+Folders must be fully loaded, ordinary personal folders with all entries
+eligible to give. Links, worn and protected entries, Trash, non-transferable
+items, and folders exceeding the native offer size limit are refused.
+Eligible mixed Copy and no-copy folders may be gifted to one resident.
+
+A queued result only reports local dispatch. Match the transaction ID
+in the recipient's `inventory_offers_list` with the kept entry in their
+inventory and check the sender for removed originals. Consult
+`assistant_operation_status` with the original request ID after an uncertain
+response. An original undergoing reconciliation is reported as
+`checking_original`. Neither state proves recipient delivery. Do not
+automatically retry; reconcile the original and recipient inventory first.
+
 ### Recover from failures
 
 - Use returned object and inventory UUIDs, because names can be duplicated. Read fresh revisions and snapshots before changes that require them.
