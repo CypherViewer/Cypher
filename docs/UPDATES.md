@@ -342,6 +342,13 @@ viewer's executable replaced. Links among those entries, and a folder at the
 root of a drive, are refused, as is a viewer without its executable bit.
 Development builds never update.
 
+Desktop packages compatible with the 0.2.0 updater place the pinned Luau
+compiler inside `assets/luau`. Existing installations can retain their old
+adjacent compiler because that file is outside the old updater's package
+allow-list; the new viewer and sidecar prefer the packaged compiler under
+assets. The release pipeline checks the legacy package layout before signing,
+so an older viewer can apply an ordinary update without loosening its checks.
+
 After the agreement to restart, a copy of the viewer acts as a helper
 outside the installed folder. It waits for the end of the parent (a Windows
 handle, or the parent's `/proc` entry on Linux, with its start time so that a

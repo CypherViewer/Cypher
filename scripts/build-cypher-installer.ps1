@@ -17,6 +17,8 @@ try {
     & (Join-Path $PSScriptRoot 'package.ps1') -Exe $ViewerExe -Out $payload -Source $source -McpExe $McpExe
     $original = Join-Path $payload ([IO.Path]::GetFileName($ViewerExe))
     if ([IO.Path]::GetFileName($original) -ne 'cypher-viewer.exe') { Rename-Item -LiteralPath $original -NewName 'cypher-viewer.exe' }
+    python -B (Join-Path $PSScriptRoot 'check_update_layout.py') $payload --platform windows
+    if ($LASTEXITCODE -ne 0) { throw '0.2.0 updater compatibility check failed.' }
     $zip = Join-Path $staging 'Cypher-payload.zip'
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -CompressionLevel Optimal
     $installer = Join-Path $Out 'Cypher-Setup.exe'

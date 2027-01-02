@@ -134,12 +134,12 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($Payload, $stage)
     $required = @('cypher-viewer.exe','LICENSE','README.md','docs/QUICKSTART.md','docs/UPDATES.md')
     if ($WithoutMcp) {
-        foreach ($name in @('cypher-mcp.exe','tailslide.exe','luau-compile.exe')) {
+        foreach ($name in @('cypher-mcp.exe','tailslide.exe','luau-compile.exe','assets/luau/luau-compile.exe')) {
             $binary = Join-Path $stage $name
             if (Test-Path -LiteralPath $binary -PathType Leaf) { Remove-Item -LiteralPath $binary }
         }
     } else {
-        $required += @('cypher-mcp.exe','tailslide.exe','luau-compile.exe','assets/luau/LICENSE.txt','assets/luau/lua_LICENSE.txt','docs/MCP.md','docs/TAILSLIDE.md','assets/tailslide/LICENSE')
+        $required += @('cypher-mcp.exe','tailslide.exe','assets/luau/luau-compile.exe','assets/luau/LICENSE.txt','assets/luau/lua_LICENSE.txt','docs/MCP.md','docs/TAILSLIDE.md','assets/tailslide/LICENSE')
     }
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $file) -PathType Leaf)) { throw "Missing payload file: $file" }

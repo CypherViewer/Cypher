@@ -65,8 +65,16 @@ if ($McpExe) {
     & $python (Join-Path $Source 'scripts/prepare-luau.py')
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the pinned Luau compiler.' }
     $luau = if ($windows) { 'luau-compile.exe' } else { 'luau-compile' }
-    Copy-Item -LiteralPath (Join-Path $Source "target/luau/$luau") -Destination $Out -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $Source 'packaging/licenses/luau') -Destination (Join-Path $Out 'assets/luau') -Recurse -ErrorAction Stop
+    # Keep the compiler under a root entry accepted by the shipped 0.2.0 updater.
+    $luauOut = Join-Path $Out 'assets/luau'
+    New-Item -ItemType Directory -Force -Path $luauOut -ErrorAction Stop | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $Source 'packaging/licenses/luau') -File -ErrorAction Stop |
+        Copy-Item -Destination $luauOut -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $Source "target/luau/$luau") -Destination $luauOut -ErrorAction Stop
+    if (-not $windows) {
+        & chmod 755 (Join-Path $luauOut $luau)
+        if ($LASTEXITCODE -ne 0) { throw 'Could not mark the packaged Luau compiler executable.' }
+    }
     $compilerNotices = Join-Path $Out 'assets/tailslide'
     New-Item -ItemType Directory -Force -Path $compilerNotices | Out-Null
     foreach ($notice in @('LICENSE', 'NOTICE.txt', 'THIRD-PARTY-NOTICES.txt', 'REVISION.txt')) {
