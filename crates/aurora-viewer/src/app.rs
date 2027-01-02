@@ -13009,6 +13009,20 @@ impl App {
                 self.chat_ui.draft_mut(self.chat_ui.selected)
             );
         }
+        // Deterministic keyboard focus for MCP held-movement regression tests.
+        if self.demo && self.frame_count == 700 && let Ok(mode) = std::env::var("AURORA_DEMO_MCP_CHAT_FOCUS") {
+            match mode.as_str() {
+                "idle" => {
+                    self.chat_ui.input.clear();
+                    self.chat_ui.focus_request = true;
+                }
+                "draft" => {
+                    self.chat_ui.input = "Unsent demo draft".into();
+                    self.chat_ui.focus_request = true;
+                }
+                _ => {}
+            }
+        }
         // AURORA_DEMO_SPELLING=menu|replace: the chat bar takes the keyboard,
         // its caret at the end
         if self.demo
