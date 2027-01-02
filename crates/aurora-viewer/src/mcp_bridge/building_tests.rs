@@ -5253,3 +5253,94 @@ fn unsupported_specialist_build_writes_are_refused_before_any_send() {
     assert_eq!(code(plan(&mut desk, &world, SHAPE, args, now)), ErrorCode::InvalidArguments);
     assert!(run(&mut desk, &world, now).is_none());
 }
+
+#[test]
+fn delete_owned_root_and_linkset_to_trash_with_confirmation_and_idempotent_receipt() {
+    use folderstorm_mcp_bridge::protocol::building::{EDIT, LINK};
+
+    let mut world = plaza();
+    let trash = actions::system(&world.inventory, 14).expect("Trash");
+    let mut desk = desk_with(allow_all());
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    let now = Instant::now();
+    let ids = demo_roots(&mut world, 4);
+
+    let link_args = link_request(&mut desk, &world, &ids[..2], "delete-pair", now);
+    let (link, answer) = call(LINK, link_args);
+    desk.take(link, &ctx(&world), now);
+    let command = sent(run(&mut desk, &world, now)).command;
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    desk.tick_reads(&world, now);
+    assert_eq!(answered(&answer).expect("linkset")["done"], true);
+
+    let mut child_args = link_request(&mut desk, &world, &ids[1..2], "delete-child", now);
+    child_args["action"] = json!("delete");
+    assert!(plan(&mut desk, &world, EDIT, child_args, now).is_err());
+
+    for (offset, root) in [(0, ids[0]), (2, ids[2])] {
+        let mut args = link_read(&mut desk, &world, root, now);
+        args["action"] = json!("delete");
+        args["client_request_id"] = json!(format!("delete-refused-{offset}"));
+        let (request, answer) = call(EDIT, args.clone());
+        desk.take(request, &ctx(&world), now);
+        let question = desk.question(now).expect("delete confirmation");
+        assert!(question.summary.to_lowercase().contains("delete"));
+        desk.decide(question.number, false);
+        assert!(run(&mut desk, &world, now).is_none());
+        assert!(answered(&answer).is_err());
+        assert!(world.objects.index_of_uuid(&root).is_some());
+
+        args["client_request_id"] = json!(format!("delete-approved-{offset}"));
+        let previous_trash = world.inventory.folders[&trash].items.len();
+        let (request, answer) = call(EDIT, args.clone());
+        desk.take(request, &ctx(&world), now);
+        let question = desk.question(now).expect("delete confirmation");
+        desk.decide(question.number, true);
+        let command = sent(run(&mut desk, &world, now)).command;
+        assert!(matches!(&command, BuildCmd::DeRez { destination, destination_id, local_ids, .. }
+            if *destination == aurora_net::build::derez::TRASH && *destination_id == trash && local_ids.len() == 1));
+        assert!(answer.try_recv().is_err(), "no success before the delete is observed");
+        for event in sim.reply(&world, &command) {
+            let _ = world.apply(event);
+        }
+        desk.tick_reads(&world, now);
+        let result = answered(&answer).expect("delete observed");
+        assert_eq!(result["done"], true);
+        assert_eq!(result["trash_folder_id"], json!(trash));
+        assert_eq!(world.inventory.folders[&trash].items.len(), previous_trash + 1);
+        assert!(world.objects.index_of_uuid(&root).is_none());
+        assert!(world.objects.index_of_uuid(&ids[3]).is_some(), "neighbor remains");
+        if offset == 0 {
+            assert!(world.objects.index_of_uuid(&ids[1]).is_none(), "whole linkset removed");
+            assert!(world.objects.index_of_uuid(&ids[2]).is_some());
+        }
+        let (duplicate, answer) = call(EDIT, args);
+        desk.take(duplicate, &ctx(&world), now);
+        assert_eq!(answered(&answer).expect("receipt")["duplicate"], true);
+        assert!(run(&mut desk, &world, now).is_none());
+    }
+}
+
+#[test]
+fn native_demo_delete_of_other_owned_object_does_not_add_to_our_trash() {
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = STRANGER;
+    let trash = actions::system(&world.inventory, 14).expect("Trash");
+    let before = world.inventory.folders[&trash].items.len();
+    let handle = world.objects.get(index(&world)).expect("demo object").key.region;
+    let command = BuildCmd::DeRez {
+        handle,
+        local_ids: vec![BOX_LOCAL],
+        destination: aurora_net::build::derez::TRASH,
+        destination_id: trash,
+        group_id: world.groups.active,
+    };
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    assert!(world.objects.index_of_uuid(&the_box()).is_none());
+    assert_eq!(world.inventory.folders[&trash].items.len(), before);
+}

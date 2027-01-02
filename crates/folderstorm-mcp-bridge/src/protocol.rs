@@ -369,6 +369,7 @@ pub fn always_asks(tool: &str, arguments: &Value) -> bool {
         || script_testing::always_asks(tool)
         // Folderstorm: a pose file saved (mcp-gestures.md)
         || posing::always_asks(tool)
+        || (tool == building::EDIT && arguments["action"] == "delete")
         || (tool == "inventory_offer" && arguments["allow_no_copy"] == true)
 }
 

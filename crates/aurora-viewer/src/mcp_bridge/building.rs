@@ -685,7 +685,10 @@ enum Expect {
         previous_serial: u64,
     },
     Linkset(linksets::Topology),
-    Removed(u64),
+    Removed {
+        region: u64,
+        members: Vec<Uuid>,
+    },
     NextOwner(u32),
     General(general::Readback),
     Media(media::Readback),
@@ -1451,6 +1454,11 @@ impl Building {
             "delete" | "return" => {
                 if t.idx != t.root_idx
                     || !world.rlva_can_delete_or_return(t.root_idx)
+                    || (action == "delete"
+                        && world
+                            .objects
+                            .get(t.root_idx)
+                            .is_none_or(|root| !crate::ui::context::deletable(root.update_flags)))
                     || crate::build::family(world, t.idx)
                         .iter()
                         .filter_map(|&i| world.objects.get(i))
@@ -1480,17 +1488,41 @@ impl Building {
                         destination_id,
                         group_id: world.groups.active,
                     },
-                    Expect::Removed(handle),
+                    Expect::Removed {
+                        region: handle,
+                        members: crate::build::family(world, t.root_idx)
+                            .into_iter()
+                            .filter_map(|idx| world.objects.get(idx).map(|object| object.full_id))
+                            .collect(),
+                    },
                 )
             }
             _ => return Err(invalid("unknown edit action")),
         };
-        let summary = aurora_i18n::tr!(
+        let mut summary = aurora_i18n::tr!(
             "fs-mcp-ask-build-edit",
             object = label(world, &props.name),
             action = action.to_owned()
         );
+        if action == "delete"
+            && let Some(warning) = world
+                .objects
+                .get(t.root_idx)
+                .and_then(|root| crate::ui::context::delete_warning(&[root.update_flags]))
+        {
+            summary.push('\n');
+            summary.push_str(&warning);
+        }
         let mut reply = json!({"object_id":t.object,"action":action});
+        if let BuildCmd::DeRez {
+            destination,
+            destination_id,
+            ..
+        } = &command
+            && *destination == derez::TRASH
+        {
+            reply["trash_folder_id"] = json!(destination_id);
+        }
         if let Expect::Linkset(change) = &expect {
             reply["root_id"] = json!(change.root);
             reply["prim_ids"] = json!(
@@ -2263,7 +2295,7 @@ impl Building {
             }),
             Expect::Linkset(change) => change.seen(world),
             Expect::Text { .. }
-            | Expect::Removed(_)
+            | Expect::Removed { .. }
             | Expect::Rez { .. }
             | Expect::NextOwner(_)
             | Expect::General(_)
@@ -2324,7 +2356,9 @@ impl Building {
         for mut sent in std::mem::take(&mut self.sent) {
             let visible = match &mut sent.expect {
                 Expect::Physics(change) => change.observe(objects, world, now, &mut sent.reply),
-                Expect::Removed(region) => world.main_region == Some(*region) && world.objects.index_of_uuid(&sent.object).is_none(),
+                Expect::Removed { region, members } => {
+                    world.main_region == Some(*region) && members.iter().all(|id| world.objects.index_of_uuid(id).is_none())
+                }
                 Expect::Text {
                     description,
                     value,

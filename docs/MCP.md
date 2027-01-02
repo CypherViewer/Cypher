@@ -83,6 +83,11 @@ Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {
 
 The `host_*` tools require the desktop session host. The Debian connector targets a single hosted viewer and excludes `host_*`, `viewer_launch`, `viewer_shutdown`, `viewer_dispatch`, `viewer_select` and `lsl_compile`. Use Cypher Web for the live viewport.
 
+Nearby avatar observations include `display_name` and `username` when resolved
+and permitted in People > Nearby. Pending or restricted identities are null.
+The numbered labels still follow distance order on each call. Avatar IDs,
+friend status and positions are omitted; RLV `@shownearby` refuses the list.
+
 ## Example tool calls
 
 These examples use the MCP tool name followed by its JSON arguments. In a client such as Codex, describe the task to the agent, or use the client's tool interface.
@@ -193,6 +198,28 @@ directory, `--mcp-api` and a dedicated profile. Run
 `python mcp_link_demo_smoke.py <path-to-cypher-mcp> --pid <demo-pid> --discovery <directory>`.
 It checks the pinned demo login, combines six panels into several linksets,
 separates selected prims, then checks every original transform.
+
+### Delete a rezzed object
+
+Use one unoccupied, personally owned, movable, nonphysical root per request.
+Read the root with `build_object_get` and `"permissions":true`, then submit
+the fresh revision and a unique request ID.
+
+```json
+{"object_id":"ROOT","revision":"R1","action":"delete","client_request_id":"delete-01"}
+```
+
+Send these arguments to `build_object_edit`. Review the confirmation
+in interactive mode. It sends the complete linkset to Trash, whereas
+`object_take` returns it to an ordinary inventory folder. The command
+returns `trash_folder_id`. A done result confirms disappearance of
+the observed root and children from the regional scene. Independently
+inspect the destination inventory to verify the item arrived. If the
+result is pending or unconfirmed, consult `assistant_operation_status`
+with the original request ID and inspect Trash before considering another
+operation. The same request ID is safe to query or resubmit for its receipt.
+Child-only requests, stale revisions and targets outside the allowed scope
+are refused. Multiple roots and permanent purging are outside this command.
 
 ### Give inventory to another avatar
 
@@ -329,7 +356,10 @@ dx moves right, positive dy moves down, with the viewer's sensitivity.
 
 The viewport Cancel control, manual movement or mouse buttons, loss of
 focus, login change, access revocation, and lease expiry release held
-inputs. No operating-system keyboard or mouse events are generated.
+inputs. An idle, empty nearby chat bar may retain focus during explicit MCP
+movement. Physical typing, text composition, other focused text fields,
+modal dialogs, menus and web/media input retain priority. No operating-system
+keyboard or mouse events are generated.
 On Windows, input eligibility also checks the native foreground window and
 minimized state. The status reports this effective focus even if the window
 event has not arrived yet. Analog movement axis values remain outside this
