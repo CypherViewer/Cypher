@@ -50,6 +50,8 @@ jobs:
         run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
       - name: Viewer Build MCP integration tests
         run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::building_tests::'
+      - name: Viewer MCP inventory distribution tests
+        run: cargo test --profile ci --locked -p aurora-viewer 'mcp_bridge::distribution::tests::'
       - name: Native object UDP packet receipt timing
         run: cargo test --profile ci --locked -p aurora-net native_object_packet_receipt_preserves_udp_sequence_and_timing
       - name: Native primary frame acknowledgments
