@@ -264,6 +264,7 @@ Actual grid login and teleporting are performed by the human.
 | Variable | Effect |
 |---|---|
 | `AURORA_DEMO=1` | Offline demo mode |
+| `CYPHER_TEST_INVENTORY_CAPTURE=1` | Save synthetic hosted Inventory test draw packets for both layouts to `.scratch/inventory-{aurora,classic}.json` when running the dual-pane test |
 | `CYPHER_HOST_MCP=1` | Opt the hosted profile into the native assistant at startup |
 | `CYPHER_ROUTE_HOME=<directory>` | Supervisor directory for private host waypoint snapshots |
 | `CYPHER_DEMO_BUILD_SMOKE=1` | Enable the isolated build fixture in the offline hosted viewer |
@@ -529,6 +530,20 @@ in a private profile directory. It sets `CYPHER_ROUTE_HOME` before switching
 the viewer home. Use the `desktopdemo` service with the default offline
 plaza and `CYPHER_DEMO_BUILD_SMOKE=1` to run `deploy/build_demo_smoke.py`.
 Only the known synthetic panels are eligible for fixture selection.
+For the Inventory parity check, set `CYPHER_TEST_INVENTORY_CAPTURE=1` and
+run `cargo test --workspace --locked dual_panel_button`. The desktop and
+hosted tests exercise the same button in both styles. The hosted test
+passes its actual texture deltas and triangles through the Web encoder.
+Run `python crates/cypher-headless/deploy/panel_smoke.py --inventory-frames --edge`
+with Playwright available to replay those packets and save PNGs to
+`.scratch/`. Omit `--edge` for Chromium. Use synthetic captures only.
+
+For an interactive hosted demo, open Inventory from the viewer menu. Check
+tabs, folder navigation, search, right-click menus, dual panes and focus
+transfer back to the world. Compare with the same desktop style and size.
+The Web title button opens the fallback catalogue. Demo results do not
+validate live edits, new deliveries, asset previews or world drops.
+
 `deploy/assistant_demo_smoke.py` verifies the hosted catalogue, login,
 native window claim and conditional Preferences edits on the demo.
 

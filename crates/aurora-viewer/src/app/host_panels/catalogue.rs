@@ -8,7 +8,7 @@ register_panels! {
     Weather => "aurora_weather", ["weather", "Cypher Weather", [540, 620], [720, 895, 365, 320, "center", 56, false, "cloud-filled"], ["lighting", null, true]];
     CameraControls => ui::controls::WINDOW, ["cameraControls", "Camera Controls", [320, 360], [400, 510, 320, 250, "right", 80, false, "video-filled"], ["camera", null, true]];
     Move => "move", ["move", "Movement", [280, 32], [376, 310, 300, 191, "center", null, true, "walk"], ["camera", "Movement Controls", true]];
-    NativeInventory => "nativeInventory", ["nativeInventory", "Viewer Inventory", [340, 280], [460, 570, 320, 270, "right", 56, false, "briefcase-filled"], ["folders", null, true]];
+    NativeInventory => "inventory", ["nativeInventory", "Inventory", [340, 280], [440, 570, 340, 280, "right", 56, false, "briefcase-filled"], null];
     NativePreferences => ui::options::WINDOW, ["nativePreferences", "Viewer Preferences", [720, 460], [1120, 720, 640, 420, "center", 60, false, "settings-filled"], ["prefs", null, false]];
     AvatarRender => ui::avatar_render_settings::WINDOW, ["avatarRender", "Avatar Render Settings", [490, 310], [640, 450, 490, 310, "center", 80, false, "eye-filled"], ["blocked", null, true]];
     SoundExplorer => ui::sound_explorer::WINDOW, ["soundExplorer", "Sound Explorer", [610, 350], [830, 490, 610, 350, "center", 80, false, "volume"], ["beacons", null, true]];

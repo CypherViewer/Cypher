@@ -520,6 +520,9 @@ $("viewerMenus").onclick = (e) => {
   if (key === "camera" && !viewportEnabled)
     return notice("Enable the viewport to control the camera.");
 
+  // The toolbar and menu use the same entry point. Explicit catalogue
+  // requests (including item handoffs) still address the Web fallback.
+  if (key === "folders" && current?.status.desktop) return openTool("nativeInventory");
   const action = {
     prefs: "settings",
     about: "about",
@@ -985,6 +988,7 @@ for (const [web, native] of [
     button.append($("floater-exchange").content.cloneNode(true), label);
     button.onclick = () => {
       if (!inManager || !online(current) || !current.status.desktop) return;
+      if (from === "nativeInventory") nativePanels.revealSelection();
       if (to === "prefs" && !preferences) showPreferences(true);
       else openTool(to);
     };

@@ -6409,8 +6409,20 @@ a background thread and checks the session again at delivery.
 `app/host_build/links.rs` and `faces.rs` recheck selections, reuse native
 building rules and wait for topology or surface confirmation.
 `app/host_panels/preferences.rs` borrows the native settings rows.
-`app/host_panels/inventory.rs` displays a personal inventory picker
-with an expiring handoff to inventory actions.
+`app/host_panels/inventory.rs` runs the desktop `ui::inventory::show` pass
+inside the browser frame. The registered identity is `inventory`. Each
+surface owns its search, selections, panes, dialogs, clipboard and layout
+preferences. The viewer owns the inventory model and permission checks.
+Bundled icons load into the surface atlas on demand. Desktop texture handles
+are invalid in this context. World frames and native UI packets stay separate.
+
+Inventory uses the normal desktop demo handler for synchronous mutations.
+Asynchronous live writes, asset previews, platform dialogs and cross-surface
+drops still need completion routing and adapters (#12, #16, #125). Only the
+explicit Web switch may hand a selected original to the existing catalogue.
+The opaque, short-lived ticket is scoped to the session and selection. The
+catalogue checks ownership and ancestry again. The browser never specifies
+an item ID to this panel or receives the system clipboard.
 `app/host_panels/catalogue.rs` registers each hosted panel route with its
 egui identity, browser geometry, title, icon and optional menu placement.
 Add a row there and implement the corresponding exhaustive `Panel` arm in

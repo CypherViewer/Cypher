@@ -55,6 +55,41 @@ def sample():
     return base64.b64encode(zlib.compress(packet)).decode()
 
 
+def inventory_frames(page):
+    """Replay only the synthetic frame fixture produced by the Rust test."""
+    scratch = Path(__file__).resolve().parents[3] / ".scratch"
+    for style in ("aurora", "classic"):
+        frames = json.loads((scratch / f"inventory-{style}.json").read_bytes())
+        assert len(frames) >= 2
+        for software in (False, True):
+            urls = page.evaluate(
+                """async ([frames, software]) => {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 900;
+                    canvas.height = 600;
+                    const painter = cypherPanelPainter(canvas, software);
+                    const captures = [];
+                    try {
+                        for (const frame of frames) {
+                            painter.draw(await cypherPanelFrame(frame));
+                            captures.push(canvas.toDataURL());
+                        }
+                    } finally {
+                        painter.destroy();
+                    }
+                    return [captures.at(-2), captures.at(-1)];
+                }""",
+                [frames, software],
+            )
+            for layout, url in zip(("single", "dual"), urls):
+                data = base64.b64decode(url.split(",", 1)[1], validate=True)
+                assert len(data) > 10000, (style, layout, len(data))
+                backend = "cpu" if software else "gpu"
+                (scratch / f"inventory-{style}-{layout}-{backend}.png").write_bytes(data)
+            assert urls[0] != urls[1], "dual-pane click should change the painted UI"
+        print("PASS native Inventory packet replay", style, flush=True)
+
+
 def check(page, proc, names):
     from preferences_smoke import ASSETS, ROOT, STATE, URL
 
@@ -111,7 +146,7 @@ def check(page, proc, names):
                         else None,
                         "adjusted": released and body["target"] == "nativePreferences",
                         "reveal": "synthetic-handoff"
-                        if released and body["target"] == "nativeInventory"
+                        if data.get("reveal") and body["target"] == "nativeInventory"
                         else None,
                     }
                 )
@@ -151,6 +186,8 @@ def check(page, proc, names):
     page.wait_for_selector("#manage")
     page.get_by_role("button", name="Open session").click()
     assert not errors, errors
+    if "--inventory-frames" in sys.argv:
+        inventory_frames(page)
     for software in [True, False]:
         actual = page.evaluate(
             """async ([packet,soft])=>{
@@ -239,10 +276,22 @@ def check(page, proc, names):
             raise AssertionError("Camera close never released the native surface")
         print("PASS shared client, independent surfaces, focus transfer and explicit close", flush=True)
         print("PASS Camera Controls opens Camera Position", flush=True)
-        assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 1
-        page.evaluate("openTool('nativeInventory')")
+        assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 0
+        page.locator("#nativeCommands [data-open=folders]").evaluate("button => button.click()")
         canvas = page.locator("#panel-nativeInventory canvas[data-keyboard]")
         canvas.click(position={"x": 45, "y": 35})
+        canvas.press("Control+a")
+        for _ in range(50):
+            keys = [e for name, events, _ in calls if name == "nativeInventory"
+                    for e in events if e["t"] == "key" and e["down"]]
+            if keys:
+                break
+            page.wait_for_timeout(50)
+        assert any(k["value"].lower() == "a" and k["m"] & 2 for k in keys), keys
+        assert not any(e["t"] == "text" for name, events, _ in calls
+                       if name == "nativeInventory" for e in events)
+        assert not page.locator("#window-folders").is_visible()
+        page.locator("#window-nativeInventory .windowSwitch").click()
         page.locator("#window-folders").wait_for(state="visible")
         for _ in range(20):
             if catalog:

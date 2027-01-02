@@ -58,8 +58,27 @@ impl Frames {
     }
 
     fn frame_output(&mut self, events: Vec<egui::Event>, mut body: impl FnMut(&mut egui::Ui)) -> (Vec<egui::Shape>, egui::PlatformOutput) {
+        self.pass_output(events, |ctx| ctx.root_ui(|ui| body(ui)))
+    }
+
+    /// A hosted surface borrows the root UI itself when drawing its floater.
+    pub(crate) fn pass_output(
+        &mut self,
+        events: Vec<egui::Event>,
+        body: impl FnMut(&egui::Context),
+    ) -> (Vec<egui::Shape>, egui::PlatformOutput) {
+        let mut output = self.raw_pass(events, body);
+        output.textures_delta.clear();
+        (
+            output.shapes.into_iter().map(|clipped| clipped.shape).collect(),
+            output.platform_output,
+        )
+    }
+
+    /// The caller must consume the output, including any texture deltas.
+    pub(crate) fn raw_pass(&mut self, events: Vec<egui::Event>, body: impl FnMut(&egui::Context)) -> egui::FullOutput {
         self.frame += 1;
-        let mut output = self.ctx.run_ui(
+        self.ctx.run_pass(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen_size)),
                 time: Some(self.frame as f64 / 60.0),
@@ -67,12 +86,7 @@ impl Frames {
                 focused: self.focused,
                 ..Default::default()
             },
-            |ui| body(ui),
-        );
-        output.textures_delta.clear();
-        (
-            output.shapes.into_iter().map(|clipped| clipped.shape).collect(),
-            output.platform_output,
+            body,
         )
     }
 

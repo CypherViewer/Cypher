@@ -1,17 +1,12 @@
-//! Personal inventory picker. Use the desktop inventory's sorted index,
-//! query rules, folding and rows, without installing its drag/drop targets,
-//! asset previews, clipboard or file dialogs in a second egui context.
-//! Only an explicitly chosen original can be handed back to the catalog.
+//! The browser owns the outer frame. Everything inside it (including secondary
+//! windows and menus) runs the desktop Inventory pass in the surface's context.
+//! Only an explicit handoff to the legacy catalogue leaves that context.
 use super::super::host_items::{catalog_original, catalog_parent};
 use super::{App, Panels};
 use crate::{
     ui::{
-        appearance::items,
-        inventory::{
-            self, Facts, InventoryPreferences, tree,
-            view::{self, Filters, Links, SortHeader, TreeRow, TreeState, ViewCache},
-        },
-        widgets,
+        icons::Icons,
+        inventory::{self, InvAction, InventoryPreferences, InventoryUi},
     },
     world::inventory::Inventory,
 };
@@ -22,7 +17,6 @@ use std::{
 };
 use uuid::Uuid;
 
-const TABS: [usize; 4] = [0, 2, 3, 4];
 const HANDOFF: Duration = Duration::from_secs(20);
 
 pub(super) fn available(app: &App) -> bool {
@@ -37,14 +31,10 @@ pub(super) fn available(app: &App) -> bool {
 
 #[derive(Default)]
 pub(super) struct State {
-    initialized: bool,
-    text: String,
-    tab: usize,
-    prefs: InventoryPreferences,
-    view: ViewCache,
-    tree: TreeState,
-    rows: Vec<TreeRow>,
-    selected: Option<Uuid>,
+    main: InventoryUi,
+    second: Option<Box<InventoryUi>>,
+    prefs: Option<InventoryPreferences>,
+    icons: Option<Icons>,
     ticket: Option<(Uuid, Uuid, Instant)>,
 }
 
@@ -60,262 +50,111 @@ impl Panels {
     }
 }
 
-fn visible(inv: &Inventory, protected: &HashSet<Uuid>, row: TreeRow) -> bool {
-    if row.folder {
-        catalog_parent(inv, protected, row.id)
-    } else {
-        inv.items
-            .get(&row.id)
-            .is_some_and(|it| it.id == row.id && catalog_original(inv, protected, it) && catalog_parent(inv, protected, it.parent))
-    }
+fn eligible(inv: &Inventory, protected: &HashSet<Uuid>, id: Uuid) -> bool {
+    inv.items
+        .get(&id)
+        .is_some_and(|it| it.id == id && catalog_original(inv, protected, it) && catalog_parent(inv, protected, it.parent))
 }
 
 impl State {
+    pub(super) fn clipboard_input(&mut self, events: &[egui::Event]) {
+        self.main.clipboard_input(events);
+    }
+
     fn resolve(&self, key: Uuid) -> Option<Uuid> {
         let (ticket, item, when) = self.ticket?;
-        (ticket == key && self.selected == Some(item) && when.elapsed() < HANDOFF).then_some(item)
+        (ticket == key && self.main.selected == Some(item) && when.elapsed() < HANDOFF).then_some(item)
     }
-    fn toolbar(&mut self, ui: &mut egui::Ui, app: &App) -> Option<bool> {
-        let p = &app.palette;
-        let labels = [
-            (tr!("inventory-tab-all"), true),
-            (tr!("inventory-tab-recent"), true),
-            (tr!("inventory-tab-worn"), true),
-            (tr!("inventory-tab-favorites"), true),
-        ];
-        let mut changed = widgets::wrapping_tabs(ui, p, &mut self.tab, &labels);
-        let width = ui.available_width();
-        let clear = !self.text.is_empty();
-        let (field, cleared) = tree::search_field(
-            ui,
-            p,
-            &mut self.text,
-            tr!("inventory-search-name"),
-            width,
-            clear,
-            tr!("common-clear"),
-        );
-        if cleared {
-            self.text.clear();
-        }
-        if field.changed() || cleared {
-            if let Some((at, _)) = self.text.char_indices().nth(96) {
-                self.text.truncate(at);
-            }
-            changed = true;
-        }
-        let mut fold = None;
-        let sort = if TABS[self.tab] == 2 {
-            &mut self.prefs.recent_sort
+
+    pub(super) fn draw(&mut self, ctx: &egui::Context, app: &mut App, open: &mut bool) -> Vec<InvAction> {
+        let prefs = self.prefs.get_or_insert_with(|| app.settings.inventory.clone());
+        // Permission-sensitive settings can change while the window is open.
+        prefs.protected.clone_from(&app.settings.inventory.protected);
+        let icons = self.icons.get_or_insert_with(|| app.skin.icons.hosted());
+        let dual = if prefs.dual_panel {
+            Some(self.second.get_or_insert_with(|| Box::new(InventoryUi::dual_pane())).as_mut())
         } else {
-            &mut self.prefs.sort
-        };
-        ui.horizontal(|ui| {
-            if widgets::icon_button(ui, p, "chevrons-down", tr!("common-expand"), true) {
-                fold = Some(true);
+            if let Some(right) = self.second.as_mut() {
+                self.main.windows.append(&mut right.windows);
             }
-            if widgets::icon_button(ui, p, "chevrons-up", tr!("common-collapse"), true) {
-                fold = Some(false);
-            }
-            let (current, reversed) = sort.header();
-            for (header, label) in [
-                (SortHeader::Name, tr!("inventory-sort-name")),
-                (SortHeader::Date, tr!("inventory-sort-date")),
-            ] {
-                if ui.add(egui::Button::selectable(header == current, label)).clicked() {
-                    sort.click(header);
-                }
-                if header == current {
-                    widgets::glyph(ui, widgets::sort_caret(!reversed), p.muted, 12.);
-                }
-            }
-        });
-        if changed {
-            self.selected = None;
-            self.ticket = None;
-            fold = Some(true);
-        }
-        fold
-    }
-    fn refresh(&mut self, app: &App, fold: Option<bool>) {
-        let inv = &app.world.inventory;
-        let protected = &app.settings.inventory.protected;
-        let tab = TABS[self.tab];
-        let facts = Facts {
-            agent: inv.owner,
-            worn: items::worn_items(&app.world),
-            active_gestures: app.world.active_gestures.clone(),
-            ..Default::default()
+            None
         };
-        let filters = Filters {
-            links: Links::Exclude,
-            ..Filters::for_tab(tab)
-        };
-        self.view.search(
-            inv,
-            inv.root,
-            &self.text,
-            &self.prefs,
-            &filters,
-            tab,
-            None,
-            &facts,
-            inv.owner,
-            view::now(),
+        // A desktop TextureHandle is only meaningful in the desktop atlas.
+        // Never bind a browser texture by a coincidentally equal numeric ID.
+        let images = Default::default();
+        self.main.pane_texts.clone_from(&app.inventory_ui.pane_texts);
+        let actions = inventory::show(
+            ctx,
+            &app.palette,
+            icons,
+            &mut app.world,
+            &mut self.main,
+            dual,
+            prefs,
+            open,
+            app.appearance_ui.pending.is_some(),
+            &images,
+            &images,
+            &images,
+            &app.settings.script_editor,
+            inventory::classic_layout(app.settings.classic_inventory, app.demo),
         );
-        if let Some(open) = fold {
-            self.tree.set_all(&self.view, inv.root, tab, open);
+        if self.ticket.is_some_and(|(_, item, _)| self.main.selected != Some(item)) {
+            self.ticket = None;
         }
-        if self.tree.prepare(&self.view, inv.root, tab, false) || &self.prefs.protected != protected {
-            self.prefs.protected.clone_from(protected);
-            self.rows.clear();
-            self.rows
-                .extend(self.tree.rows.iter().copied().filter(|row| visible(inv, protected, *row)));
-            if let Some(id) = self.selected
-                && !self.rows.iter().any(|row| row.id == id)
-            {
-                self.selected = None;
-                self.ticket = None;
-            }
-        }
+        actions
     }
-    fn body(&mut self, ui: &mut egui::Ui, app: &App) -> Option<Uuid> {
-        let inv = &app.world.inventory;
-        let p = &app.palette;
-        let fold = self.toolbar(ui, app);
-        self.refresh(app, fold);
-        let mut open = false;
-        let mut toggle = None;
-        if !ui.ctx().egui_wants_keyboard_input()
-            && let Some(id) = self.selected
-        {
-            let tab = TABS[self.tab];
-            if inv.folders.contains_key(&id) {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
-                    self.tree.set_open(id, tab, false);
-                }
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
-                    self.tree.set_open(id, tab, true);
-                }
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                    toggle = Some(id);
-                }
-            } else {
-                open = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            }
-        }
-        let height = tree::height(ui);
-        tree::frame(ui, p, |ui| {
-            tree::spacing(ui);
-            let scroll = tree::scroll(ui, height);
-            let scroll = if fold.is_some() {
-                scroll.scroll_offset(egui::Vec2::ZERO)
-            } else {
-                scroll
-            };
-            scroll.show_rows(ui, 20., self.rows.len(), |ui, range| {
-                for index in range {
-                    let row = self.rows[index];
-                    let id = row.id;
-                    if !visible(inv, &app.settings.inventory.protected, row) {
-                        continue;
-                    }
-                    ui.push_id(id, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(row.depth.min(12) as f32 * 12.);
-                            if row.branches {
-                                if tree::caret(ui, p, row.open).clicked() {
-                                    toggle = Some(id);
-                                }
-                            } else {
-                                ui.allocate_exact_size(tree::CARET, egui::Sense::hover());
-                            }
-                            let (name, icon, color) = if row.folder {
-                                let Some(folder) = inv.folders.get(&id) else { return };
-                                (
-                                    inventory::folder_name(inv, id),
-                                    tree::folder_icon(folder.info.type_default, row.open),
-                                    p.violet_light,
-                                )
-                            } else {
-                                let Some(it) = inv.items.get(&id) else { return };
-                                let (icon, color) = inventory::inventory_item_icon(inv, it, p);
-                                (it.name.clone(), icon, color)
-                            };
-                            widgets::glyph(ui, icon, color, 16.);
-                            let hit = tree::label(ui, tree::name(&name, p), self.selected == Some(id), egui::Sense::click(), false);
-                            if hit.clicked() || hit.double_clicked() {
-                                self.selected = Some(id);
-                                self.ticket = None;
-                            }
-                            if hit.double_clicked() {
-                                if row.folder {
-                                    toggle = Some(id);
-                                } else {
-                                    open = true;
-                                }
-                            }
-                        })
-                    });
-                }
-            });
-        });
-        if let Some(id) = toggle {
-            self.tree.toggle(id, TABS[self.tab]);
-        }
-        let chosen = self.selected.filter(|id| {
-            inv.items.get(id).is_some_and(|it| {
-                it.id == *id
-                    && catalog_original(inv, &app.settings.inventory.protected, it)
-                    && catalog_parent(inv, &app.settings.inventory.protected, it.parent)
-            })
-        });
-        ui.horizontal(|ui| {
-            let count = self.rows.len();
-            let number = aurora_i18n::integer(count as i64);
-            tree::status_text(ui, &tr!("inventory-items-count", count = count, number = number), p.muted);
-            // The hosted glyph atlas can omit the folder icon. A text button
-            // reserves its full width even when the icon font is unavailable.
-            let reveal = egui::Button::new(tr!("inventory-show-main"));
-            if ui.add_enabled(chosen.is_some() && !app.demo, reveal).clicked() {
-                open = true;
-            }
-        });
-        if !open || app.demo {
+
+    pub(super) fn handoff(&mut self, app: &App) -> Option<Uuid> {
+        self.ticket = None;
+        let item = self.main.selected?;
+        if app.demo || !eligible(&app.world.inventory, &app.settings.inventory.protected, item) {
             return None;
         }
-        let id = chosen?;
         let key = Uuid::new_v4();
-        self.ticket = Some((key, id, Instant::now()));
+        self.ticket = Some((key, item, Instant::now()));
         Some(key)
     }
-    pub(super) fn draw(&mut self, ctx: &egui::Context, app: &App) -> Option<Uuid> {
-        if !self.initialized {
-            let prefs = &app.settings.inventory;
-            self.prefs.sort = prefs.sort.legacy();
-            self.prefs.recent_sort = prefs.recent_sort.legacy();
-            self.prefs.recent_hours = prefs.recent_hours;
-            self.prefs.last_logout = prefs.last_logout;
-            self.prefs.favorites_show_parent_folders = prefs.favorites_show_parent_folders;
-            self.prefs.search_library = false;
-            self.prefs.show_library = false;
-            self.prefs.search_trash = false;
-            self.prefs.search_outfits = false;
-            self.initialized = true;
+
+    fn pane(&mut self, editor: Uuid) -> &mut InventoryUi {
+        if editor.is_nil() {
+            return &mut self.main;
         }
-        let mut selected = None;
-        ctx.root_ui(|root| {
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-                let rect = ui.available_rect_before_wrap().shrink(8.);
-                let mut main = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                selected = self.body(&mut main, app);
-            });
-        });
-        selected
+        let second = self.second.get_or_insert_with(|| Box::new(InventoryUi::dual_pane()));
+        super::super::inventory::pane_of(&mut self.main, second, editor)
+    }
+
+    // Only commands generated by the native body reach this boundary. The
+    // browser submits input events, never item IDs, mutations or file paths.
+    pub(super) fn dispatch(&mut self, app: &mut App, editor: Uuid, action: InvAction) {
+        match action {
+            InvAction::Panel { editor, action } => self.dispatch(app, editor, *action),
+            InvAction::DualPanel => {
+                if let Some(prefs) = self.prefs.as_mut() {
+                    prefs.dual_panel = !prefs.dual_panel;
+                }
+            }
+            InvAction::ShowMain(item) => self.pane(editor).show_original(&app.world.inventory, item),
+            InvAction::FindLinks(item) => self.pane(editor).find_links(item),
+            InvAction::Notice(reason) => self.pane(editor).message = reason,
+            InvAction::PaneText(_) => app.apply_inventory_action(action),
+            InvAction::Preview(id, _) if app.world.inventory.folders.contains_key(&id) => app.apply_inventory_action(action),
+            // Demo EditInventory completes synchronously through demo_mutate and
+            // InventoryEdited. Live replies need a surface-bound completion route.
+            InvAction::Edit(_) | InvAction::Delete(_) | InvAction::Create { .. } | InvAction::Drop(_) | InvAction::History { .. }
+                if app.demo && app.inventory_ui.pending.is_none() && app.inventory_mutation_editor.is_none() =>
+            {
+                let second = self.second.get_or_insert_with(|| Box::new(InventoryUi::dual_pane()));
+                std::mem::swap(&mut app.inventory_ui, &mut self.main);
+                std::mem::swap(&mut app.dual_inventory_ui, second);
+                app.apply_inventory_action_from(editor, action);
+                std::mem::swap(&mut app.dual_inventory_ui, second);
+                std::mem::swap(&mut app.inventory_ui, &mut self.main);
+            }
+            // A service-side file chooser, system clipboard, or a dialog in
+            // the invisible desktop would act on the wrong user's machine.
+            _ => self.pane(editor).message = tr!("inventory-hosted-needs-adapter").into(),
+        }
     }
 }
 
@@ -323,7 +162,7 @@ impl State {
 mod tests {
     use super::*;
     #[test]
-    fn only_visible_personal_originals_can_leave_the_picker() {
+    fn only_eligible_personal_originals_can_use_the_catalogue() {
         use aurora_net::inventory::{InvFolder, InvItem};
         let id = Uuid::new_v4();
         let parent = Uuid::new_v4();
@@ -352,13 +191,6 @@ mod tests {
             asset_type: 6,
             ..Default::default()
         };
-        let row = TreeRow {
-            id,
-            depth: 1,
-            folder: false,
-            open: false,
-            branches: false,
-        };
         let none = HashSet::new();
         for unrelated in [
             InvItem {
@@ -383,36 +215,44 @@ mod tests {
             },
         ] {
             inv.items.insert(id, unrelated);
-            assert!(!visible(&inv, &none, row));
+            assert!(!eligible(&inv, &none, id));
         }
         inv.items.insert(id, item);
-        assert!(visible(&inv, &none, row));
+        assert!(eligible(&inv, &none, id));
         for protected in [root, parent, id] {
-            assert!(!visible(&inv, &HashSet::from([protected]), row));
+            assert!(!eligible(&inv, &HashSet::from([protected]), id));
         }
         inv.folders.get_mut(&parent).unwrap().library = true;
-        assert!(!visible(&inv, &none, row));
+        assert!(!eligible(&inv, &none, id));
         inv.folders.get_mut(&parent).unwrap().library = false;
         inv.folders.get_mut(&parent).unwrap().info.type_default = 46;
-        assert!(!visible(&inv, &none, row));
+        assert!(!eligible(&inv, &none, id));
         inv.folders.get_mut(&parent).unwrap().info.type_default = -1;
         inv.folders.get_mut(&parent).unwrap().info.parent = parent;
-        assert!(!visible(&inv, &none, row));
+        assert!(!eligible(&inv, &none, id));
+    }
+    #[test]
+    fn secondary_pane_actions_do_not_change_the_primary_selection() {
+        let mut state = State::default();
+        let id = Uuid::new_v4();
+        state.pane(inventory::DUAL_PANE).selected = Some(id);
+        assert_eq!(state.pane(Uuid::nil()).selected, None);
+        assert_eq!(state.pane(inventory::DUAL_PANE).selected, Some(id));
     }
     #[test]
     fn handoff_needs_the_current_selection_and_expires() {
         let item = Uuid::new_v4();
         let token = Uuid::new_v4();
         let mut state = State {
-            selected: Some(item),
             ticket: Some((token, item, Instant::now())),
             ..Default::default()
         };
+        state.main.selected = Some(item);
         assert_eq!(state.resolve(token), Some(item));
         assert_eq!(state.resolve(Uuid::new_v4()), None);
-        state.selected = None;
+        state.main.selected = None;
         assert_eq!(state.resolve(token), None);
-        state.selected = Some(item);
+        state.main.selected = Some(item);
         state.ticket = Some((token, item, Instant::now() - HANDOFF));
         assert_eq!(state.resolve(token), None);
     }

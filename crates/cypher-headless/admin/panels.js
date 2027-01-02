@@ -9,7 +9,7 @@ const nativePanelCatalogue = {
   weather: {"title": "Cypher Weather", "minimum": [540, 620], "settings": [720, 895, 365, 320, "center", 56, false, "cloud-filled"], "menu": ["lighting", null, true]},
   cameraControls: {"title": "Camera Controls", "minimum": [320, 360], "settings": [400, 510, 320, 250, "right", 80, false, "video-filled"], "menu": ["camera", null, true]},
   move: {"title": "Movement", "minimum": [280, 32], "settings": [376, 310, 300, 191, "center", null, true, "walk"], "menu": ["camera", "Movement Controls", true]},
-  nativeInventory: {"title": "Viewer Inventory", "minimum": [340, 280], "settings": [460, 570, 320, 270, "right", 56, false, "briefcase-filled"], "menu": ["folders", null, true]},
+  nativeInventory: {"title": "Inventory", "minimum": [340, 280], "settings": [440, 570, 340, 280, "right", 56, false, "briefcase-filled"], "menu": null},
   nativePreferences: {"title": "Viewer Preferences", "minimum": [720, 460], "settings": [1120, 720, 640, 420, "center", 60, false, "settings-filled"], "menu": ["prefs", null, false]},
   avatarRender: {"title": "Avatar Render Settings", "minimum": [490, 310], "settings": [640, 450, 490, 310, "center", 80, false, "eye-filled"], "menu": ["blocked", null, true]},
   soundExplorer: {"title": "Sound Explorer", "minimum": [610, 350], "settings": [830, 490, 610, 350, "center", 80, false, "volume"], "menu": ["beacons", null, true]},
@@ -370,7 +370,15 @@ function createNativePanels(send, open, close) {
     const root = document.getElementById("panel-" + name);
     const canvas = document.createElement("canvas"),
       feedback = document.createElement("div");
-    const entry = { canvas, destroy, release: releasePanel };
+    let reveal = false;
+    const entry = {
+      canvas, destroy, release: releasePanel,
+      revealSelection() {
+        if (!ready || disposed || stopped) return;
+        reveal = true;
+        schedule();
+      },
+    };
     const lease = name === "follow" ? followLease : null;
     const [minW, minH] = nativePanelCatalogue[name].minimum;
     canvas.tabIndex = 0;
@@ -466,6 +474,9 @@ function createNativePanels(send, open, close) {
       const width = Math.min(1800, Math.max(minW, root.clientWidth)),
         height = Math.min(1400, Math.max(minH, root.clientHeight));
       const batch = events.splice(0, 40);
+      // Wait until the selection click has reached this exact surface.
+      const handoff = reveal && !events.length;
+      if (handoff) reveal = false;
       try {
         const frame = await send(scope, name, {
           client,
@@ -480,6 +491,7 @@ function createNativePanels(send, open, close) {
             held: pressed.size > 0,
             objectView: document.getElementById("camObjectView").getAttribute("aria-pressed") === "true",
           }),
+          ...(handoff ? { reveal: true } : {}),
           ...(lease ? { lease } : {}),
         });
         if (frame.generation !== generation + 1)
@@ -586,7 +598,7 @@ function createNativePanels(send, open, close) {
         busy = false;
         if (disposed || stopped) retire();
         schedule(
-          events.length
+          events.length || reveal
             ? 0
             : pressed.size || performance.now() - last < 500
               ? 45
@@ -667,7 +679,12 @@ function createNativePanels(send, open, close) {
     );
     canvas.onkeydown = (e) => {
       if (document.activeElement === canvas) activate();
-      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.isComposing || e.altKey) return;
+      const command = e.ctrlKey || e.metaKey;
+      // Preserve browser shortcuts outside the focused native window. Never
+      // manufacture text for a command chord or a key held across a blur.
+      if (command && (name !== "nativeInventory" ||
+          !["KeyA", "KeyF", "KeyZ", "KeyY", "ArrowUp", "ArrowDown", "Home", "End", "Enter"].includes(e.code))) return;
       if (e.key === "Escape" && canvas.dataset.keyboard !== "true") return;
       e.stopPropagation();
       e.preventDefault();
@@ -680,7 +697,7 @@ function createNativePanels(send, open, close) {
       };
       keys.set(e.code, key);
       queue(key);
-      if (Array.from(e.key).length === 1)
+      if (!command && Array.from(e.key).length === 1)
         queue({ t: "text", value: e.key, m: key.m });
     };
     canvas.onkeyup = (e) => {
@@ -701,6 +718,7 @@ function createNativePanels(send, open, close) {
       if (disposed || stopped || active === entry) return;
       transfer(canvas);
       active = entry;
+      document.dispatchEvent(new Event("cypher-floater-focus"));
       schedule();
     }
     canvas.onfocus = activate;
@@ -728,6 +746,9 @@ function createNativePanels(send, open, close) {
     return entry;
   }
   return {
+    revealSelection() {
+      panels.get("nativeInventory")?.revealSelection();
+    },
     update(visible, scope) {
       if (session?.scope.name !== scope?.name || session?.scope.instance !== scope?.instance) {
         for (const panel of panels.values()) panel.destroy();

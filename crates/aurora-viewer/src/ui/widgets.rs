@@ -1279,7 +1279,7 @@ impl<'a> Floater<'a> {
     /// `show` for every window: one copy, not one per body (`dyn_body`).
     fn show_dyn(mut self, ctx: &egui::Context, p: &Palette, open: &mut bool, body: &mut dyn FnMut(&mut egui::Ui)) {
         let window_id = egui::Id::unique(self.id);
-        #[cfg(all(target_os = "linux", feature = "cypher-host"))]
+        #[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
         if ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("cypher_tool_body"))) == Some(window_id) {
             // The browser owns this isolated window's title bar and frame.
             // The native body, menus and interaction rules are unchanged.

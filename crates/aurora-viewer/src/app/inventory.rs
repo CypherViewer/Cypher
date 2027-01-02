@@ -1573,7 +1573,7 @@ fn removed_items(action: &crate::world::appearance::Action) -> Vec<Uuid> {
 }
 
 /// `App::inventory_pane` for a caller that also borrows another field.
-fn pane_of<'a>(
+pub(super) fn pane_of<'a>(
     main: &'a mut crate::ui::inventory::InventoryUi,
     dual: &'a mut crate::ui::inventory::InventoryUi,
     editor: Uuid,

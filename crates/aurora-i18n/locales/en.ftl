@@ -16239,6 +16239,7 @@ inventory-new-outfit = New outfit
 inventory-listing-refresh = Refresh listing
 inventory-recover-folder = Move to Lost And Found
 inventory-show-main = Show in main view
+inventory-hosted-needs-adapter = This action is unavailable in the hosted Inventory window.
 inventory-open-current = Open
 inventory-folder-back = Back
 inventory-folder-forward = Forward

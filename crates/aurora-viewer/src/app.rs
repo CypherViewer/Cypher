@@ -24383,13 +24383,7 @@ impl App {
                         &self.inventory_hover_images.ready,
                         &self.avatar_pics,
                         &self.settings.script_editor,
-                        // the inventory scenarios were written for the Legacy window,
-                        // but for Aurora's own
-                        if self.demo && ui::inventory::aurora_demo_active() {
-                            false
-                        } else {
-                            self.settings.classic_inventory || (self.demo && ui::inventory::legacy_demo())
-                        },
+                        ui::inventory::classic_layout(self.settings.classic_inventory, self.demo),
                     )
                 );
                 for ia in inventory_actions {
