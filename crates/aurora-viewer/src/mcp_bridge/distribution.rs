@@ -108,7 +108,7 @@ fn response_args(args: &Value) -> Result<(u64, Uuid, bool), ToolError> {
 pub(super) fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolError> {
     let world = cx.objects.world.ok_or_else(|| err(ErrorCode::NotReady, "world unavailable"))?;
     let (work, summary) = if tool == "inventory_offer" {
-        super::changes::known(args, &["avatar_id", "id"])?;
+        super::changes::known(args, &["avatar_id", "id", "allow_no_copy"])?;
         let avatar = required(args, "avatar_id")?;
         let id = required(args, "id")?;
         if avatar == world.agent_id || !resident_visible(world, avatar) || !world.rlva.allows("share", &avatar.to_string()) {
@@ -118,12 +118,32 @@ pub(super) fn plan(tool: &str, args: &Value, cx: &Ctx) -> Result<Planned, ToolEr
         super::changes::marketplace_guard(cx.inv, [id])?;
         let worn = crate::ui::appearance::items::worn_labels(world).into_keys().collect();
         let bucket = actions::offer_for_residents(cx.inv, id, &worn, 1).map_err(|reason| err(ErrorCode::NotAllowed, reason))?;
-        // Automated gifts must preserve unique originals, including items inside folders.
-        if actions::offer_has_no_copy(cx.inv, &bucket) {
-            return Err(err(ErrorCode::NotAllowed, "automated gifts require copy permission on every item"));
-        }
+        let allow_no_copy = match args.get("allow_no_copy") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            _ => return Err(invalid("allow_no_copy must be boolean")),
+        };
+        let no_copy = actions::offer_has_no_copy(cx.inv, &bucket);
         let name = super::objects::shown(world, &actions::name(cx.inv, id));
-        let summary = format!("{} {} → {}", aurora_i18n::tr!("ui-inventory-dialogs-give"), name, recipient["name"]);
+        let recipient_name = recipient["name"].as_str().unwrap_or_default().to_owned();
+        let loss_warning = || {
+            aurora_i18n::tr!(
+                "fs-mcp-give-original-warning",
+                item = name.clone(),
+                recipient = recipient_name.clone()
+            )
+        };
+        if no_copy && !allow_no_copy {
+            return Err(err(
+                ErrorCode::NotAllowed,
+                format!("{} Confirm the loss by setting allow_no_copy=true.", loss_warning()),
+            ));
+        }
+        let summary = if allow_no_copy {
+            loss_warning()
+        } else {
+            format!("{} {} → {}", aurora_i18n::tr!("ui-inventory-dialogs-give"), name, recipient_name)
+        };
         (Distribution::Give { avatar, id, bucket }, summary)
     } else {
         super::changes::known(args, &["offer_id", "transaction_id", "accept"])?;
@@ -163,9 +183,9 @@ impl Distribution {
                     .begin_offer(session, avatar, id, bucket, context)
                     .map_err(|reason| err(ErrorCode::NotReady, reason.text()))?;
                 let reply = match &command {
-                    NetCommand::OfferInventory { id: tx, .. } => json!({"state":"queued","transaction_id":tx.to_string(),
+                    NetCommand::OfferInventory { id: tx, .. } => json!({"state":"queued","queued":true,"transaction_id":tx.to_string(),
                         "from_id":world.agent_id.to_string(),"avatar_id":avatar.to_string(),"id":id.to_string()}),
-                    _ => json!({"state":"checking_original","id":id.to_string()}),
+                    _ => json!({"state":"checking_original","queued":true,"id":id.to_string()}),
                 };
                 Ok((vec![command], reply))
             }
@@ -194,19 +214,103 @@ mod tests {
         let named = read("avatar_resolve", &json!({"name":"test"}), &cx).expect("cached name");
         assert_eq!(named["avatar_id"], id.to_string());
         assert!(resolve(&world, &json!({"name":"test","avatar_id":id})).is_err());
-        let send = |item: u128| {
+        let send = |item: u128, allow_no_copy: bool| {
             plan(
                 "inventory_offer",
-                &json!({"avatar_id":id.to_string(),"id":Uuid::from_u128(item).to_string()}),
+                &json!({"avatar_id":id.to_string(),"id":Uuid::from_u128(item).to_string(),"allow_no_copy":allow_no_copy}),
                 &cx,
             )
         };
         assert!(matches!(
-            send(8100).expect("ordinary demo object").work,
+            send(8100, false).expect("ordinary demo object").work,
             Work::Distribution(Distribution::Give { .. })
         ));
-        assert!(send(8109).is_err(), "copy-protected original");
-        assert!(send(8110).is_err(), "non-transferable object");
+        assert!(send(8109, false).is_err(), "copy-protected original requires opt-in");
+        let protected = send(8109, true).expect("transferable original");
+        assert!(matches!(protected.work, Work::Distribution(Distribution::Give { .. })));
+        assert!(protected.summary.to_lowercase().contains("test"));
+        assert!(send(8110, false).is_err(), "non-transferable object");
+        assert!(send(8110, true).is_err(), "opt-in cannot bypass Transfer");
+        assert!(send(8000, true).is_err(), "folder containing non-transferable entries");
+        world.inventory.remove(&[Uuid::from_u128(8110), Uuid::from_u128(8113)]);
+        let cx = ctx(&world);
+        let mixed = |allow_no_copy| {
+            plan(
+                "inventory_offer",
+                &json!({"avatar_id":id,"id":Uuid::from_u128(8000),"allow_no_copy":allow_no_copy}),
+                &cx,
+            )
+        };
+        assert!(mixed(false).is_err(), "folder includes a no-copy original");
+        assert!(mixed(true).is_ok(), "loaded mixed Copy folder with Transfer");
+    }
+
+    #[test]
+    fn no_copy_gift_asks_in_interactive_mode_and_cancellation_keeps_original() {
+        use super::super::building_tests::{ctx, plaza};
+        use super::super::desk::{Bake, Desk};
+        use folderstorm_mcp_bridge::{Class, Level, Permissions, server::Pending};
+
+        let mut world = plaza();
+        let avatar = Uuid::from_u128(0xa001);
+        let original = Uuid::from_u128(8109);
+        let copyable = Uuid::from_u128(8100);
+        world.social.avatar_names.on_legacy(avatar, "Test", "Resident");
+        let args = json!({"avatar_id":avatar,"id":original,"allow_no_copy":true,"client_request_id":"gift-original"});
+        let now = std::time::Instant::now();
+        let mut permissions = Permissions::default();
+        for class in Class::ALL {
+            permissions.set(class, Level::Allow);
+        }
+        let mut desk = Desk::default();
+        desk.set_permissions(permissions);
+        let (request, answer) = Pending::detached("inventory_offer", args, false, None);
+        desk.take(request, &ctx(&world), now);
+        let question = desk.question(now).expect("loss confirmation even on Allow");
+        assert!(question.summary.contains("no-copy"));
+        desk.decide(question.number, false);
+        let idle = Bake {
+            outfit_change_pending: false,
+            cof_version: 0,
+            appearance_cof_version: 0,
+            server_bakes: true,
+        };
+        assert!(desk.tick(&idle, now).is_empty());
+        assert!(answer.try_recv().expect("cancelled").is_err());
+        assert!(world.inventory.items.contains_key(&original));
+
+        // The confirmed plan uses the native sender's protected-original queue.
+        // A real simulator receipt is needed before the original disappears.
+        let args = json!({"avatar_id":avatar,"id":original,"allow_no_copy":true});
+        let planned = plan("inventory_offer", &args, &ctx(&world)).expect("confirmed original");
+        let Work::Distribution(gift @ Distribution::Give { .. }) = planned.work else {
+            panic!("expected planned gift");
+        };
+        world.login = crate::demo::events().into_iter().find_map(|event| match event {
+            aurora_net::NetEvent::LoggedIn(login) => Some(login),
+            _ => None,
+        });
+        let session = world.login.as_ref().map(|login| login.session_id);
+        let duplicate = gift.clone();
+        let (mut commands, response) = gift.dispatch(&mut world).expect("native offer");
+        assert_eq!(commands.len(), 1);
+        let NetCommand::OfferInventory {
+            receipt, id: transaction, ..
+        } = commands.pop().expect("command")
+        else {
+            panic!("expected queued offer");
+        };
+        assert_eq!(response["state"], "queued");
+        assert_eq!(response["queued"], true);
+        assert_eq!(response["transaction_id"], json!(transaction));
+        receipt.send(aurora_net::InventoryOfferStatus::Transmitted).expect("transmit");
+        assert!(world.inventory.poll_offers(session).is_empty());
+        assert!(world.inventory.items.contains_key(&original));
+        assert!(duplicate.dispatch(&mut world).is_err());
+        receipt.send(aurora_net::InventoryOfferStatus::Acknowledged).expect("ack");
+        assert_eq!(world.inventory.poll_offers(session).len(), 1);
+        assert!(!world.inventory.items.contains_key(&original));
+        assert!(world.inventory.items.contains_key(&copyable));
     }
 
     #[test]

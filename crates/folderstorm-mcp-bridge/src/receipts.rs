@@ -224,6 +224,8 @@ pub struct Receipt {
     pub error: Option<ErrorCode>,
     /// The ids the tool's answer gave.
     pub result: Vec<String>,
+    /// The sender's inventory-gift transaction, for matching recipient delivery.
+    pub transaction_id: Option<String>,
     pub state: State,
     pub plan_id: Option<String>,
     hash: u64,
@@ -298,6 +300,9 @@ impl Receipt {
         }
         if let Some(plan) = &self.plan_id {
             put("plan_id", json!(plan));
+        }
+        if let Some(transaction) = &self.transaction_id {
+            put("transaction_id", json!(transaction));
         }
         if names {
             if !self.summary.is_empty() {
@@ -419,6 +424,7 @@ impl Store {
             server_reason: None,
             error: None,
             result: Vec::new(),
+            transaction_id: None,
             state: State::Waiting,
             plan_id: None,
             hash,
@@ -585,6 +591,9 @@ fn end(r: &mut Receipt, result: &Result<Value, ToolError>) {
     match result {
         Ok(value) => {
             r.result = result_ids(value);
+            if r.tool == "inventory_offer" {
+                r.transaction_id = value["transaction_id"].as_str().filter(|id| is_uuid(id)).map(str::to_owned);
+            }
             if r.decision.is_none() {
                 r.decide(Decision::Allowed);
             }
