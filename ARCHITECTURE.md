@@ -6380,8 +6380,12 @@ validates a restricted settings patch. `app/host_controls.rs` dispatches
 input to the camera and reads the roster from the world. `admin/camera-tools.js`
 shares the same camera input path with mouse and keyboard gestures.
 
-In the Linux desktop host, `app/host_pick.rs` waits across render ticks for
-camera picks. `host_gestures.rs` keeps held input, hover, plate clicks and
+In the Linux desktop host, `app/host_pick.rs` maps normalized world-frame
+coordinates to renderer pixels for camera, Build, terrain, hover and contacts.
+It waits across render ticks for camera picks and drops results across a
+renderer resize. Desktop and hosted Build resolve the visible object through
+`app/click_pick.rs` (`resolve_build_pick`). The hosted numeric editor still
+limits edits to world objects. `host_gestures.rs` keeps held input, hover, plate clicks and
 avatar steering on the native paths. `host_contacts.rs` binds single-use
 object actions to the picked surface and revalidates geometry, session and
 menu rights. `host_ground.rs` keeps bounded native press rays for terrain
@@ -6405,10 +6409,37 @@ a background thread and checks the session again at delivery.
 `app/host_build/links.rs` and `faces.rs` recheck selections, reuse native
 building rules and wait for topology or surface confirmation.
 `app/host_panels/preferences.rs` borrows the native settings rows.
-`app/host_panels/inventory.rs` displays a personal inventory picker
-with an expiring handoff to inventory actions.
-`app/host_panels.rs` isolates native floating windows in separate egui
-contexts. The Move tray embeds the mode row from `ui/controls.rs` and routes
+`app/host_panels/inventory.rs` runs the desktop `ui::inventory::show` pass
+inside the browser frame. The registered identity is `inventory`. Each
+surface owns its search, selections, panes, dialogs, clipboard and layout
+preferences. The viewer owns the inventory model and permission checks.
+Bundled icons load into the surface atlas on demand. Desktop texture handles
+are invalid in this context. World frames and native UI packets stay separate.
+
+Inventory uses the normal desktop demo handler for synchronous mutations.
+Asynchronous live writes, asset previews, platform dialogs and cross-surface
+drops still need completion routing and adapters (#12, #16, #125). Only the
+explicit Web switch may hand a selected original to the existing catalogue.
+The opaque, short-lived ticket is scoped to the session and selection. The
+catalogue checks ownership and ancestry again. The browser never specifies
+an item ID to this panel or receives the system clipboard.
+`app/host_panels/catalogue.rs` registers each hosted panel route with its
+egui identity, browser geometry, title, icon and optional menu placement.
+Add a row there and implement the corresponding exhaustive `Panel` arm in
+`app/host_panels.rs` using the native body and action handlers. Run
+`python scripts/web_panels.py` to update the static projection in
+`admin/panels.js`. Hosted CI runs the same command with `--check` and
+exercises the menu, surfaces and input in `deploy/panel_smoke.py`.
+This catalogue currently covers the hosted panels. Desktop commands outside
+that set still need integration.
+
+Each browser attachment has a random client ID and one active input surface.
+The host binds a surface to the authenticated viewer session, client, window
+ID, tool and acknowledged generation. Per-window egui contexts keep texture
+deltas independent. A focus transfer releases held keys and pointer capture.
+A delayed frame after close can retire its own context using its original
+account and instance. The host also expires abandoned contexts after 120 s.
+The Move tray embeds the mode row from `ui/controls.rs` and routes
 it through the desktop control actions. Camera Controls uses the same native
 camera bodies and settings as Camera Position. A panel renews held input
 for 250 ms at a time. The viewer samples it in `update_move_input` so the

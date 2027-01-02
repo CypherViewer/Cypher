@@ -661,11 +661,15 @@ with sync_playwright() as pw:
     )
     page.click("#camMouselook")
     assert page.get_attribute("#mouselookToggle", "aria-pressed") == "true"
+    start = len(ops)
     canvas.evaluate("""el => el.dispatchEvent(new PointerEvent("pointermove",
         {pointerType:"mouse",movementX:12,movementY:3}))""")
+    # Leaving Mouselook deliberately cancels queued motion. Observe this
+    # gesture before exiting, even when the entry request is still in flight.
+    page.evaluate("monitor.camera('pose')")
+    assert any(op["action"] == "look" for op in ops[start:])
     page.keyboard.press("Enter")
     page.evaluate("monitor.camera('pose')")
-    assert any(op["action"] == "look" for op in ops)
     assert [op["active"] for op in ops if op["action"] == "mouselook"] == [True, False]
     assert page.get_attribute("#mouselookToggle", "aria-pressed") == "false"
     canvas.evaluate("el => {delete el.requestPointerLock}")

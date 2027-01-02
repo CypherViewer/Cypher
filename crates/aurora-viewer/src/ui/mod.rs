@@ -99,6 +99,8 @@ pub mod grid_status;
 pub mod grids;
 pub mod group_profile;
 pub mod group_titles;
+#[cfg(any(test, all(target_os = "linux", feature = "cypher-host")))]
+pub(crate) mod hosted_frame;
 pub mod hover_height;
 pub mod hover_tips;
 pub mod hud;

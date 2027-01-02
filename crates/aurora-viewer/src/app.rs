@@ -10438,35 +10438,10 @@ impl App {
                 return false;
             };
             let searched = matches!(self.build.tool, crate::build::Tool::Edit | crate::build::Tool::Grab);
-            let (hit, target) = if searched {
-                self.scene.left_selection_pick(
-                    &self.world,
-                    picked.ray,
-                    picked.depth,
-                    true,
-                    self.settings.build.select_probes,
-                    self.settings.draw_distance,
-                )
-            } else {
-                (
-                    picked.depth,
-                    picked.depth.and_then(|p| self.scene.pick_at(&self.world, p, Instant::now())),
-                )
-            };
             let ray = picked.ray.unwrap_or_else(|| self.build.cam.ray(x, y));
-            // a rigged mesh is selected where it is shown (Legacy Viewer: with
-            // the move tool only, LLToolCompTranslate)
-            // a face the search met, not a box around the depth (`pick_at`)
-            let on_face = target.filter(|&idx| searched && self.scene.gpu.get(idx).is_some_and(|g| !g.is_avatar));
-            let (hit, target) = match self.designate(crate::scene::drawn::Gesture::Build, &picked, hit, on_face) {
-                Some(d) => (Some(d.hit.point), Some(d.idx)),
-                None => {
-                    // a far face taken where it is drawn, beside the ray
-                    surface_ray = hit.filter(|_| on_face.is_some()).map(|p| crate::scene::Scene::surface_ray(ray, p));
-                    (hit, target)
-                }
-            };
-            (hit, target, ray)
+            let selection = self.resolve_build_pick(&picked, ray, searched);
+            surface_ray = selection.surface_ray;
+            (selection.hit, selection.target, ray)
         };
         let mods = self.build_mouse_mods();
         // the surface under the cursor: face tool, grab surface info
@@ -13244,6 +13219,7 @@ impl App {
             let mut changed = false;
             self.expire_hosted_gesture();
             self.expire_hosted_pick();
+            self.host_panels.expire();
             let watching = host.watching();
             host.turn(self.settings.rlva_enabled, &mut |method, args| match method {
                 "camera" => self.hosted_camera(args),
@@ -24407,13 +24383,7 @@ impl App {
                         &self.inventory_hover_images.ready,
                         &self.avatar_pics,
                         &self.settings.script_editor,
-                        // the inventory scenarios were written for the Legacy window,
-                        // but for Aurora's own
-                        if self.demo && ui::inventory::aurora_demo_active() {
-                            false
-                        } else {
-                            self.settings.classic_inventory || (self.demo && ui::inventory::legacy_demo())
-                        },
+                        ui::inventory::classic_layout(self.settings.classic_inventory, self.demo),
                     )
                 );
                 for ia in inventory_actions {

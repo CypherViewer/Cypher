@@ -784,7 +784,7 @@ impl App {
     fn hosted_build_pick(&mut self, uv: (f32, f32), create: bool) -> ResultOf<Value> {
         self.host_build.selection = None;
         let (w, h) = self.gfx.as_ref().ok_or(STALE)?.renderer.size();
-        let cursor = (uv.0 * w.saturating_sub(1) as f32, uv.1 * h.saturating_sub(1) as f32);
+        let cursor = super::host_pick::frame_pixel(uv, (w, h));
         if self.scene.hud_edit_pick(&self.world, cursor).is_some() {
             return Err(LOCKED);
         }
@@ -812,19 +812,10 @@ impl App {
                 cursor,
             })
         } else {
-            let (hit, target) = self.scene.left_selection_pick(
-                &self.world,
-                picked.ray,
-                picked.depth,
-                true,
-                self.settings.build.select_probes,
-                self.settings.draw_distance,
-            );
-            let on_face = target.filter(|&idx| self.scene.gpu.get(idx).is_some_and(|g| !g.is_avatar));
+            let ray = picked.ray.unwrap_or_else(|| self.build.cam.ray(cursor.0, cursor.1));
             let picked = self
-                .designate(crate::scene::drawn::Gesture::Build, &picked, hit, on_face)
-                .map(|d| d.idx)
-                .or(target)
+                .resolve_build_pick(&picked, ray, true)
+                .target
                 .ok_or("No object at this position.")?;
             if !build::selectable(&self.world, picked) || build::select_type(&self.world, picked) != SelectType::World {
                 return Err(LOCKED);

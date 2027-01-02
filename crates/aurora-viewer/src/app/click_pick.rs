@@ -156,6 +156,12 @@ pub(super) struct Picked {
     pub particles: Option<std::sync::Arc<[crate::scene::particles::ParticleHit]>>,
 }
 
+pub(super) struct BuildPick {
+    pub(super) hit: Option<Vec3>,
+    pub(super) target: Option<usize>,
+    pub(super) surface_ray: Option<(Vec3, Vec3)>,
+}
+
 impl Picked {
     /// The diagnostic synchronous read has no drawn-face identity.
     pub(super) fn depth_only(&self) -> bool {
@@ -788,6 +794,42 @@ impl App {
             Held::BuildRelease(release) => self.finish_build_release(release),
             Held::Note(note) => self.demo_note(note),
             Held::UiTurn { .. } => {}
+        }
+    }
+
+    /// Resolve the same visible surface for native and hosted Build input.
+    pub(super) fn resolve_build_pick(&mut self, picked: &Picked, ray: (Vec3, Vec3), searched: bool) -> BuildPick {
+        let (hit, target) = if searched {
+            self.scene.left_selection_pick(
+                &self.world,
+                picked.ray,
+                picked.depth,
+                true,
+                self.settings.build.select_probes,
+                self.settings.draw_distance,
+            )
+        } else {
+            (
+                picked.depth,
+                picked.depth.and_then(|p| self.scene.pick_at(&self.world, p, Instant::now())),
+            )
+        };
+        // a rigged mesh is selected where it is shown (Legacy Viewer: with
+        // the move tool only, LLToolCompTranslate)
+        // a face the search met, not a box around the depth (`pick_at`)
+        let on_face = target.filter(|&idx| searched && self.scene.gpu.get(idx).is_some_and(|g| !g.is_avatar));
+        match self.designate(crate::scene::drawn::Gesture::Build, picked, hit, on_face) {
+            Some(d) => BuildPick {
+                hit: Some(d.hit.point),
+                target: Some(d.idx),
+                surface_ray: None,
+            },
+            None => BuildPick {
+                hit,
+                target,
+                // A far face can be drawn beside the original ray.
+                surface_ray: hit.filter(|_| on_face.is_some()).map(|p| crate::scene::Scene::surface_ray(ray, p)),
+            },
         }
     }
 

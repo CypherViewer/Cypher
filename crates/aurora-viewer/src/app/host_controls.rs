@@ -155,7 +155,7 @@ impl App {
                         self.plate_hover = None;
                     }
                     self.host_hover = Some([x, y]);
-                    self.cursor_pos = (x * width.saturating_sub(1) as f32, y * height.saturating_sub(1) as f32);
+                    self.cursor_pos = super::host_pick::frame_pixel((x, y), (width, height));
                 }
                 "hover" => {}
                 "roll" => self.camera.roll = number(op, "angle", -1000., 1000.)?,

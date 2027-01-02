@@ -398,7 +398,7 @@
     else if (key === "friends") {
       openTool("people");
       document.querySelector('[data-people="friends"]')?.click();
-    } else openTool(key, true);
+    } else openTool(primaryTool(key), true);
   });
 
   function paintBinding(button) {

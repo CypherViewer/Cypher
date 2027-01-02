@@ -55,6 +55,52 @@ def sample():
     return base64.b64encode(zlib.compress(packet)).decode()
 
 
+def inventory_frames(page):
+    """Replay only the synthetic frame fixture produced by the Rust test."""
+    scratch = Path(__file__).resolve().parents[3] / ".scratch"
+    for style in ("aurora", "classic"):
+        frames = json.loads((scratch / f"inventory-{style}.json").read_bytes())
+        assert len(frames) >= 2
+        for software in (False, True):
+            urls = page.evaluate(
+                """async ([frames, software]) => {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 440;
+                    canvas.height = 570;
+                    const painter = cypherPanelPainter(canvas, software);
+                    // The native body is transparent over the shell's panel.
+                    const capture = canvas.cloneNode();
+                    const ctx = capture.getContext("2d");
+                    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim();
+                    const captures = [];
+                    try {
+                        for (const frame of frames) {
+                            if (captures.length === frames.length - 1) {
+                                canvas.width = capture.width = 900;
+                                canvas.height = capture.height = 600;
+                                ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim();
+                            }
+                            painter.draw(await cypherPanelFrame(frame));
+                            ctx.fillRect(0, 0, capture.width, capture.height);
+                            ctx.drawImage(canvas, 0, 0);
+                            captures.push(capture.toDataURL());
+                        }
+                    } finally {
+                        painter.destroy();
+                    }
+                    return [captures.at(-2), captures.at(-1)];
+                }""",
+                [frames, software],
+            )
+            for layout, url in zip(("single", "dual"), urls):
+                data = base64.b64decode(url.split(",", 1)[1], validate=True)
+                assert len(data) > 10000, (style, layout, len(data))
+                backend = "cpu" if software else "gpu"
+                (scratch / f"inventory-{style}-{layout}-{backend}.png").write_bytes(data)
+            assert urls[0] != urls[1], "dual-pane click should change the painted UI"
+        print("PASS native Inventory packet replay", style, flush=True)
+
+
 def check(page, proc, names):
     from preferences_smoke import ASSETS, ROOT, STATE, URL
 
@@ -67,6 +113,7 @@ def check(page, proc, names):
         return json.loads(payload)
 
     calls, errors, failures, catalog = [], [], [], []
+    panels = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
 
     def respond(route):
@@ -89,6 +136,9 @@ def check(page, proc, names):
                 and body["target"] in {"nativePreferences", "nativeInventory", "cameraControls", "cameraPosition"}
             ):
                 data = body["input"]
+                panels.append((body["target"], data))
+                if data.get("close"):
+                    return route.fulfill(json={"open": False, "generation": data["generation"] + 1})
                 events = data["events"]
                 calls.append((body["target"], events, 0))
                 released = any(
@@ -106,8 +156,9 @@ def check(page, proc, names):
                         )
                         else None,
                         "adjusted": released and body["target"] == "nativePreferences",
+                        "fitWidth": 900 if body["target"] == "nativeInventory" and data["generation"] else None,
                         "reveal": "synthetic-handoff"
-                        if released and body["target"] == "nativeInventory"
+                        if data.get("reveal") and body["target"] == "nativeInventory"
                         else None,
                     }
                 )
@@ -147,6 +198,8 @@ def check(page, proc, names):
     page.wait_for_selector("#manage")
     page.get_by_role("button", name="Open session").click()
     assert not errors, errors
+    if "--inventory-frames" in sys.argv:
+        inventory_frames(page)
     for software in [True, False]:
         actual = page.evaluate(
             """async ([packet,soft])=>{
@@ -168,6 +221,12 @@ def check(page, proc, names):
         flush=True,
     )
     if not proc:
+        assert page.evaluate("""() => Object.entries(nativePanelCatalogue).every(
+          ([name, panel]) =>
+            document.querySelectorAll("#window-" + name + " #panel-" + name).length === 1 &&
+            (!panel.menu || document.querySelectorAll(
+              '#nativeCommands [data-open="' + name + '"]').length === 1)
+        )""")
         # Exercise the real floater registration and input bridge offline. The
         # optional native demo peer below checks the actual egui widgets.
         assert (
@@ -206,12 +265,46 @@ def check(page, proc, names):
         )
         camera.click(position={"x": 45, "y": 35})
         page.locator("#panel-cameraPosition canvas[data-keyboard]").wait_for()
+        camera.focus()
+        page.keyboard.down("ArrowRight")
+        page.locator("#panel-cameraPosition canvas").focus()
+        page.keyboard.up("ArrowRight")
+        for _ in range(60):
+            if any(event["t"] == "key" and not event["down"] and event["value"] == "ArrowRight"
+                   for name, data in panels if name == "cameraControls" and not data["focused"]
+                   for event in data["events"]):
+                break
+            page.wait_for_timeout(50)
+        else:
+            raise AssertionError("Focus transfer did not release the held key")
+        assert len({data["client"] for _, data in panels}) == 1
+        assert len({data["id"] for name, data in panels if name.startswith("camera")}) == 2
         page.evaluate("desktop.close('cameraPosition');desktop.close('cameraControls')")
+        for _ in range(60):
+            if any(name == "cameraControls" and data.get("close") for name, data in panels):
+                break
+            page.wait_for_timeout(50)
+        else:
+            raise AssertionError("Camera close never released the native surface")
+        print("PASS shared client, independent surfaces, focus transfer and explicit close", flush=True)
         print("PASS Camera Controls opens Camera Position", flush=True)
-        assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 1
-        page.evaluate("openTool('nativeInventory')")
+        assert page.locator("#nativeCommands [data-open=nativeInventory]").count() == 0
+        page.locator("#nativeCommands [data-open=folders]").evaluate("button => button.click()")
         canvas = page.locator("#panel-nativeInventory canvas[data-keyboard]")
         canvas.click(position={"x": 45, "y": 35})
+        canvas.press("Control+a")
+        for _ in range(50):
+            keys = [e for name, events, _ in calls if name == "nativeInventory"
+                    for e in events if e["t"] == "key" and e["down"]]
+            if keys:
+                break
+            page.wait_for_timeout(50)
+        assert any(k["value"].lower() == "a" and k["m"] & 2 for k in keys), keys
+        assert not any(e["t"] == "text" for name, events, _ in calls
+                       if name == "nativeInventory" for e in events)
+        assert not page.locator("#window-folders").is_visible()
+        assert page.locator("#window-nativeInventory").bounding_box()["width"] >= 900
+        page.locator("#window-nativeInventory .windowSwitch").click()
         page.locator("#window-folders").wait_for(state="visible")
         for _ in range(20):
             if catalog:
@@ -225,7 +318,55 @@ def check(page, proc, names):
         ), catalog
         assert not errors, errors
         page.evaluate("desktop.close('folders');desktop.close('nativeInventory')")
-        print("PASS Viewer Inventory and opaque transfer to catalog", flush=True)
+        dock = page.locator("#bottomBar [data-tab=folders]")
+        dock.evaluate("button => button.click()")
+        canvas.wait_for()
+        assert dock.get_attribute("aria-pressed") == "true"
+        page.keyboard.press("Control+i")
+        page.locator("#window-nativeInventory").wait_for(state="hidden")
+        assert not page.locator("#window-folders").is_visible()
+        print("PASS native Inventory menu, toolbar, shortcut and opaque handoff", flush=True)
+        # Delay the first panel reply across an account switch. A late
+        # launch must be ignored, and cleanup routed to its original account.
+        result = page.evaluate("""async packet => {
+          const requests = [], launches = [];
+          let reply;
+          const pending = new Promise(resolve => { reply = resolve; });
+          const send = async (scope, target, input) => {
+            requests.push({ scope, input });
+            if (input.close) return;
+            if (scope.instance === "a") return pending;
+            return { generation: input.generation + 1, packet, open: true };
+          };
+          const host = createNativePanels(send, name => launches.push(name), () => {});
+          const names = new Set(["cameraControls"]);
+          const root = document.getElementById("panel-cameraControls");
+          document.body.append(root);
+          root.style.cssText = "display:block;width:400px;height:400px";
+          async function until(test) {
+            for (let i = 0; i < 250; i++) {
+              if (test()) return;
+              await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            throw Error("Timed out waiting for panel lifecycle");
+          }
+          host.update(names, { name: "first", instance: "a" });
+          await until(() => requests.length);
+          host.update(names, { name: "second", instance: "b" });
+          await until(() => root.querySelector("canvas[data-keyboard]"));
+          reply({ generation: 1, open: true, launch: "cameraPosition", packet });
+          await until(() => requests.some(r => r.scope.instance === "a" && r.input.close));
+          host.update(new Set(), null);
+          return { requests, launches };
+        }""", sample())
+        assert not result["launches"]
+        requests = result["requests"]
+        first = requests[0]["input"]
+        retired = next(r for r in requests if r["input"].get("close") and r["scope"]["instance"] == "a")
+        assert retired["input"]["id"] == first["id"] and retired["input"]["generation"] == 1
+        assert all(r["input"]["client"] != first["client"] for r in requests if r["scope"]["instance"] == "b")
+        assert not errors, errors
+        print("PASS delayed frame retired under original account without a stale launch", flush=True)
         return
     for body in [
         {"op": "calculate", "query": "calc 6*7"},

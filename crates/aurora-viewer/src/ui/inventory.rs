@@ -196,6 +196,16 @@ const RECENT_TAB: usize = 2;
 /// Firestorm's (floater_my_inventory.xml, 333 x 570 with its smaller font).
 const DEFAULT_SIZE: Vec2 = Vec2::new(440.0, 570.0);
 
+/// Desktop and hosted sessions must resolve the same layout, including
+/// the demo scenarios that explicitly exercise the classic or Aurora UI.
+pub(crate) fn classic_layout(classic: bool, demo: bool) -> bool {
+    if demo && aurora_demo_active() {
+        false
+    } else {
+        classic || (demo && legacy_demo())
+    }
+}
+
 /// The shared editor and unsaved-changes confirmation, without an inventory
 /// tree. Object notecards keep their own item model and document state.
 pub fn show_document(
@@ -876,7 +886,7 @@ pub fn resize_for_dual(ctx: &egui::Context, dual: bool) {
     super::widgets::size_floater(ctx, "inventory", size);
 }
 
-const DUAL_SIZE: Vec2 = Vec2::new(900.0, 600.0);
+pub(crate) const DUAL_SIZE: Vec2 = Vec2::new(900.0, 600.0);
 const DUAL_COMPACT_WIDTH: f32 = 520.0;
 
 /// A window made from a tab: an explorer at the medium width.
@@ -8380,7 +8390,16 @@ mod tests {
     /// app for the layout (`InvAction::DualPanel`) and is lit while the
     /// layout shows; the right pane has no such button.
     #[test]
-    fn the_main_window_button_switches_the_dual_panel_layout() {
+    fn desktop_inventory_dual_panel_button_switches_the_layout_in_both_styles() {
+        check_dual_button(false);
+    }
+
+    #[test]
+    fn hosted_inventory_uses_the_desktop_dual_panel_button_in_both_styles() {
+        check_dual_button(true);
+    }
+
+    fn check_dual_button(hosted: bool) {
         use crate::ui::widgets::elide_tests::Frames;
         let button_id = egui::Id::unique("inventory_dual_button");
         for classic in [false, true] {
@@ -8389,19 +8408,34 @@ mod tests {
             let theme = crate::theme::Theme::default();
             theme.apply(&ctx, 1.0);
             let p = theme.palette();
-            let icons = Icons::load(&ctx, None);
+            // The viewer skin is loaded in a distinct context on the host.
+            let skin_ctx = egui::Context::default();
+            let icons = Icons::load(if hosted { &skin_ctx } else { &ctx }, None);
+            let icons = if hosted {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cypher_tool_body"), egui::Id::unique("inventory")));
+                icons.hosted()
+            } else {
+                icons
+            };
             let mut world = World::new(std::sync::Arc::new(crate::scene::avatar::AvatarLibrary::load()));
-            crate::world::appearance::seed_demo(&mut world.inventory, crate::demo::DEMO_AGENT);
+            world.agent_id = Uuid::from_u128(2);
+            world.inventory = view_inventory(false);
+            world.inventory.owner = world.agent_id;
             let mut st = InventoryUi::default();
             let mut dual = InventoryUi::dual_pane();
             let mut prefs = InventoryPreferences::default();
             let images = Default::default();
             let scripts = Default::default();
+            let mut digest = None;
+            let mut packets = Vec::new();
             let mut frame = |st: &mut InventoryUi, mut dual: Option<&mut InventoryUi>, events: Vec<egui::Event>| {
+                if hosted {
+                    frames.screen_size = if dual.is_some() { DUAL_SIZE } else { DEFAULT_SIZE };
+                }
                 let mut actions = Vec::new();
-                frames.run(events, |ui| {
+                let draw = |ctx: &egui::Context| {
                     actions = show(
-                        ui.ctx(),
+                        ctx,
                         &p,
                         &icons,
                         &mut world,
@@ -8416,13 +8450,22 @@ mod tests {
                         &scripts,
                         classic,
                     );
-                });
+                };
+                if hosted {
+                    let output = crate::ui::icons::tool_icons(&ctx, || frames.raw_pass(events, draw));
+                    if let Some(packet) = crate::ui::hosted_frame::packed(&ctx, output, &mut digest).expect("portable Inventory packet") {
+                        packets.push(packet);
+                    }
+                } else {
+                    frames.pass_output(events, draw);
+                }
                 actions
             };
             for _ in 0..3 {
                 frame(&mut st, None, Vec::new());
             }
             assert!(!st.dual_layout, "classic={classic}");
+            assert!(!st.visible.is_empty(), "single pane needs inventory rows, classic={classic}");
             let pos = ctx
                 .data(|d| d.get_temp::<egui::Rect>(button_id))
                 .expect("the main window draws the button")
@@ -8445,10 +8488,27 @@ mod tests {
             let actions = frame(&mut st, Some(&mut dual), Vec::new());
             assert!(st.dual_layout, "classic={classic}: lit in the layout");
             assert!(
+                !st.visible.is_empty() && !dual.visible.is_empty(),
+                "both panes need rows, classic={classic}"
+            );
+            assert!(
                 !actions.iter().any(|a| matches!(a, InvAction::DualPanel)),
                 "classic={classic}: asked once"
             );
             assert!(!dual.is_main(), "classic={classic}: the right pane has no button");
+            if hosted {
+                assert!(packets.len() >= 2, "first paint and a changed frame");
+                if std::env::var_os("CYPHER_TEST_INVENTORY_CAPTURE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.scratch");
+                    std::fs::create_dir_all(&root).expect("test capture folder");
+                    let name = if classic { "classic" } else { "aurora" };
+                    std::fs::write(
+                        root.join(format!("inventory-{name}.json")),
+                        serde_json::to_vec(&packets).expect("frames"),
+                    )
+                    .expect("write demo frames");
+                }
+            }
         }
     }
 
