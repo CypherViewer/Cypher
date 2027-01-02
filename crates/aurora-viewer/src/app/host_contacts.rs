@@ -207,7 +207,7 @@ impl App {
         let Some((w, height)) = self.gfx.as_ref().map(|g| g.renderer.size()) else {
             return false;
         };
-        self.cursor_pos = (at[0] * w.saturating_sub(1) as f32, at[1] * height.saturating_sub(1) as f32);
+        self.cursor_pos = super::host_pick::frame_pixel((at[0], at[1]), (w, height));
         self.activate_object_action_at(target, idx, h.point, h.ray, h.surface);
         if self.interactions.held.is_none() {
             return false;

@@ -8,7 +8,10 @@ on:
       - crates/aurora-viewer/src/mcp_bridge.rs
       - crates/aurora-viewer/src/mcp_bridge/**
       - crates/aurora-viewer/src/app.rs
-      - crates/aurora-viewer/src/app/host_viewer.rs
+      - crates/aurora-viewer/src/app/host_*.rs
+      - crates/aurora-viewer/src/app/host_panels/**
+      - crates/aurora-viewer/src/app/click_pick.rs
+      - scripts/web_panels.py
       - crates/folderstorm-mcp-bridge/**
       - crates/folderstorm-mcp/**
       - crates/cypher-headless/**
@@ -67,6 +70,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check native panel catalogue
+        run: python3 scripts/web_panels.py --check
       - name: Browser fixture dependencies
         run: |
           python3 -m venv .scratch/browser-venv
@@ -76,6 +81,8 @@ jobs:
         env:
           CYPHER_ACTIVITY_SMOKE_CAPTURE_DIR: ${{ github.workspace }}/.scratch/browser-captures
         run: .scratch/browser-venv/bin/python crates/cypher-headless/deploy/browser_smoke.py
+      - name: Native panel composition and input
+        run: .scratch/browser-venv/bin/python crates/cypher-headless/deploy/panel_smoke.py
       - name: Upload browser activity evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

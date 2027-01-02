@@ -584,42 +584,12 @@ addViewerCommand(
   "home-filled",
   false,
 );
-addViewerCommand("minimap", "beacons", "Beacons", "bulb-filled", true);
-addViewerCommand("beacons", "environment", "Environment", "world-filled", true);
-addViewerCommand(
-  "environment",
-  "lighting",
-  "Personal Lighting",
-  "sun-filled",
-  true,
-);
-addViewerCommand("lighting", "weather", "Cypher Weather", "cloud-filled", true);
-addViewerCommand("weather", "camera", "Camera Tools", "video-filled", true);
-addViewerCommand("camera", "cameraControls", "Camera Controls", "video-filled", true);
-addViewerCommand("camera", "move", "Movement Controls", "walk", true);
 addViewerCommand("folders", "ao", "Animation Override", "walk", true);
-addViewerCommand(
-  "folders",
-  "nativeInventory",
-  "Viewer Inventory",
-  "briefcase-filled",
-  true,
-);
 addViewerCommand(
   "people",
   "notifications",
   "Notifications",
   "bell-filled",
-  false,
-);
-addViewerCommand("move", "photo", "Snapshot", "camera-filled", true);
-addViewerCommand("photo", "director", "Director", "video-filled", true);
-const viewerActions = createViewerActions(command, notice);
-addViewerCommand(
-  "prefs",
-  "nativePreferences",
-  "Viewer Preferences",
-  "settings-filled",
   false,
 );
 addViewerCommand("prefs", "sound", "Sound", "volume", false);
@@ -630,22 +600,6 @@ addViewerCommand(
   "adjustments-filled",
   false,
 );
-addViewerCommand(
-  "blocked",
-  "avatarRender",
-  "Avatar Render Settings",
-  "eye-filled",
-  true,
-);
-addViewerCommand("beacons", "soundExplorer", "Sound Explorer", "volume", true);
-addViewerCommand(
-  "minimap",
-  "regionTracker",
-  "Region Tracker",
-  "map-pin-filled",
-  true,
-);
-addViewerCommand("blocked", "assetBlacklist", "Asset Blacklist", "ban", true);
 addViewerCommand(
   "ao",
   "animationExplorer",
@@ -660,38 +614,24 @@ addViewerCommand(
   "hanger-2-filled",
   true,
 );
-addViewerCommand(
-  "camera",
-  "cameraPosition",
-  "Camera Position",
-  "focus-2",
-  true,
-);
-addViewerCommand("land", "ownedLand", "My Land", "map", true);
-addViewerCommand("weather", "worldlook", "World Filters", "color-filter", true);
-addViewerCommand("blocked", "groupTitles", "Group titles", "tags-filled", true);
-addViewerCommand("messages", "omniFilter", "Omnifilter", "filter-filled", true);
-addViewerCommand(
-  "about",
-  "bumps",
-  "Bumps, pushes & hits",
-  "bounce-right-filled",
-  true,
-);
-addViewerCommand(
-  "minimap",
-  "streamTitle",
-  "Stream title",
-  "playlist-filled",
-  true,
-);
-addViewerCommand(
-  "appearance",
-  "hoverHeight",
-  "Hover height",
-  "arrows-move-vertical",
-  true,
-);
+// Legacy shell actions can also anchor native commands and vice versa.
+const panelCommands = [
+  ["weather", "camera", "Camera Tools", "video-filled", true],
+  ["move", "photo", "Snapshot", "camera-filled", true],
+  ["photo", "director", "Director", "video-filled", true],
+  ["weather", "worldlook", "World Filters", "color-filter", true],
+];
+for (const [name, { title, settings, menu }] of Object.entries(nativePanelCatalogue)) {
+  if (menu) panelCommands.push([menu[0], name, menu[1] ?? title, settings[7], menu[2]]);
+}
+while (panelCommands.length) {
+  const index = panelCommands.findIndex(([anchor]) =>
+    $("nativeCommands").querySelector('[data-open="' + anchor + '"]'),
+  );
+  if (index < 0) throw Error("Missing native panel menu anchor.");
+  addViewerCommand(...panelCommands.splice(index, 1)[0]);
+}
+const viewerActions = createViewerActions(command, notice);
 // Cypher ui/menu.rs opens the neighboring submenu under a mouse pointer.
 // Touch devices and narrow layouts keep the same commands inline.
 const flyouts = matchMedia(
@@ -822,60 +762,10 @@ const monitor = createMonitor(
 // scroll position and independent lifetime. Never duplicate a profile secret.
 const desktop = createFloaters(windowsChanged);
 const specs = {
-  follow: [
-    "Follow",
-    ["panel-follow"],
-    [362, 244, 274, 196, "center", 86, false, "current-location-filled"],
-  ],
-  hoverHeight: [
-    "Hover height",
-    ["panel-hoverHeight"],
-    [580, 395, 315, 217, "center", 88, false, "arrows-move-vertical"],
-  ],
-  streamHistory: [
-    "Recently played",
-    ["panel-streamHistory"],
-    [424, 278, 322, 175, "center", 130, false, "history"],
-  ],
-  streamTitle: [
-    "Now playing",
-    ["panel-streamTitle"],
-    [415, 136, 235, 132, "center", 56, false, "playlist-filled"],
-  ],
-  bumps: [
-    "Bumps, pushes & hits",
-    ["panel-bumps"],
-    [494, 268, 300, 150, "center", 82, false, "bounce-right-filled"],
-  ],
-  omniFilter: [
-    "Omnifilter rules editor",
-    ["panel-omniFilter"],
-    [896, 600, 400, 275, "center", 75, false, "filter-filled"],
-  ],
-  groupTitles: [
-    "Group titles",
-    ["panel-groupTitles"],
-    [660, 575, 420, 280, "center", 70, false, "tags-filled"],
-  ],
   worldlook: [
     "World Filters",
     ["worldLook"],
     [340, 620, 312, 280, "center", 110, false, "color-filter"],
-  ],
-  ownedLand: [
-    "My Land",
-    ["panel-ownedLand"],
-    [665, 448, 460, 240, "center", 90, false, "map"],
-  ],
-  cameraControls: [
-    "Camera Controls",
-    ["panel-cameraControls"],
-    [400, 510, 320, 250, "right", 80, false, "video-filled"],
-  ],
-  cameraPosition: [
-    "Camera Position",
-    ["panel-cameraPosition"],
-    [398, 283, 330, 222, "center", 80, false, "focus-2"],
   ],
   wearableFavorites: [
     "Favorite Wearables",
@@ -891,26 +781,6 @@ const specs = {
     "Group Profile",
     ["groupProfile"],
     [570, 610, 330, 300, "center", 75, false, "users"],
-  ],
-  assetBlacklist: [
-    "Asset Blacklist",
-    ["panel-assetBlacklist"],
-    [940, 450, 715, 300, "center", 80, false, "ban"],
-  ],
-  regionTracker: [
-    "Region Tracker",
-    ["panel-regionTracker"],
-    [660, 470, 440, 310, "center", 80, false, "map-pin-filled"],
-  ],
-  soundExplorer: [
-    "Sound Explorer",
-    ["panel-soundExplorer"],
-    [830, 490, 610, 350, "center", 80, false, "volume"],
-  ],
-  avatarRender: [
-    "Avatar Render Settings",
-    ["panel-avatarRender"],
-    [640, 450, 490, 310, "center", 80, false, "eye-filled"],
   ],
   sound: [
     "Sound",
@@ -986,35 +856,10 @@ const specs = {
     ["places"],
     [400, 588, 320, 360, "center", 68, false, "map-pin-filled"],
   ],
-  environment: [
-    "Environment",
-    ["panel-environment"],
-    [510, 394, 305, 260, "center", 100, false, "world-filled"],
-  ],
-  weather: [
-    "Cypher Weather",
-    ["panel-weather"],
-    [720, 895, 365, 320, "center", 56, false, "cloud-filled"],
-  ],
-  lighting: [
-    "Personal Lighting",
-    ["panel-lighting"],
-    [446, 626, 300, 310, "right", 75, false, "sun-filled"],
-  ],
-  beacons: [
-    "Beacons",
-    ["panel-beacons"],
-    [336, 536, 260, 250, "right", 65, false, "bulb-filled"],
-  ],
   quickprefs: [
     "Quick preferences",
     ["quickPreferences"],
     [560, 490, 310, 245, "right", 60, false, "adjustments-filled"],
-  ],
-  nativePreferences: [
-    "Viewer Preferences",
-    ["panel-nativePreferences"],
-    [1120, 720, 640, 420, "center", 60, false, "settings-filled"],
   ],
   prefs: [
     "Preferences",
@@ -1035,11 +880,6 @@ const specs = {
     "Mini-Map",
     ["miniMap"],
     [220, 228, 172, 184, "right", 56, false, "compass-filled"],
-  ],
-  nativeInventory: [
-    "Viewer Inventory",
-    ["panel-nativeInventory"],
-    [460, 570, 320, 270, "right", 56, false, "briefcase-filled"],
   ],
   folders: [
     "Inventory",
@@ -1096,11 +936,6 @@ const specs = {
     ["roster"],
     [284, 440, 210, 170, "left", 60, false, "users"],
   ],
-  move: [
-    "Movement",
-    ["panel-move", "drive", "movement"],
-    [376, 310, 300, 191, "center", undefined, true, "walk"],
-  ],
   camera: [
     "Camera",
     ["cameraTools"],
@@ -1117,6 +952,16 @@ const specs = {
     [700, 440, 300, 230, "center", undefined, false, "messages-filled"],
   ],
 };
+for (const [name, { title, settings }] of Object.entries(nativePanelCatalogue)) {
+  const root = document.createElement("div");
+  root.id = "panel-" + name;
+  root.className = "nativePanel";
+  root.hidden = true;
+  document.body.append(root);
+  const source = [root.id];
+  if (name === "move") source.push("drive", "movement");
+  specs[name] = [title, source, settings];
+}
 for (const [name, [title, source, settings]] of Object.entries(specs))
   desktop.add(name, title, source, settings);
 // Raise the companion without closing either window. The web search,
@@ -1146,8 +991,10 @@ for (const [web, native] of [
     $("windowTitle-" + from).after(button);
   }
 }
-const nativePanels = createNativePanels(command, openTool, (key) =>
-  desktop.close(key),
+const nativePanels = createNativePanels(
+  (scope, target, input) => api("action", { ...scope, op: "panel", target, input }),
+  openTool,
+  (key) => desktop.close(key),
 );
 document.addEventListener("cypher-resident-profile", () => openTool("profile"));
 document.addEventListener("cypher-social-open", (e) => {
@@ -1518,7 +1365,7 @@ function render(state) {
   $("panel-move").hidden = !(attached && s.desktop);
   nativePanels.update(
     activeTools,
-    attached && s.desktop ? selected + "/" + s.instance : "",
+    attached && s.desktop ? { name: selected, instance: s.instance } : null,
   );
   placeWindows.update(
     activeTools,
