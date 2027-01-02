@@ -52,11 +52,11 @@ fn failure(message: impl Into<String>) -> ToolError {
     ToolError::new(ErrorCode::Failed, message)
 }
 
-/// Installed releases carry the compiler beside the viewer and the sidecar.
-/// Cargo's target/debug and target/release can also use target/tailslide.
-fn compiler_path(target: Target) -> Result<PathBuf, ToolError> {
-    let exe = std::env::current_exe().map_err(|_| failure("cannot locate Cypher's executable"))?;
-    let parent = exe.parent().ok_or_else(|| failure("cannot locate Cypher's installation"))?;
+/// The desktop updater replaces assets as a unit. Prefer its Luau compiler
+/// over the legacy adjacent binary, which the 0.2.0 updater leaves untouched.
+/// Hosted and macOS installations can still use adjacent compilers, and
+/// Cargo's debug/release directories can use target/luau or target/tailslide.
+fn compiler_in(parent: &Path, target: Target) -> Option<PathBuf> {
     let lua = target == Target::Luau;
     let name = match (lua, cfg!(windows)) {
         (true, true) => "luau-compile.exe",
@@ -64,19 +64,34 @@ fn compiler_path(target: Target) -> Result<PathBuf, ToolError> {
         (false, true) => "tailslide.exe",
         (false, false) => "tailslide",
     };
+    if lua {
+        let packaged = parent.join("assets").join("luau").join(name);
+        if packaged.is_file() {
+            return Some(packaged);
+        }
+    }
     let installed = parent.join(name);
     if installed.is_file() {
-        return Ok(installed);
+        return Some(installed);
     }
     if matches!(parent.file_name().and_then(|name| name.to_str()), Some("debug" | "release"))
         && let Some(root) = parent.parent()
     {
         let built = root.join(if lua { "luau" } else { "tailslide" }).join(name);
         if built.is_file() {
-            return Ok(built);
+            return Some(built);
         }
     }
-    if lua {
+    None
+}
+
+fn compiler_path(target: Target) -> Result<PathBuf, ToolError> {
+    let exe = std::env::current_exe().map_err(|_| failure("cannot locate Cypher's executable"))?;
+    let parent = exe.parent().ok_or_else(|| failure("cannot locate Cypher's installation"))?;
+    if let Some(compiler) = compiler_in(parent, target) {
+        return Ok(compiler);
+    }
+    if target == Target::Luau {
         return Err(ToolError::new(
             ErrorCode::Unavailable,
             "The Luau compiler is missing. Reinstall Cypher with MCP or run scripts/prepare-luau.py.",
@@ -288,6 +303,28 @@ pub fn check(arguments: Value) -> Result<Value, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn luau_prefers_updater_managed_assets_then_legacy_and_development_compilers() {
+        let temp = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "luau-compile.exe" } else { "luau-compile" };
+        let install = temp.path().join("install");
+        let legacy = install.join(name);
+        let packaged = install.join("assets/luau").join(name);
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        assert!(compiler_in(&install, Target::Luau).is_none());
+        fs::write(&legacy, b"old").unwrap();
+        assert_eq!(compiler_in(&install, Target::Luau), Some(legacy));
+        fs::write(&packaged, b"new").unwrap();
+        assert_eq!(compiler_in(&install, Target::Luau), Some(packaged));
+
+        let debug = temp.path().join("target/debug");
+        let built = temp.path().join("target/luau").join(name);
+        fs::create_dir_all(&debug).unwrap();
+        fs::create_dir_all(built.parent().unwrap()).unwrap();
+        fs::write(&built, b"development").unwrap();
+        assert_eq!(compiler_in(&debug, Target::Luau), Some(built));
+    }
 
     #[test]
     fn lua_compiler_rejects_options_and_keeps_positions() {

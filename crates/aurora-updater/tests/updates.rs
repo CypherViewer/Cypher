@@ -153,18 +153,25 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().expect("ZIP").into_inner()
 }
 fn valid_zip() -> Vec<u8> {
-    zip(&[
-        ("Cypher-Viewer-v0.3.0-windows-x64/cypher-viewer.exe", b"new viewer"),
-        ("Cypher-Viewer-v0.3.0-windows-x64/cypher-mcp.exe", b"new MCP sidecar"),
-        ("Cypher-Viewer-v0.3.0-windows-x64/tailslide.exe", b"new compiler"),
-        ("Cypher-Viewer-v0.3.0-windows-x64/docs/QUICKSTART.md", b"new help"),
-        ("Cypher-Viewer-v0.3.0-windows-x64/assets/character/avatar.llm", b"avatar"),
-        ("Cypher-Viewer-v0.3.0-windows-x64/LICENSE", b"license"),
-        (
-            "Cypher-Viewer-v0.3.0-windows-x64/aurora-install.json",
-            br#"{"schema":1,"version":"0.3.0"}"#,
-        ),
-    ])
+    valid_zip_for("0.3.0")
+}
+
+fn valid_zip_for(version: &str) -> Vec<u8> {
+    let folder = format!("Cypher-Viewer-v{version}-windows-x64");
+    let manifest = format!(r#"{{"schema":1,"version":"{version}"}}"#);
+    let files: &[(&str, &[u8])] = &[
+        ("cypher-viewer.exe", b"new viewer"),
+        ("cypher-mcp.exe", b"new MCP sidecar"),
+        ("tailslide.exe", b"new compiler"),
+        ("docs/QUICKSTART.md", b"new help"),
+        ("assets/character/avatar.llm", b"avatar"),
+        ("assets/luau/luau-compile.exe", b"new Luau compiler"),
+        ("LICENSE", b"license"),
+        ("aurora-install.json", manifest.as_bytes()),
+    ];
+    let owned: Vec<_> = files.iter().map(|(name, data)| (format!("{folder}/{name}"), *data)).collect();
+    let entries: Vec<_> = owned.iter().map(|(name, data)| (name.as_str(), *data)).collect();
+    zip(&entries)
 }
 
 /// One member of a tar.gz fixture: a file, a folder, or a link of the kinds
@@ -239,18 +246,25 @@ fn tar_gz(members: &[Member]) -> Vec<u8> {
 }
 
 fn valid_tar_gz() -> Vec<u8> {
+    valid_tar_gz_for("0.3.0")
+}
+
+fn valid_tar_gz_for(version: &str) -> Vec<u8> {
+    let folder = format!("Cypher-Viewer-v{version}-linux-x64");
+    let file = |name: &str| format!("{folder}/{name}");
     tar_gz(&[
-        Member::dir("Cypher-Viewer-v0.3.0-linux-x64/"),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/aurora-viewer", b"new viewer", 0o755),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/cypher-mcp", b"new MCP sidecar", 0o755),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/tailslide", b"new compiler", 0o755),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/docs/QUICKSTART.md", b"new help", 0o644),
-        Member::dir("Cypher-Viewer-v0.3.0-linux-x64/assets/"),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/assets/character/avatar.llm", b"avatar", 0o644),
-        Member::file("Cypher-Viewer-v0.3.0-linux-x64/LICENSE", b"license", 0o644),
+        Member::dir(file("")),
+        Member::file(file("aurora-viewer"), b"new viewer", 0o755),
+        Member::file(file("cypher-mcp"), b"new MCP sidecar", 0o755),
+        Member::file(file("tailslide"), b"new compiler", 0o755),
+        Member::file(file("docs/QUICKSTART.md"), b"new help", 0o644),
+        Member::dir(file("assets/")),
+        Member::file(file("assets/character/avatar.llm"), b"avatar", 0o644),
+        Member::file(file("assets/luau/luau-compile"), b"new Luau compiler", 0o755),
+        Member::file(file("LICENSE"), b"license", 0o644),
         Member::file(
-            "Cypher-Viewer-v0.3.0-linux-x64/aurora-install.json",
-            br#"{"schema":1,"version":"0.3.0"}"#,
+            file("aurora-install.json"),
+            format!(r#"{{"schema":1,"version":"{version}"}}"#).into_bytes(),
             0o644,
         ),
     ])
@@ -419,6 +433,7 @@ fn a_linux_tarball_keeps_its_executable_bit_and_never_setuid() {
     let mode = |path: &str| fs::metadata(root.join(path)).expect("file").permissions().mode() & 0o7777;
     assert_eq!(fs::read(root.join("aurora-viewer")).expect("viewer"), b"new viewer");
     assert_eq!(mode("aurora-viewer"), 0o755);
+    assert_eq!(mode("assets/luau/luau-compile"), 0o755);
     assert_eq!(mode("LICENSE"), 0o644);
 }
 
@@ -963,9 +978,13 @@ fn offered(server: &Server, signer: &Ed25519KeyPair, current: &str, channel: Cha
 #[test]
 fn signed_update_replaces_or_rolls_back_the_complete_cypher_package() {
     let signer = signer(7);
-    let tag = "v0.3.0";
+    let tag = "v0.2.2";
     let name = vouching(tag);
-    let archive = if cfg!(windows) { valid_zip() } else { valid_tar_gz() };
+    let archive = if cfg!(windows) {
+        valid_zip_for("0.2.2")
+    } else {
+        valid_tar_gz_for("0.2.2")
+    };
     let hash = format!("{}  {name}\n", digest(&archive)).into_bytes();
     let mut feed = Feed::new();
     feed.release(tag, Some(&signer), None);
@@ -982,12 +1001,16 @@ fn signed_update_replaces_or_rolls_back_the_complete_cypher_package() {
         .expect("new release");
     let sidecar = if cfg!(windows) { "cypher-mcp.exe" } else { "cypher-mcp" };
     let compiler = if cfg!(windows) { "tailslide.exe" } else { "tailslide" };
+    let legacy_luau = if cfg!(windows) { "luau-compile.exe" } else { "luau-compile" };
+    let packaged_luau = format!("assets/luau/{legacy_luau}");
     for commit in [false, true] {
         let temp = Temp::new();
         let path = temp.0.join("install");
         installation(&path, b"old viewer");
         fs::write(path.join(sidecar), b"old MCP sidecar").expect("old MCP");
         fs::write(path.join(compiler), b"old compiler").expect("old compiler");
+        // 0.2.0 installed this at the root, outside its update allow-list.
+        fs::write(path.join(legacy_luau), b"old Luau compiler").expect("old Luau compiler");
         fs::create_dir(path.join("docs")).expect("old docs");
         fs::write(path.join("docs/QUICKSTART.md"), b"old help").expect("old help");
         fs::write(temp.0.join("settings.json"), b"profile").expect("profile");
@@ -998,6 +1021,8 @@ fn signed_update_replaces_or_rolls_back_the_complete_cypher_package() {
             assert_eq!(fs::read(path.join(exe()))?, b"new viewer");
             assert_eq!(fs::read(path.join(sidecar))?, b"new MCP sidecar");
             assert_eq!(fs::read(path.join(compiler))?, b"new compiler");
+            assert_eq!(fs::read(path.join(&packaged_luau))?, b"new Luau compiler");
+            assert_eq!(fs::read(path.join(legacy_luau))?, b"old Luau compiler");
             assert_eq!(fs::read(path.join("docs/QUICKSTART.md"))?, b"new help");
             if !commit {
                 anyhow::bail!("new viewer failed to show a frame")
@@ -1015,6 +1040,14 @@ fn signed_update_replaces_or_rolls_back_the_complete_cypher_package() {
             assert_eq!(
                 fs::read(path.join(file)).expect("package file"),
                 format!("{expected} {content}").as_bytes()
+            );
+        }
+        assert_eq!(fs::read(path.join(legacy_luau)).expect("legacy binary kept"), b"old Luau compiler");
+        assert_eq!(path.join(&packaged_luau).is_file(), commit);
+        if commit {
+            assert_eq!(
+                fs::read(path.join(&packaged_luau)).expect("new Luau compiler"),
+                b"new Luau compiler"
             );
         }
         assert_eq!(fs::read(temp.0.join("settings.json")).expect("profile intact"), b"profile");

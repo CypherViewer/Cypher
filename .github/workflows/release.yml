@@ -40,6 +40,8 @@ on:
       - scripts/check_branding.py
       - .github/workflows/release.yml
       - scripts/package.ps1
+      - scripts/check_update_layout.py
+      - scripts/test_update_layout.py
       - scripts/build-tailslide.ps1
       - scripts/prepare-luau.py
       - scripts/build-cypher-installer.ps1
@@ -114,6 +116,8 @@ jobs:
       # rebuilding the full viewer on the developer workstation (#43).
       - name: Check branding privacy
         run: |
+          python -B scripts/test_update_layout.py
+          if ($LASTEXITCODE -ne 0) { throw 'Updater layout tests failed' }
           python scripts/test_check_branding.py
           if ($LASTEXITCODE -ne 0) { throw 'Privacy tests failed' }
           python scripts/check_branding.py assets/branding target/release/aurora-viewer.exe
@@ -126,6 +130,8 @@ jobs:
           $dir = "pr-test-windows"
           ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir -McpExe target/release/cypher-mcp.exe
           Rename-Item -LiteralPath (Join-Path $dir 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
+          python -B scripts/check_update_layout.py $dir --platform windows
+          if ($LASTEXITCODE -ne 0) { throw '0.2.0 updater compatibility check failed' }
           @{ head_sha = $env:PR_HEAD; build_commit = (git rev-parse HEAD).Trim() } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'pr-build.json') -Encoding utf8NoBOM
       - name: Build and check unsigned PR installer
         if: github.event_name == 'pull_request'
@@ -206,6 +212,8 @@ jobs:
           $dir = "Cypher-Viewer-$v-windows-x64"
           ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir -McpExe target/release/cypher-mcp.exe
           Rename-Item -LiteralPath (Join-Path $dir 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
+          python -B scripts/check_update_layout.py $dir --platform windows
+          if ($LASTEXITCODE -ne 0) { throw '0.2.0 updater compatibility check failed' }
           ./scripts/build-cypher-installer.ps1 -ViewerExe target/release/aurora-viewer.exe -McpExe target/release/cypher-mcp.exe -Out .
           python scripts/check_branding.py $dir Cypher-payload.zip
           if ($LASTEXITCODE -ne 0) { throw "Privacy check failed" }
@@ -343,6 +351,10 @@ jobs:
           $v = $env:TAG
           $dir = "Cypher-Viewer-$v-linux-x64"
           ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out $dir -McpExe target/release/cypher-mcp
+          python3 -B scripts/test_update_layout.py
+          if ($LASTEXITCODE -ne 0) { throw 'Updater layout tests failed' }
+          python3 -B scripts/check_update_layout.py $dir --platform linux
+          if ($LASTEXITCODE -ne 0) { throw '0.2.0 updater compatibility check failed' }
           python3 scripts/check_branding.py assets/branding $dir
           if ($LASTEXITCODE -ne 0) { throw "Privacy check failed" }
           & tar -czf "$dir.tar.gz" $dir

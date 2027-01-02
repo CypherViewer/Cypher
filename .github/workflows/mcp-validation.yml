@@ -46,6 +46,8 @@ jobs:
           name: tests
       - name: MCP bridge tests
         run: cargo test --profile ci --locked -p folderstorm-mcp-bridge
+      - name: Compatibility with the 0.2.0 package updater
+        run: cargo test --profile ci --locked -p aurora-updater --test updates signed_update_replaces_or_rolls_back_the_complete_cypher_package
       - name: MCP sidecar binding tests
         run: cargo test --profile ci --locked -p folderstorm-mcp --test binding
       - name: Viewer Build MCP integration tests

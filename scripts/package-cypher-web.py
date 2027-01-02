@@ -84,7 +84,13 @@ def main():
             if not item.isfile() or len(parts) < 2:
                 continue
             name = str(PurePosixPath(*parts[1:]))
+            # The desktop updater requires Luau under assets; hosted installs
+            # still install the compiler beside the shared MCP executable.
+            if name == "assets/luau/luau-compile":
+                name = "luau-compile"
             if name in ("luau-compile", "tailslide") or name.startswith(("assets/luau/", "assets/tailslide/")):
+                if name in tools:
+                    raise ValueError(f"Duplicate offline compiler: {name}")
                 with desktop.extractfile(item) as stream:
                     add(name, stream, item.size, name in ("luau-compile", "tailslide"))
                 if name in ("luau-compile", "tailslide"):

@@ -32,9 +32,10 @@ function Invoke-SetupTest {
 function Assert-Components {
     param([bool]$Viewer, [bool]$Mcp, [string]$Origin)
     if ((Test-Path -LiteralPath (Join-Path $target 'cypher-viewer.exe')) -ne $Viewer) { throw 'Unexpected viewer state.' }
-    foreach ($name in @('cypher-mcp.exe','tailslide.exe','luau-compile.exe','mcp.json','codex-mcp.toml')) {
+    foreach ($name in @('cypher-mcp.exe','tailslide.exe','assets/luau/luau-compile.exe','mcp.json','codex-mcp.toml')) {
         if ((Test-Path -LiteralPath (Join-Path $target $name)) -ne $Mcp) { throw "Unexpected state of $name." }
     }
+    if (Test-Path -LiteralPath (Join-Path $target 'luau-compile.exe')) { throw 'Legacy compiler must not be installed at the package root.' }
     if ($Mcp) {
         $config = Get-Content -LiteralPath (Join-Path $target 'mcp.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($config.mcpServers.cypher.command -ne (Join-Path $target 'cypher-mcp.exe')) { throw 'Staged path leaked into client settings.' }
@@ -53,7 +54,7 @@ New-Item -ItemType Directory -Path $root | Out-Null
 try {
     $stage = Join-Path $root 'payload'
     $archive = Join-Path $root 'payload.zip'
-    foreach ($name in @('cypher-viewer.exe','cypher-mcp.exe','tailslide.exe','luau-compile.exe','assets/luau/LICENSE.txt','assets/luau/lua_LICENSE.txt','LICENSE','README.md','docs/QUICKSTART.md',
+    foreach ($name in @('cypher-viewer.exe','cypher-mcp.exe','tailslide.exe','assets/luau/luau-compile.exe','assets/luau/LICENSE.txt','assets/luau/lua_LICENSE.txt','LICENSE','README.md','docs/QUICKSTART.md',
             'docs/MCP.md','docs/TAILSLIDE.md','docs/UPDATES.md','assets/tailslide/LICENSE')) {
         $file = Join-Path $stage $name
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
