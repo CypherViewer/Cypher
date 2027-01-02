@@ -68,11 +68,17 @@ def inventory_frames(page):
                     canvas.width = 900;
                     canvas.height = 600;
                     const painter = cypherPanelPainter(canvas, software);
+                    // The native body is transparent over the shell's panel.
+                    const capture = canvas.cloneNode();
+                    const ctx = capture.getContext("2d");
+                    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim();
                     const captures = [];
                     try {
                         for (const frame of frames) {
                             painter.draw(await cypherPanelFrame(frame));
-                            captures.push(canvas.toDataURL());
+                            ctx.fillRect(0, 0, capture.width, capture.height);
+                            ctx.drawImage(canvas, 0, 0);
+                            captures.push(capture.toDataURL());
                         }
                     } finally {
                         painter.destroy();
