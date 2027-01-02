@@ -36,6 +36,8 @@ on:
         type: string
   pull_request:
     paths:
+      - assets/branding/**
+      - scripts/check_branding.py
       - .github/workflows/release.yml
       - scripts/package.ps1
       - scripts/build-tailslide.ps1
@@ -46,7 +48,6 @@ on:
       - packaging/linux/**
       - packaging/macos/**
       - scripts/package-macos.ps1
-      - assets/branding/cypher.icns
       - scripts/verify-version.ps1
       - scripts/sign-release.ps1
 
@@ -111,6 +112,11 @@ jobs:
       # Test packages are PR artifacts, never published releases. Keeping
       # the matched viewer and sidecar lets isolated MCP demo tests avoid
       # rebuilding the full viewer on the developer workstation (#43).
+      - name: Check branding privacy
+        run: |
+          python scripts/test_check_branding.py
+          if ($LASTEXITCODE -ne 0) { throw 'Privacy tests failed' }
+          python scripts/check_branding.py assets/branding target/release/aurora-viewer.exe
       - name: Prepare Windows PR test package
         if: github.event_name == 'pull_request'
         shell: pwsh
@@ -121,6 +127,19 @@ jobs:
           ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir -McpExe target/release/cypher-mcp.exe
           Rename-Item -LiteralPath (Join-Path $dir 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
           @{ head_sha = $env:PR_HEAD; build_commit = (git rev-parse HEAD).Trim() } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'pr-build.json') -Encoding utf8NoBOM
+      - name: Build and check unsigned PR installer
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          ./scripts/build-cypher-installer.ps1 -ViewerExe target/release/aurora-viewer.exe -McpExe target/release/cypher-mcp.exe -Out .
+          python scripts/check_branding.py Cypher-payload.zip
+      - name: Upload unsigned PR installer
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: installer-windows-dry-run
+          path: Cypher-Setup.exe
+          if-no-files-found: error
       - name: Windows PR test package
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -188,6 +207,8 @@ jobs:
           ./scripts/package.ps1 -Exe target/release/aurora-viewer.exe -Out $dir -McpExe target/release/cypher-mcp.exe
           Rename-Item -LiteralPath (Join-Path $dir 'aurora-viewer.exe') -NewName 'cypher-viewer.exe'
           ./scripts/build-cypher-installer.ps1 -ViewerExe target/release/aurora-viewer.exe -McpExe target/release/cypher-mcp.exe -Out .
+          python scripts/check_branding.py $dir Cypher-payload.zip
+          if ($LASTEXITCODE -ne 0) { throw "Privacy check failed" }
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
           $installerHash = (Get-FileHash -LiteralPath 'Cypher-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$installerHash  Cypher-Setup.exe" | Set-Content -LiteralPath 'Cypher-Setup.exe.sha256' -Encoding utf8NoBOM
@@ -322,6 +343,8 @@ jobs:
           $v = $env:TAG
           $dir = "Cypher-Viewer-$v-linux-x64"
           ./scripts/package.ps1 -Exe target/release/aurora-viewer -Out $dir -McpExe target/release/cypher-mcp
+          python3 scripts/check_branding.py assets/branding $dir
+          if ($LASTEXITCODE -ne 0) { throw "Privacy check failed" }
           & tar -czf "$dir.tar.gz" $dir
           if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
           $hash = (Get-FileHash -LiteralPath "$dir.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -436,6 +459,8 @@ jobs:
       - name: Application
         shell: pwsh
         run: ./scripts/package-macos.ps1 -Exe target/release/aurora-viewer -Out $env:APP -McpExe target/release/cypher-mcp
+      - name: Check macOS branding privacy
+        run: python3 scripts/check_branding.py assets/branding "$APP"
       # the certificate lives in a keychain of this run only; the hardened
       # runtime and a secure timestamp are what the notarization requires
       - name: Sign (Developer ID) and notarize
