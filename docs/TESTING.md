@@ -143,6 +143,14 @@ tests still use separate authorized accounts and verified profile isolation, or
 exclusive coordinated access to a designated test account. Hosted sessions and
 complete live isolation remain tracked in #43.
 
+For held-movement keyboard focus regression tests, launch an isolated demo
+with `-Scenario @{ AURORA_DEMO_MCP_CHAT_FOCUS = 'idle' }` or `'draft'`. At
+frame 700 the nearby chat bar gains focus with empty text or an unsent
+synthetic draft. With the demo foreground, issue a fresh bounded
+`navigation_control` movement hold and poll `navigation_status.held_input`.
+Expect an idle chat field to permit movement and ordinary expiry, and a
+draft to retain keyboard priority. Verify the empty chat field stays empty.
+
 ## Automated test windows on Windows
 
 For a test without human intervention, add
