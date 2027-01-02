@@ -371,3 +371,27 @@ fn an_unconfirmed_answer_ends_unconfirmed_and_may_settle() {
     store.admit(request(2, None, S1, &args), now);
     assert_eq!(store.finish(&op(2), &Ok(json!({"unconfirmed": true})), now), Some(State::Done));
 }
+
+#[test]
+fn inventory_gift_receipt_retains_transaction_without_claiming_delivery() {
+    let now = Instant::now();
+    let args = json!({"id": "00000000-0000-0000-0000-000000000001"});
+    let transaction = "a0e0a6e1-0000-0000-0000-000000000004";
+    let mut store = Store::default();
+    let mut gift = request(1, Some("gift"), S1, &args);
+    gift.tool = "inventory_offer";
+    assert_eq!(store.admit(gift, now), Admission::New);
+    let response = Ok(json!({"state":"queued","queued":true,"transaction_id":transaction}));
+    assert_eq!(store.finish(&op(1), &response, now), Some(State::Unconfirmed));
+    let receipt = store.find_request(Some(S1), "gift").expect("gift receipt");
+    assert_eq!(receipt.to_json(false)["transaction_id"], transaction);
+    assert_eq!(receipt.server, Some(Server::Queued));
+
+    // The ID belongs to this gift receipt on this login. Other kinds of tool
+    // replies cannot add arbitrary transaction IDs to the shared receipts.
+    assert!(store.find_request(Some(S2), "gift").is_none());
+    assert_eq!(store.admit(request(2, Some("rename"), S1, &args), now), Admission::New);
+    store.finish(&op(2), &response, now);
+    let unrelated = store.find(Some(S1), &op(2)).expect("other receipt");
+    assert!(unrelated.to_json(false).get("transaction_id").is_none());
+}

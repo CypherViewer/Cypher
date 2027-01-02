@@ -216,7 +216,9 @@ A queued result only reports local dispatch. Match the transaction ID
 in the recipient's `inventory_offers_list` with the kept entry in their
 inventory and check the sender for removed originals. Consult
 `assistant_operation_status` with the original request ID after an uncertain
-response. An original undergoing reconciliation is reported as
+response. The receipt remains unconfirmed while the offer is queued and
+retains its transaction_id if the initial response was lost. An original
+undergoing reconciliation is reported as
 `checking_original`. Neither state proves recipient delivery. Do not
 automatically retry; reconcile the original and recipient inventory first.
 

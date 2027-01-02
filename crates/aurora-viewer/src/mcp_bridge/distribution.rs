@@ -183,9 +183,9 @@ impl Distribution {
                     .begin_offer(session, avatar, id, bucket, context)
                     .map_err(|reason| err(ErrorCode::NotReady, reason.text()))?;
                 let reply = match &command {
-                    NetCommand::OfferInventory { id: tx, .. } => json!({"state":"queued","transaction_id":tx.to_string(),
+                    NetCommand::OfferInventory { id: tx, .. } => json!({"state":"queued","queued":true,"transaction_id":tx.to_string(),
                         "from_id":world.agent_id.to_string(),"avatar_id":avatar.to_string(),"id":id.to_string()}),
-                    _ => json!({"state":"checking_original","id":id.to_string()}),
+                    _ => json!({"state":"checking_original","queued":true,"id":id.to_string()}),
                 };
                 Ok((vec![command], reply))
             }
@@ -283,21 +283,30 @@ mod tests {
         // A real simulator receipt is needed before the original disappears.
         let args = json!({"avatar_id":avatar,"id":original,"allow_no_copy":true});
         let planned = plan("inventory_offer", &args, &ctx(&world)).expect("confirmed original");
-        let Work::Distribution(Distribution::Give { avatar, id, bucket }) = planned.work else {
+        let Work::Distribution(gift @ Distribution::Give { .. }) = planned.work else {
             panic!("expected planned gift");
         };
-        let session = Some(Uuid::new_v4());
-        let command = world
-            .inventory
-            .begin_offer(session, avatar, id, bucket.clone(), None)
-            .expect("native offer");
-        let NetCommand::OfferInventory { receipt, .. } = command else {
+        world.login = crate::demo::events().into_iter().find_map(|event| match event {
+            aurora_net::NetEvent::LoggedIn(login) => Some(login),
+            _ => None,
+        });
+        let session = world.login.as_ref().map(|login| login.session_id);
+        let duplicate = gift.clone();
+        let (mut commands, response) = gift.dispatch(&mut world).expect("native offer");
+        assert_eq!(commands.len(), 1);
+        let NetCommand::OfferInventory {
+            receipt, id: transaction, ..
+        } = commands.pop().expect("command")
+        else {
             panic!("expected queued offer");
         };
+        assert_eq!(response["state"], "queued");
+        assert_eq!(response["queued"], true);
+        assert_eq!(response["transaction_id"], json!(transaction));
         receipt.send(aurora_net::InventoryOfferStatus::Transmitted).expect("transmit");
         assert!(world.inventory.poll_offers(session).is_empty());
         assert!(world.inventory.items.contains_key(&original));
-        assert!(world.inventory.begin_offer(session, avatar, id, bucket, None).is_err());
+        assert!(duplicate.dispatch(&mut world).is_err());
         receipt.send(aurora_net::InventoryOfferStatus::Acknowledged).expect("ack");
         assert_eq!(world.inventory.poll_offers(session).len(), 1);
         assert!(!world.inventory.items.contains_key(&original));
