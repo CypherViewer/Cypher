@@ -457,9 +457,15 @@ function updateShell() {
   toggleControl("streamMove", move);
   toggleControl("settings", visible.has("prefs"));
   for (const b of document.querySelectorAll("#bottomBar [data-tab]")) {
-    b.classList.toggle("selected", visible.has(b.dataset.tab));
-    b.setAttribute("aria-pressed", String(visible.has(b.dataset.tab)));
+    const pressed = visible.has(primaryTool(b.dataset.tab));
+    b.classList.toggle("selected", pressed);
+    b.setAttribute("aria-pressed", String(pressed));
   }
+}
+// Menu, toolbar and key bindings choose a primary surface. Explicit window
+// requests (including the catalogue handoff) keep their own destination.
+function primaryTool(name) {
+  return name === "folders" && current?.status.desktop ? "nativeInventory" : name;
 }
 function openTool(name, toggle = false) {
   if (!inManager || !online(current)) return;
@@ -520,9 +526,6 @@ $("viewerMenus").onclick = (e) => {
   if (key === "camera" && !viewportEnabled)
     return notice("Enable the viewport to control the camera.");
 
-  // The toolbar and menu use the same entry point. Explicit catalogue
-  // requests (including item handoffs) still address the Web fallback.
-  if (key === "folders" && current?.status.desktop) return openTool("nativeInventory");
   const action = {
     prefs: "settings",
     about: "about",
@@ -531,7 +534,7 @@ $("viewerMenus").onclick = (e) => {
     stand: "standUp",
   }[key];
   if (action) $(action).click();
-  else openTool(key);
+  else openTool(primaryTool(key));
 };
 // Use the same native menu command and title glyph for keyboard, touch and
 // mouse navigation. The toolbar editor also discovers these command buttons.
@@ -1565,7 +1568,7 @@ $("windowLayer").onclick = $("session").onclick = (e) => {
   const { op, angle, tab: next } = button.dataset;
   if (op || next) $("sessionMenu").open = false;
   if (next)
-    openTool(next, button.id !== "imBadge" && !!button.closest("#bottomBar"));
+    openTool(primaryTool(next), button.id !== "imBadge" && !!button.closest("#bottomBar"));
   if (angle !== undefined)
     run(() =>
       command("walk", {

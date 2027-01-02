@@ -82,6 +82,7 @@ impl State {
         // A desktop TextureHandle is only meaningful in the desktop atlas.
         // Never bind a browser texture by a coincidentally equal numeric ID.
         let images = Default::default();
+        self.main.merchant = app.inventory_ui.merchant;
         self.main.pane_texts.clone_from(&app.inventory_ui.pane_texts);
         let actions = inventory::show(
             ctx,
@@ -99,6 +100,11 @@ impl State {
             &app.settings.script_editor,
             inventory::classic_layout(app.settings.classic_inventory, app.demo),
         );
+        // There is no native image uploader for a separate Web atlas yet.
+        // Keep requests bounded even when browsing a very large gallery.
+        self.main.wanted_images.clear();
+        self.main.wanted_hover_images.clear();
+        self.main.wanted_pics.clear();
         if self.ticket.is_some_and(|(_, item, _)| self.main.selected != Some(item)) {
             self.ticket = None;
         }

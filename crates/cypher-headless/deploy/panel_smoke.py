@@ -305,7 +305,14 @@ def check(page, proc, names):
         ), catalog
         assert not errors, errors
         page.evaluate("desktop.close('folders');desktop.close('nativeInventory')")
-        print("PASS Viewer Inventory and opaque transfer to catalog", flush=True)
+        dock = page.locator("#bottomBar [data-tab=folders]")
+        dock.evaluate("button => button.click()")
+        canvas.wait_for()
+        assert dock.get_attribute("aria-pressed") == "true"
+        page.keyboard.press("Control+i")
+        page.locator("#window-nativeInventory").wait_for(state="hidden")
+        assert not page.locator("#window-folders").is_visible()
+        print("PASS native Inventory menu, toolbar, shortcut and opaque handoff", flush=True)
         # Delay the first panel reply across an account switch. A late
         # launch must be ignored, and cleanup routed to its original account.
         result = page.evaluate("""async packet => {
