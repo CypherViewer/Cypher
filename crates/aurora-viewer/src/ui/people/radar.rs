@@ -268,12 +268,31 @@ pub struct RadarData<'a> {
     pub pics: &'a HashMap<Uuid, egui::TextureHandle>,
 }
 
+/// Whether People > Nearby permits a resident's identity to be shown.
+/// The radar hides every identity under @shownames, including exceptions.
+fn resident_name_visible(world: &World, id: &Uuid) -> bool {
+    !names_hidden(world) && world.rlva_shows_name(crate::world::names::NameScope::World, *id)
+}
+
+/// Resolved display and account names visible in People > Nearby.
+/// A loaded name tag or legacy name can provide the display fallback while the
+/// account name is still pending.
+pub(crate) fn visible_resident_names(world: &World, id: &Uuid) -> (Option<String>, Option<String>) {
+    if !resident_name_visible(world, id) {
+        return (None, None);
+    }
+    if let Some(name) = world.social.avatar_names.get(id) {
+        return (Some(name.display_name.clone()), Some(name.username.clone()));
+    }
+    (world.person_name(id), None)
+}
+
 /// Name of an avatar in the radar and its alerts (FSRadarEntry::getRadarName):
 /// with both names, a display name that is only the username is not repeated.
 pub fn radar_name(world: &World, id: &Uuid, format: u8) -> String {
     // under @shownames every avatar of the radar is anonymous, the
     // exceptions of the restriction included
-    if names_hidden(world) {
+    if !resident_name_visible(world, id) {
         return world.rlva_anonymous(*id).display_name.clone();
     }
     let names = &world.social.avatar_names;

@@ -83,6 +83,11 @@ Start a new client session. Ask it to call `viewer_list {}` and `viewer_status {
 
 The `host_*` tools require the desktop session host. The Debian connector targets a single hosted viewer and excludes `host_*`, `viewer_launch`, `viewer_shutdown`, `viewer_dispatch`, `viewer_select` and `lsl_compile`. Use Cypher Web for the live viewport.
 
+Nearby avatar observations include `display_name` and `username` when resolved
+and permitted in People > Nearby. Pending or restricted identities are null.
+The numbered labels still follow distance order on each call. Avatar IDs,
+friend status and positions are omitted; RLV `@shownearby` refuses the list.
+
 ## Example tool calls
 
 These examples use the MCP tool name followed by its JSON arguments. In a client such as Codex, describe the task to the agent, or use the client's tool interface.

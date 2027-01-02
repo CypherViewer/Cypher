@@ -585,7 +585,7 @@ the window. Partial coverage is described explicitly.
 | `minimap` | Mini-Map · `minimap` | Web | `world_nearby_avatars` and `world_nearby_objects` report observations. Zoom and orientation stay in the browser. |
 | `search` | Search · `search` | Web | `avatar_resolve` accepts an exact cached account name or resident ID. No directory search. |
 | `area_search` | Area Search · `area` | Web | `world_nearby_objects` lists loaded linksets. `build_object_get` inspects a prim you own and may modify. No full-region scan. |
-| `people` | People · `people` | Web | `world_nearby_avatars` gives anonymous observations. `navigation_message` can send an IM to a separately known ID. No friends list. |
+| `people` | People · `people` | Web | `world_nearby_avatars` gives viewer-visible display names and usernames when resolved and permitted, with numbered observations. `navigation_message` can send an IM to a separately known ID. No friends list. |
 | `camera_position` | Camera Position · `cameraPosition` | Native | `camera_get`, `camera_shot`, `camera_preset` and `camera_reset` read and set the camera. |
 | `owned_land` | My Land · `ownedLand` | Native | `world_parcel` describes the current parcel only. No holdings list. |
 | `region_tracker` | Region Tracker · `regionTracker` | Native | Open only. No tracked region list or edits. |
