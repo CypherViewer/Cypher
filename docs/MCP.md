@@ -301,7 +301,10 @@ dx moves right, positive dy moves down, with the viewer's sensitivity.
 
 The viewport Cancel control, manual movement or mouse buttons, loss of
 focus, login change, access revocation, and lease expiry release held
-inputs. No operating-system keyboard or mouse events are generated.
+inputs. An idle, empty nearby chat bar may retain focus during explicit MCP
+movement. Physical typing, text composition, other focused text fields,
+modal dialogs, menus and web/media input retain priority. No operating-system
+keyboard or mouse events are generated.
 On Windows, input eligibility also checks the native foreground window and
 minimized state. The status reports this effective focus even if the window
 event has not arrived yet. Analog movement axis values remain outside this

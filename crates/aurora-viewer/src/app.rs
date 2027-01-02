@@ -1824,6 +1824,11 @@ pub(crate) fn release_world_keyboard(ctx: &egui::Context, chat: &mut ui::chat::C
     typing
 }
 
+/// Protected UI owns the keyboard; idle chat alone permits explicit native movement.
+fn mcp_keyboard_focus_blocks(typing: bool, foreground: bool, idle_chat: bool, protected_ui: bool) -> bool {
+    protected_ui || (typing && foreground && !idle_chat)
+}
+
 /// A Ctrl / Alt shortcut of the viewer still works while a text field has
 /// the focus, as the Legacy Viewer's menu accelerators go before the focused
 /// field (LLViewerWindow::handleKey). The field keeps the exact editing
@@ -11467,7 +11472,14 @@ impl App {
                 || self.controls_pad_yaw != 0.0
                 || self.joystick.motion.player_movement_input()
                 || self.game_control_has_movement();
-        let automation_typing = typing && (self.mcp_input_focused() || web_or_popup);
+        // An empty nearby chat bar can retain keyboard focus while the user
+        // watches or drives with explicit MCP movement. Other text fields,
+        // active composition, web/media, menus and modals keep their protection.
+        let idle_chat = self.chat_ui.input.is_empty()
+            && !self.ime_preedit
+            && self.egui_ctx.memory(|m| m.has_focus(ui::chat::bar_input_id()));
+        let protected_ui = web_or_popup || self.egui_ctx.memory(|m| m.top_modal_layer().is_some());
+        let automation_typing = mcp_keyboard_focus_blocks(typing, self.mcp_input_focused(), idle_chat, protected_ui);
         let automation_allowed = self.mcp_held_input_allowed() && !automation_typing && !manual_input && self.autopilot.is_none();
         if !automation_allowed {
             let reason = if !self.mcp_input_focused() && !crate::mcp_bridge::automation_mode().background_inputs {
@@ -11489,7 +11501,8 @@ impl App {
         use crate::mcp_bridge::held_input::Key;
         let left = held.contains(&Key::MouseLeft);
         let right = held.contains(&Key::MouseRight);
-        if (left && !self.mcp_held_left_button_allowed())
+        if (typing && idle_chat && (left || right))
+            || (left && !self.mcp_held_left_button_allowed())
             || (right && !self.mcp_held_right_button_allowed())
             || (held.contains(&Key::Brake) && self.world.agent.is_sitting())
         {
@@ -29738,6 +29751,10 @@ impl ApplicationHandler for App {
         }
         if let WindowEvent::Ime(ime) = &event {
             use winit::event::Ime;
+            if self.chat_ui.has_focus && matches!(ime, Ime::Preedit(text, _) | Ime::Commit(text) if !text.is_empty()) {
+                crate::mcp_bridge::held_input_cancel("keyboard_focus");
+                self.assistant_cancel_mouse();
+            }
             match ime {
                 Ime::Preedit(text, _) => self.ime_preedit = !text.is_empty(),
                 Ime::Commit(_) | Ime::Disabled => self.ime_preedit = false,
@@ -29788,6 +29805,13 @@ impl ApplicationHandler for App {
         // does a page behind a menu or a dialog, which gets no key then
         let page_keys = (self.web_has_focus() || self.media.focus.is_some()) && !ui::web_view::keyboard_taken(&self.egui_ctx);
         let field_keys = !chat_pass && (self.egui_ctx.egui_wants_keyboard_input() || page_keys);
+        if field_keys
+            && self.chat_ui.has_focus
+            && matches!(&event, WindowEvent::KeyboardInput { event: ke, .. } if ke.state == ElementState::Pressed)
+        {
+            crate::mcp_bridge::held_input_cancel("keyboard_focus");
+            self.assistant_cancel_mouse();
+        }
         let held_repeat = matches!(&event, WindowEvent::KeyboardInput { event: ke, .. }
             if bound_key.is_some_and(|code| self.settings.keybinds.held_repeat(ke.repeat, &Input::key(code), &self.down, field_keys)));
         // Keep a lens shortcut out of egui: Ctrl+0 otherwise also resets
@@ -30947,6 +30971,18 @@ fn dlss_update_dialog(update: &aurora_render::DlssUpdate, dlss_wanted: bool) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn held_movement_keyboard_focus_allows_only_idle_chat() {
+        use super::mcp_keyboard_focus_blocks as blocks;
+
+        assert!(!blocks(true, true, true, false));
+        assert!(blocks(true, true, false, false));
+        assert!(!blocks(true, false, false, false));
+        assert!(blocks(true, true, true, true));
+        assert!(blocks(false, false, false, true));
+        assert!(!blocks(false, true, false, false));
+    }
+
     use super::{
         RightGesture, UiActions, WindowedGeometry, capture_files, drawn_cap, exit_prompt_key, exit_prompt_modifiers, frame_cap,
         frame_generation_allowed, fullscreen_shortcut, paced_by_vsync, presents_in_vsync, restore_suppressed_sounds, shown_per_drawn,
