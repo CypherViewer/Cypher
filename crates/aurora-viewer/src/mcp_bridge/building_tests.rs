@@ -5322,3 +5322,25 @@ fn delete_owned_root_and_linkset_to_trash_with_confirmation_and_idempotent_recei
         assert!(run(&mut desk, &world, now).is_none());
     }
 }
+
+#[test]
+fn native_demo_delete_of_other_owned_object_does_not_add_to_our_trash() {
+    let mut world = plaza();
+    object_mut(&mut world).owner_id = STRANGER;
+    let trash = actions::system(&world.inventory, 14).expect("Trash");
+    let before = world.inventory.folders[&trash].items.len();
+    let handle = world.objects.get(index(&world)).expect("demo object").key.region;
+    let command = BuildCmd::DeRez {
+        handle,
+        local_ids: vec![BOX_LOCAL],
+        destination: aurora_net::build::derez::TRASH,
+        destination_id: trash,
+        group_id: world.groups.active,
+    };
+    let mut sim = crate::build::demo_sim::DemoSim::default();
+    for event in sim.reply(&world, &command) {
+        let _ = world.apply(event);
+    }
+    assert!(world.objects.index_of_uuid(&the_box()).is_none());
+    assert_eq!(world.inventory.folders[&trash].items.len(), before);
+}
